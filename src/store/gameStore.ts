@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getWaveEnemyDefinitions } from '../data/enemies';
 import {
   COMPANIONS_BY_ID,
   ITEMS_BY_ID,
@@ -12,6 +13,8 @@ import {
   canMergeItems,
   canMoveItem,
   canPlaceItem,
+  computePlayerLoadout,
+  createCombatState,
   createCompanionFromTemplate,
   createCompanionSystem,
   createEmptyGrid,
@@ -24,12 +27,23 @@ import {
   removeItem,
   rollGachaCompanion,
   rotateShapeByDegrees,
+  spawnCombatEnemy,
+  syncCombatCompanions,
+  syncCombatLoadout,
+  tickCombat,
+  triggerPlayerAttack,
+  triggerPlayerDefend,
+  triggerPlayerSpecial,
+  triggerPlayerUltimate,
   type BonusAffix,
+  type CombatEvent,
+  type CombatState,
   type Companion,
   type CompanionSystemState,
   type GridState,
   type ItemDefinition,
   type ItemInstance,
+  type PlayerCombatStats,
   type Rarity,
   type RngFn,
   type Rotation,
@@ -42,19 +56,46 @@ export interface SelectedItem {
   instanceId: string;
 }
 
+export type CombatEventListener = (events: readonly CombatEvent[]) => void;
+
+const combatEventListeners = new Set<CombatEventListener>();
+
+/**
+ * Lightweight imperative pub/sub for transient Canvas VFX events so visual
+ * juice reacts synchronously without putting ephemeral particles/shakes in Zustand.
+ */
+export function subscribeCombatEvents(listener: CombatEventListener): () => void {
+  combatEventListeners.add(listener);
+  return () => {
+    combatEventListeners.delete(listener);
+  };
+}
+
+function emitCombatEvents(events: readonly CombatEvent[]): void {
+  if (events.length === 0) return;
+  for (const listener of combatEventListeners) {
+    listener(events);
+  }
+}
+
 export interface GameState {
   grid: GridState;
+  loadout: PlayerCombatStats;
+  combat: CombatState;
   lootTray: ItemInstance[];
   trayRotations: Record<string, Rotation>;
   companions: CompanionSystemState;
   selectedItem: SelectedItem | null;
   isBagOpen: boolean;
+  isManualPaused: boolean;
+  isCombatPaused: boolean;
   toastMessage: string | null;
   nextIdSeq: number;
 }
 
 export interface GameActions {
   toggleBag: (open?: boolean) => void;
+  toggleManualPause: (paused?: boolean) => void;
   selectItem: (selection: SelectedItem | null) => void;
   clearToast: () => void;
   spawnRandomGear: (rng?: RngFn) => ItemInstance | null;
@@ -78,6 +119,14 @@ export interface GameActions {
   autoFitAllTray: () => number;
   discardItem: (source: 'grid' | 'tray', instanceId: string) => void;
   clearGrid: () => void;
+  stepCombat: (dt: number, rng?: RngFn) => CombatEvent[];
+  combatAttack: (rng?: RngFn) => CombatEvent[];
+  combatDefend: () => CombatEvent[];
+  combatSpecial: (rng?: RngFn) => CombatEvent[];
+  combatUltimate: (rng?: RngFn) => CombatEvent[];
+  restartWave: (waveNumber?: number) => void;
+  nextWave: () => void;
+  spawnTestEnemy: () => void;
   resetStore: () => void;
 }
 
@@ -131,21 +180,42 @@ function buildInitialGrid(): GridState {
   return grid;
 }
 
+function syncGridDerivedState(
+  state: GameState,
+  nextGrid: GridState,
+): Pick<GameState, 'grid' | 'loadout' | 'combat'> {
+  const nextLoadout = computePlayerLoadout(nextGrid);
+  const nextCombat = syncCombatLoadout(state.combat, nextLoadout);
+  return {
+    grid: nextGrid,
+    loadout: nextLoadout,
+    combat: nextCombat,
+  };
+}
+
 export function createInitialGameState(): GameState {
+  const grid = buildInitialGrid();
+  const loadout = computePlayerLoadout(grid);
   const starterCompanion = createCompanionFromTemplate(
     COMPANIONS_BY_ID.ember_fox,
     'common',
     'starter_comp_1',
     1,
   );
+  const companions = createCompanionSystem([starterCompanion]);
+  const combat = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
 
   return {
-    grid: buildInitialGrid(),
+    grid,
+    loadout,
+    combat,
     lootTray: [],
     trayRotations: {},
-    companions: createCompanionSystem([starterCompanion]),
+    companions,
     selectedItem: null,
-    isBagOpen: true,
+    isBagOpen: false,
+    isManualPaused: false,
+    isCombatPaused: false,
     toastMessage: null,
     nextIdSeq: 1,
   };
@@ -155,9 +225,22 @@ export const useGameStore = create<GameStore>((set, get) => ({
   ...createInitialGameState(),
 
   toggleBag: (open) =>
-    set((state) => ({
-      isBagOpen: open !== undefined ? open : !state.isBagOpen,
-    })),
+    set((state) => {
+      const nextBagOpen = open !== undefined ? open : !state.isBagOpen;
+      return {
+        isBagOpen: nextBagOpen,
+        isCombatPaused: nextBagOpen || state.isManualPaused,
+      };
+    }),
+
+  toggleManualPause: (paused) =>
+    set((state) => {
+      const nextManualPaused = paused !== undefined ? paused : !state.isManualPaused;
+      return {
+        isManualPaused: nextManualPaused,
+        isCombatPaused: state.isBagOpen || nextManualPaused,
+      };
+    }),
 
   selectItem: (selection) => set({ selectedItem: selection }),
 
@@ -214,9 +297,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const instanceId = `comp_${state.nextIdSeq}`;
     const rolled = rollGachaCompanion(STARTER_COMPANIONS, rng, instanceId);
     const nextCompanions = addCompanionToSystem(state.companions, rolled);
+    const nextCombat = syncCombatCompanions(state.combat, nextCompanions);
 
     set({
       companions: nextCompanions,
+      combat: nextCombat,
       nextIdSeq: state.nextIdSeq + 1,
       toastMessage: `Recruited ${rolled.name} (${rolled.type.toUpperCase()} • ${capitalize(rolled.rarity)})!`,
     });
@@ -247,7 +332,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : state.selectedItem;
 
     set({
-      grid: nextGrid,
+      ...syncGridDerivedState(state, nextGrid),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: nextSelection,
@@ -274,7 +359,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     delete nextTrayRotations[trayInstanceId];
 
     set({
-      grid: result.grid,
+      ...syncGridDerivedState(state, result.grid),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
@@ -295,7 +380,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     const nextGrid = moveItem(state.grid, instanceId, toRow, toCol, newRotation);
-    set({ grid: nextGrid });
+    set(syncGridDerivedState(state, nextGrid));
     return true;
   },
 
@@ -314,7 +399,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
 
     set({
-      grid: result.grid,
+      ...syncGridDerivedState(state, result.grid),
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
       nextIdSeq: state.nextIdSeq + 1,
       toastMessage: buildMergeToast(
@@ -347,11 +432,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
 
       const nextGrid = moveItem(state.grid, item.instanceId, item.row, item.col, nextRotation);
-      set({ grid: nextGrid });
+      set(syncGridDerivedState(state, nextGrid));
       return true;
     }
 
-    // Selected item is in the loot tray: rotate its stored drag/preview orientation
     const trayItem = state.lootTray.find(
       (entry) => entry.instanceId === state.selectedItem?.instanceId,
     );
@@ -394,7 +478,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : state.selectedItem;
 
     set({
-      grid: nextGrid,
+      ...syncGridDerivedState(state, nextGrid),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: nextSelection,
@@ -443,7 +527,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     set({
-      grid: workingGrid,
+      ...syncGridDerivedState(state, workingGrid),
       lootTray: remainingTray,
       trayRotations: nextTrayRotations,
       selectedItem: nextSelection,
@@ -462,8 +546,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (source === 'grid') {
       const existing = state.grid.items[instanceId];
       if (!existing) return;
+      const nextGrid = removeItem(state.grid, instanceId);
       set({
-        grid: removeItem(state.grid, instanceId),
+        ...syncGridDerivedState(state, nextGrid),
         selectedItem: clearSelection,
         toastMessage: `Discarded ${existing.name}.`,
       });
@@ -483,14 +568,117 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
-  clearGrid: () =>
+  clearGrid: () => {
+    const state = get();
+    const emptyGrid = createEmptyGrid();
     set({
-      grid: createEmptyGrid(),
+      ...syncGridDerivedState(state, emptyGrid),
       lootTray: [],
       trayRotations: {},
       selectedItem: null,
       toastMessage: 'Backpack and loot tray cleared.',
-    }),
+    });
+  },
+
+  stepCombat: (dt, rng = Math.random) => {
+    const state = get();
+    if (state.isCombatPaused || state.combat.status !== 'fighting') {
+      return [];
+    }
+
+    const res = tickCombat(state.combat, dt, rng);
+    set({ combat: res.state });
+    emitCombatEvents(res.events);
+    return res.events;
+  },
+
+  combatAttack: (rng = Math.random) => {
+    const state = get();
+    if (state.isCombatPaused) return [];
+    const res = triggerPlayerAttack(state.combat, rng);
+    if (res.state !== state.combat) {
+      set({ combat: res.state });
+    }
+    emitCombatEvents(res.events);
+    return res.events;
+  },
+
+  combatDefend: () => {
+    const state = get();
+    if (state.isCombatPaused) return [];
+    const res = triggerPlayerDefend(state.combat);
+    if (res.state !== state.combat) {
+      set({ combat: res.state });
+    }
+    emitCombatEvents(res.events);
+    return res.events;
+  },
+
+  combatSpecial: (rng = Math.random) => {
+    const state = get();
+    if (state.isCombatPaused) return [];
+    const res = triggerPlayerSpecial(state.combat, rng);
+    if (res.state !== state.combat) {
+      set({ combat: res.state });
+    }
+    emitCombatEvents(res.events);
+    return res.events;
+  },
+
+  combatUltimate: (rng = Math.random) => {
+    const state = get();
+    if (state.isCombatPaused) return [];
+    const res = triggerPlayerUltimate(state.combat, rng);
+    if (res.state !== state.combat) {
+      set({ combat: res.state });
+    }
+    emitCombatEvents(res.events);
+    return res.events;
+  },
+
+  restartWave: (waveNumber) => {
+    const state = get();
+    const targetWave = waveNumber ?? state.combat.waveNumber;
+    const nextCombat = createCombatState(
+      state.loadout,
+      state.companions,
+      targetWave,
+      getWaveEnemyDefinitions(targetWave),
+    );
+    set({
+      combat: nextCombat,
+      isManualPaused: false,
+      isCombatPaused: state.isBagOpen,
+      toastMessage: `Wave ${targetWave} started!`,
+    });
+  },
+
+  nextWave: () => {
+    const state = get();
+    const targetWave = state.combat.waveNumber + 1;
+    const nextCombat = createCombatState(
+      state.loadout,
+      state.companions,
+      targetWave,
+      getWaveEnemyDefinitions(targetWave),
+    );
+    set({
+      combat: nextCombat,
+      isBagOpen: false,
+      isManualPaused: false,
+      isCombatPaused: false,
+      toastMessage: `Advancing to Wave ${targetWave}!`,
+    });
+  },
+
+  spawnTestEnemy: () => {
+    const state = get();
+    const nextCombat = spawnCombatEnemy(state.combat, undefined, 0.35);
+    set({
+      combat: nextCombat,
+      toastMessage: `Spawned ${nextCombat.enemy?.name ?? 'Enemy'}!`,
+    });
+  },
 
   resetStore: () => set(createInitialGameState()),
 }));

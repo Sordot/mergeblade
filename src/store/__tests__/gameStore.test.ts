@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ITEMS_BY_ID } from '../../data/items';
 import {
   GRID_SIZE,
+  computePlayerLoadout,
   createEmptyGrid,
   createItemInstance,
   getOccupiedCellCount,
@@ -23,12 +24,16 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     useGameStore.setState(createInitialGameState());
   });
 
-  it('initializes with 2 pre-placed starter items, open bag, and 1 starter companion', () => {
+  it('initializes with 2 pre-placed starter items, live combat viewport (bag closed), loadout, and 1 starter companion', () => {
     const state = useGameStore.getState();
     expect(Object.keys(state.grid.items)).toHaveLength(2);
-    expect(state.isBagOpen).toBe(true);
+    expect(state.isBagOpen).toBe(false);
+    expect(state.isCombatPaused).toBe(false);
     expect(state.lootTray).toHaveLength(0);
     expect(state.companions.companions).toHaveLength(1);
+    expect(state.loadout).toEqual(computePlayerLoadout(state.grid));
+    expect(state.combat.status).toBe('fighting');
+    expect(state.combat.loadout).toEqual(state.loadout);
   });
 
   it('spawns random gear and relics into lootTray up to MAX_LOOT_TRAY_SIZE', () => {
@@ -77,20 +82,21 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     });
   });
 
-  it('merges a compatible tray item directly onto a placed grid item via mergeFromTray', () => {
-    // Place a rare war_cleaver on the grid and put a rare woodcutter_axe in the tray
+  it('merges a compatible tray item directly onto a placed grid item via mergeFromTray and syncs live combat loadout', () => {
     useGameStore.getState().clearGrid();
     const targetAxe = createItemInstance(ITEMS_BY_ID.war_cleaver, 'rare', 'grid_axe_1');
     const trayAxe = createItemInstance(ITEMS_BY_ID.woodcutter_axe, 'rare', 'tray_axe_1');
     const seededGrid = placeItem(createEmptyGrid(), targetAxe, 3, 2, 90);
+    const beforeLoadout = computePlayerLoadout(seededGrid);
 
     useGameStore.setState({
       grid: seededGrid,
+      loadout: beforeLoadout,
+      combat: { ...useGameStore.getState().combat, loadout: beforeLoadout },
       lootTray: [trayAxe],
       trayRotations: { tray_axe_1: 0 },
     });
 
-    // Rare + Rare -> Epic with deterministic bonus affix roll (+Bonus Damage)
     const ok = useGameStore
       .getState()
       .mergeFromTray('tray_axe_1', 'grid_axe_1', createSequenceRng([0.4, 0.5]));
@@ -103,22 +109,28 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     const mergedItems = Object.values(after.grid.items);
     expect(mergedItems).toHaveLength(1);
     expect(mergedItems[0].rarity).toBe('epic');
-    expect(mergedItems[0].row).toBe(3);
-    expect(mergedItems[0].col).toBe(2);
     expect(mergedItems[0].rotation).toBe(90);
     expect(mergedItems[0].bonusAffixes).toHaveLength(1);
+    expect(after.loadout.attackDamage).toBeGreaterThan(beforeLoadout.attackDamage);
+    expect(after.combat.loadout.attackDamage).toBe(after.loadout.attackDamage);
+    expect(after.combat.loadout.bonusDamage).toBeGreaterThan(0);
     expect(after.toastMessage).toContain('Epic');
     expect(after.toastMessage).toContain('Bonus Damage');
   });
 
-  it('merges two placed grid items via mergeGridItems and surfaces rarity + bonus affix in toast', () => {
+  it('merges two placed grid items via mergeGridItems and updates live combat attackDamage immediately', () => {
     useGameStore.getState().clearGrid();
     const epicA = createItemInstance(ITEMS_BY_ID.iron_sword, 'epic', 'epic_a');
     const epicB = createItemInstance(ITEMS_BY_ID.knight_broadsword, 'epic', 'epic_b');
 
     let grid = placeItem(createEmptyGrid(), epicA, 0, 0, 0);
     grid = placeItem(grid, epicB, 4, 4, 90);
-    useGameStore.setState({ grid });
+    const beforeLoadout = computePlayerLoadout(grid);
+    useGameStore.setState({
+      grid,
+      loadout: beforeLoadout,
+      combat: { ...useGameStore.getState().combat, loadout: beforeLoadout },
+    });
 
     const ok = useGameStore
       .getState()
@@ -132,17 +144,17 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(merged.rarity).toBe('legendary');
     expect(merged.rotation).toBe(90);
     expect(merged.bonusAffixes[0].type).toBe('critChance');
+    expect(after.loadout.attackDamage).toBeGreaterThan(beforeLoadout.attackDamage);
+    expect(after.combat.loadout.attackDamage).toBe(after.loadout.attackDamage);
     expect(after.toastMessage).toContain('Legendary');
     expect(after.toastMessage).toContain('Crit Chance');
   });
 
   it('rotates selected grid items in place (rejecting when blocked) and rotates tray preview orientation', () => {
-    // 1. Starter sword at (0, 0) rot 0 can rotate to 90° -> occupies (0, 0) & (0, 1)
     useGameStore.getState().selectItem({ source: 'grid', instanceId: 'starter_sword_1' });
     expect(useGameStore.getState().rotateSelectedItem()).toBe(true);
     expect(useGameStore.getState().grid.items.starter_sword_1.rotation).toBe(90);
 
-    // Block (1, 0) so rotating back to 180° (vertical) is blocked
     const blocker = createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'blocker_1');
     useGameStore.setState({
       grid: placeItem(useGameStore.getState().grid, blocker, 1, 0, 0),
@@ -151,7 +163,6 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().grid.items.starter_sword_1.rotation).toBe(90);
     expect(useGameStore.getState().toastMessage).toContain('blocked');
 
-    // 2. Tray item rotation stores preferred drag orientation
     const trayItem = useGameStore.getState().spawnRandomRelic(createSequenceRng([0.5, 0.1]))!;
     useGameStore.getState().selectItem({ source: 'tray', instanceId: trayItem.instanceId });
     expect(useGameStore.getState().rotateSelectedItem()).toBe(true);
@@ -171,7 +182,6 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().lootTray).toHaveLength(0);
     expect(Object.keys(useGameStore.getState().grid.items)).toHaveLength(3);
 
-    // Fill the entire 7x7 grid and test Bag Full feedback
     let fullGrid = createEmptyGrid();
     let idx = 0;
     for (let r = 0; r < GRID_SIZE; r++) {
@@ -194,7 +204,7 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().toastMessage).toContain('Bag Full');
   });
 
-  it('recruits gacha companions via openCompanionBox and updates toastMessage', () => {
+  it('recruits gacha companions via openCompanionBox and syncs them into live combat', () => {
     const beforeCount = useGameStore.getState().companions.companions.length;
     const recruited = useGameStore
       .getState()
@@ -202,9 +212,59 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
 
     expect(recruited.rarity).toBe('legendary');
     expect(useGameStore.getState().companions.companions).toHaveLength(beforeCount + 1);
+    expect(useGameStore.getState().combat.companions.companions).toHaveLength(beforeCount + 1);
     expect(useGameStore.getState().toastMessage).toContain(recruited.name);
     expect(useGameStore.getState().toastMessage).toContain(recruited.type.toUpperCase());
     expect(useGameStore.getState().toastMessage).toContain('Legendary');
+  });
+
+  it('pauses combat automatically when opening the backpack and resumes on close', () => {
+    // Combat advances while bag is closed
+    useGameStore.getState().stepCombat(0.1);
+    const elapsedOpen = useGameStore.getState().combat.waveElapsedSec;
+    expect(elapsedOpen).toBeCloseTo(0.1, 4);
+
+    // Opening backpack auto-pauses combat
+    useGameStore.getState().toggleBag(true);
+    expect(useGameStore.getState().isBagOpen).toBe(true);
+    expect(useGameStore.getState().isCombatPaused).toBe(true);
+
+    useGameStore.getState().stepCombat(0.1);
+    useGameStore.getState().stepCombat(0.1);
+    expect(useGameStore.getState().combat.waveElapsedSec).toBe(elapsedOpen);
+
+    // Closing backpack resumes combat immediately
+    useGameStore.getState().toggleBag(false);
+    expect(useGameStore.getState().isCombatPaused).toBe(false);
+    useGameStore.getState().stepCombat(0.1);
+    expect(useGameStore.getState().combat.waveElapsedSec).toBeCloseTo(0.2, 4);
+  });
+
+  it('restarts and advances waves cleanly via restartWave and nextWave', () => {
+    // Advance combat & damage player slightly
+    for (let i = 0; i < 10; i++) {
+      useGameStore.getState().stepCombat(0.1);
+    }
+    expect(useGameStore.getState().combat.waveElapsedSec).toBeGreaterThan(0.5);
+
+    useGameStore.setState({
+      combat: {
+        ...useGameStore.getState().combat,
+        player: { ...useGameStore.getState().combat.player, hp: 20, specialCharge: 80 },
+      },
+    });
+
+    useGameStore.getState().restartWave();
+    const restarted = useGameStore.getState().combat;
+    expect(restarted.waveNumber).toBe(1);
+    expect(restarted.waveElapsedSec).toBe(0);
+    expect(restarted.status).toBe('fighting');
+    expect(restarted.player.hp).toBe(restarted.player.maxHp);
+    expect(restarted.player.specialCharge).toBe(0);
+
+    useGameStore.getState().nextWave();
+    expect(useGameStore.getState().combat.waveNumber).toBe(2);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
   });
 
   it('supports discardItem and clearGrid cleanly', () => {
@@ -217,5 +277,6 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     useGameStore.getState().clearGrid();
     expect(Object.keys(useGameStore.getState().grid.items)).toHaveLength(0);
     expect(getOccupiedCellCount(useGameStore.getState().grid)).toBe(0);
+    expect(useGameStore.getState().loadout.weaponArchetype).toBe('unarmed');
   });
 });

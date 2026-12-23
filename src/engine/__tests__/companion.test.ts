@@ -60,7 +60,7 @@ describe('Companion Auto-Action System', () => {
     expect(sim.state.companions[0].cooldownRemainingSec).toBe(0.5);
     system = sim.state;
 
-    // Advance 0.5s -> reaches 2.0s, triggers once
+    // Advance 0.5s -> reaches 2.0s, triggers once (20% rebalanced power = 2)
     const tick = tickCompanions(system, 0.5);
     expect(tick.actions).toHaveLength(1);
     expect(tick.actions[0]).toMatchObject({
@@ -68,7 +68,7 @@ describe('Companion Auto-Action System', () => {
       companionInstanceId: 'comp_atk_1',
       triggeredAtSec: 2,
       reason: 'interval',
-      damage: 12,
+      damage: 2,
     });
     expect(tick.state.companions[0].triggerCount).toBe(1);
     system = tick.state;
@@ -80,7 +80,7 @@ describe('Companion Auto-Action System', () => {
     expect(sim.state.companions[0].triggerCount).toBe(3);
     expect(sim.state.companions[0].cooldownRemainingSec).toBe(1.5);
 
-    // Applying actions reduces enemy HP cleanly
+    // Applying actions reduces enemy HP cleanly (2 triggers x 2 damage = 4 damage -> 46 HP)
     const combat: CombatSnapshot = {
       playerHp: 80,
       playerMaxHp: 100,
@@ -89,7 +89,7 @@ describe('Companion Auto-Action System', () => {
       enemyHp: 50,
     };
     const afterCombat = applyCompanionActions(combat, sim.actions);
-    expect(afterCombat.enemyHp).toBe(26);
+    expect(afterCombat.enemyHp).toBe(46);
   });
 
   it('fires defend companion on interval or enemy telegraph without double-firing on cooldown', () => {
@@ -114,7 +114,9 @@ describe('Companion Auto-Action System', () => {
       shieldAmount: expectedShield,
     });
     if (telegraphTick.actions[0].type === 'defend') {
-      expect(telegraphTick.actions[0].blockWindowBonusSec).toBeGreaterThan(0);
+      // Modest rebalanced block-window extension (+0.04s to +0.08s)
+      expect(telegraphTick.actions[0].blockWindowBonusSec).toBeGreaterThanOrEqual(0.04);
+      expect(telegraphTick.actions[0].blockWindowBonusSec).toBeLessThanOrEqual(0.08);
       expect(telegraphTick.actions[0].durationSec).toBeGreaterThan(0);
     }
     system = telegraphTick.state;
@@ -185,14 +187,23 @@ describe('Companion Auto-Action System', () => {
 
     expect(state1.companions[0].triggerCount).toBe(1);
     expect(state5.companions[0].triggerCount).toBe(1);
-    expect(heal1Amount).toBe(10);
-    // power(10) * rare(1.8) * level5(1 + 4*0.15 = 1.6) = 28.8 -> 29
-    expect(heal5Amount).toBe(29);
+    // 20% rebalanced heal: common lvl1 = 2 HP
+    expect(heal1Amount).toBe(2);
+    // power(2) * rare(1.8) * level5(1 + 4*0.15 = 1.6) = 5.76 -> 6 HP
+    expect(heal5Amount).toBe(6);
     expect(heal5Amount).toBeGreaterThan(heal1Amount);
+
+    // Effective power enforces minimum floor of 1 even for fractional/zero base power
+    expect(
+      calculateCompanionEffectivePower({
+        ...level1Healer,
+        power: 0,
+      }),
+    ).toBe(1);
 
     // Applying heal clamps at playerMaxHp
     const combat: CombatSnapshot = {
-      playerHp: 90,
+      playerHp: 97,
       playerMaxHp: 100,
       playerShield: 0,
       activeBlockWindowBonusSec: 0,

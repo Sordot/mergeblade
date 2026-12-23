@@ -109,13 +109,14 @@ export function rollGachaCompanion(
 }
 
 /**
- * Calculates scaled companion output from base `power`, `rarity`, and `level`.
+ * Calculates scaled companion output from base `power`, `rarity`, and `level`,
+ * floored cleanly at `1` so low-level support pets never output `0`.
  */
 export function calculateCompanionEffectivePower(companion: Companion): number {
   const effectiveLevel = Math.max(1, companion.level);
   const levelMultiplier = 1 + (effectiveLevel - 1) * COMPANION_LEVEL_SCALE_PER_LEVEL;
   const rarityMultiplier = RARITY_MULTIPLIERS[companion.rarity];
-  return Math.round(companion.power * rarityMultiplier * levelMultiplier);
+  return Math.max(1, Math.round(companion.power * rarityMultiplier * levelMultiplier));
 }
 
 function buildCompanionAction(
@@ -140,8 +141,9 @@ function buildCompanionAction(
     }
 
     case 'defend': {
+      // Modest support block-window extension (~+0.04s to +0.08s)
       const blockWindowBonusSec =
-        Math.round((0.05 + Math.min(0.25, effectivePower * 0.005)) * 1000) / 1000;
+        Math.round(Math.min(0.08, 0.035 + effectivePower * 0.0035) * 1000) / 1000;
       const action: DefendCompanionAction = {
         type: 'defend',
         companionId: companion.id,

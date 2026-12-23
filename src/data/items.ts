@@ -149,6 +149,7 @@ export const ITEMS_BY_ID: Readonly<Record<string, ItemDefinition>> = Object.from
 
 /**
  * Starter gacha companion templates covering attack, defend, and heal roles.
+ * Base power values are balanced at 20% passive-support scale (Slice 0.3b).
  */
 export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
   {
@@ -156,7 +157,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Ember Fox',
     type: 'attack',
     cooldownSec: 2.0,
-    basePower: 12,
+    basePower: 2,
     description: 'Launches a searing spark at the enemy every cooldown cycle.',
   },
   {
@@ -164,7 +165,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Thunder Hawk',
     type: 'attack',
     cooldownSec: 2.5,
-    basePower: 16,
+    basePower: 3,
     description: 'Dives with crackling talons for burst strike damage.',
   },
   {
@@ -172,7 +173,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Aegis Golem',
     type: 'defend',
     cooldownSec: 4.0,
-    basePower: 15,
+    basePower: 3,
     description: 'Raises a stone barrier on interval or incoming enemy telegraph.',
   },
   {
@@ -180,7 +181,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Crystal Tortoise',
     type: 'defend',
     cooldownSec: 3.5,
-    basePower: 12,
+    basePower: 2,
     description: 'Projects a prismatic shell that widens your block window.',
   },
   {
@@ -188,7 +189,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Moss Sprite',
     type: 'heal',
     cooldownSec: 3.0,
-    basePower: 10,
+    basePower: 2,
     description: 'Mends wounds periodically with forest vitality.',
   },
   {
@@ -196,7 +197,7 @@ export const STARTER_COMPANIONS: readonly CompanionTemplate[] = [
     name: 'Sun Wisp',
     type: 'heal',
     cooldownSec: 4.0,
-    basePower: 14,
+    basePower: 3,
     description: 'Bathes the hero in warm light to restore health.',
   },
 ] as const;

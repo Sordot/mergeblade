@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useGameStore } from './store/gameStore';
 import { BackpackDrawer } from './ui/BackpackDrawer';
-import { CombatPlaceholder } from './ui/CombatPlaceholder';
+import { CombatViewport } from './ui/CombatViewport';
 import { SandboxToolbar } from './ui/SandboxToolbar';
 import './ui/styles.css';
 
@@ -19,7 +19,7 @@ export function App() {
 
   return (
     <div className="app-viewport">
-      <main className="mobile-frame">
+      <main className="app-shell">
         <SandboxToolbar />
 
         <div className="stage-shell">
@@ -37,7 +37,7 @@ export function App() {
             </div>
           )}
 
-          <CombatPlaceholder />
+          <CombatViewport />
           <BackpackDrawer />
         </div>
       </main>

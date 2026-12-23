@@ -193,3 +193,165 @@ export interface CombatSnapshot {
   activeBlockWindowBonusSec: number;
   enemyHp: number;
 }
+
+export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'unarmed';
+
+export interface PlayerCombatStats {
+  attackDamage: number;
+  bonusDamage: number;
+  totalAttackDamage: number;
+  maxHp: number;
+  totalArmor: number;
+  armorMitigation: number;
+  critChance: number;
+  blockWindowBonusSec: number;
+  defendWindowSec: number;
+  attackCooldownSec: number;
+  weaponArchetype: WeaponVisualArchetype;
+  weaponRarity: Rarity | null;
+}
+
+export type DefenseType = 'block' | 'dodge';
+
+export type EnemyArchetype = 'bandit' | 'boar' | 'brute';
+
+export type EnemyPhase = 'approaching' | 'idle' | 'telegraph' | 'recover' | 'staggered';
+
+export interface EnemyDefinition {
+  id: string;
+  name: string;
+  archetype: EnemyArchetype;
+  maxHp: number;
+  attackDamage: number;
+  /** Road approach speed in normalized distance units per second (`1.0` -> `0.0`). */
+  approachSpeed: number;
+  idleSec: number;
+  telegraphSec: number;
+  recoverSec: number;
+  /** Ordered sequence of attack defense types repeated during combat. */
+  attackPattern: readonly DefenseType[];
+}
+
+export interface ActiveEnemy {
+  instanceId: string;
+  definitionId: string;
+  name: string;
+  archetype: EnemyArchetype;
+  hp: number;
+  maxHp: number;
+  attackDamage: number;
+  approachSpeed: number;
+  idleSec: number;
+  telegraphSec: number;
+  recoverSec: number;
+  attackPattern: readonly DefenseType[];
+  /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
+  distance: number;
+  phase: EnemyPhase;
+  phaseElapsedSec: number;
+  phaseDurationSec: number;
+  attackIndex: number;
+  currentDefenseType: DefenseType;
+}
+
+export type CombatStatus = 'fighting' | 'wave_clear' | 'defeated';
+
+export interface PlayerCombatRuntime {
+  hp: number;
+  maxHp: number;
+  shield: number;
+  attackCooldownRemainingSec: number;
+  defendActiveRemainingSec: number;
+  defendElapsedSec: number;
+  defendCooldownRemainingSec: number;
+  companionBlockWindowBonusSec: number;
+  companionBlockBuffRemainingSec: number;
+  specialCharge: number;
+  ultimateCharge: number;
+}
+
+export interface CombatState {
+  waveNumber: number;
+  waveElapsedSec: number;
+  waveDurationSec: number;
+  /** True once wave timer hits 25s; halts new spawns until the active enemy is defeated. */
+  isOvertime: boolean;
+  status: CombatStatus;
+  roadScrollDistance: number;
+  enemiesDefeated: number;
+  enemySpawnSeq: number;
+  loadout: PlayerCombatStats;
+  player: PlayerCombatRuntime;
+  enemy: ActiveEnemy | null;
+  enemyQueue: readonly EnemyDefinition[];
+  companions: CompanionSystemState;
+}
+
+export type CombatEvent =
+  | {
+      type: 'player_attack';
+      kind: 'basic' | 'special' | 'ultimate';
+      hit: boolean;
+      damage: number;
+      crit: boolean;
+      weaponArchetype: WeaponVisualArchetype;
+    }
+  | {
+      type: 'enemy_damaged';
+      enemyInstanceId: string;
+      damage: number;
+      crit: boolean;
+      source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion';
+      remainingHp: number;
+    }
+  | {
+      type: 'player_blocked';
+      perfect: boolean;
+      rawDamage: number;
+      damageTaken: number;
+      mitigatedDamage: number;
+      counterDamage: number;
+    }
+  | {
+      type: 'player_dodged';
+      perfect: boolean;
+      evadedDamage: number;
+    }
+  | {
+      type: 'player_hit';
+      rawDamage: number;
+      mitigatedDamage: number;
+      shieldAbsorbed: number;
+      hpDamage: number;
+    }
+  | {
+      type: 'enemy_telegraph_start';
+      enemyInstanceId: string;
+      enemyName: string;
+      defenseType: DefenseType;
+      durationSec: number;
+    }
+  | {
+      type: 'enemy_defeated';
+      enemyInstanceId: string;
+      enemyName: string;
+      archetype: EnemyArchetype;
+    }
+  | {
+      type: 'companion_action';
+      action: CompanionAction;
+    }
+  | {
+      type: 'wave_clear';
+      waveNumber: number;
+      enemiesDefeated: number;
+    }
+  | {
+      type: 'player_defeated';
+      waveNumber: number;
+    };
+
+export interface CombatStepResult {
+  state: CombatState;
+  events: CombatEvent[];
+}
