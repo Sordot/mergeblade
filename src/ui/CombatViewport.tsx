@@ -13,6 +13,7 @@ export function CombatViewport() {
   const waveDurationSec = useGameStore((state) => state.combat.waveDurationSec);
   const isOvertime = useGameStore((state) => state.combat.isOvertime);
   const status = useGameStore((state) => state.combat.status);
+  const enemy = useGameStore((state) => state.combat.enemy);
   const enemiesDefeated = useGameStore((state) => state.combat.enemiesDefeated);
   const player = useGameStore((state) => state.combat.player);
   const loadout = useGameStore((state) => state.combat.loadout);
@@ -155,6 +156,10 @@ export function CombatViewport() {
     (loadout.defendWindowSec + player.companionBlockWindowBonusSec) * 1000,
   );
 
+  const showResultOverlay =
+    !isBagOpen &&
+    (status === 'defeated' || (status === 'wave_clear' && (!enemy || enemy.hp <= 0)));
+
   return (
     <section className="combat-stage" aria-label="First-person combat viewport">
       <div className="combat-canvas-wrap">
@@ -218,7 +223,7 @@ export function CombatViewport() {
         <CombatHUD />
 
         {/* Minimal Wave Clear / Defeat Overlay */}
-        {status !== 'fighting' && !isBagOpen && (
+        {showResultOverlay && (
           <div className="wave-result-overlay" role="dialog" aria-label="Wave status">
             <div className={`wave-result-card wave-result-card--${status}`}>
               <h2 className="wave-result-title">

@@ -267,6 +267,52 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().isBagOpen).toBe(false);
   });
 
+  it('stays in overtime fighting at 60fps when the 25s timer ends mid-fight and only clears on final kill', () => {
+    const dt = 1 / 60;
+    // Step through 25+ seconds at 60fps while blocking incoming telegraphs so player survives
+    for (let frame = 0; frame < 60 * 26; frame++) {
+      const state = useGameStore.getState();
+      const enemy = state.combat.enemy;
+      if (
+        enemy?.phase === 'telegraph' &&
+        enemy.phaseDurationSec - enemy.phaseElapsedSec <= 0.14
+      ) {
+        state.combatDefend();
+      }
+      state.stepCombat(dt, () => 0.99);
+    }
+
+    const atOvertime = useGameStore.getState().combat;
+    expect(atOvertime.waveElapsedSec).toBe(25);
+    expect(atOvertime.isOvertime).toBe(true);
+    expect(atOvertime.enemy).not.toBeNull();
+    expect(atOvertime.enemy!.hp).toBeGreaterThan(0);
+    expect(atOvertime.status).toBe('fighting');
+
+    // Keep ticking 2 more seconds in overtime -> must STILL stay fighting while enemy is alive
+    for (let frame = 0; frame < 60 * 2; frame++) {
+      const state = useGameStore.getState();
+      const enemy = state.combat.enemy;
+      if (
+        enemy?.phase === 'telegraph' &&
+        enemy.phaseDurationSec - enemy.phaseElapsedSec <= 0.14
+      ) {
+        state.combatDefend();
+      }
+      state.stepCombat(dt, () => 0.99);
+      expect(useGameStore.getState().combat.status).toBe('fighting');
+    }
+
+    // Finish off the active enemy -> wave clears ONLY after enemy HP reaches 0
+    while (useGameStore.getState().combat.status === 'fighting') {
+      useGameStore.getState().combatAttack(() => 0.99);
+      useGameStore.getState().stepCombat(0.05, () => 0.99);
+    }
+    const cleared = useGameStore.getState().combat;
+    expect(cleared.status).toBe('wave_clear');
+    expect(cleared.enemy).toBeNull();
+  });
+
   it('supports discardItem and clearGrid cleanly', () => {
     const spawned = useGameStore.getState().spawnRandomGear(createSequenceRng([0.1, 0.1]))!;
     useGameStore.getState().selectItem({ source: 'tray', instanceId: spawned.instanceId });
