@@ -3,17 +3,21 @@ import { ADVANCED_ENEMIES, BOSS_ENEMIES, ENEMIES_BY_ID, STARTER_ENEMIES } from '
 
 export const WAVES_PER_BIOME_RUN = 5;
 export const ENDLESS_WAVE_EXPONENTIAL_BASE = 1.12;
+export const ENDLESS_BOSS_EXPONENTIAL_BASE = 1.24;
 
 export const BIOMES: readonly BiomeDefinition[] = [
   {
     id: 'twilight_road',
     name: 'Twilight Road',
-    subtitle: 'Moonlit frontier highway prowled by bandits, boars, and the Iron Warlord.',
+    subtitle: 'Moonlit frontier highway prowled by bandits, bone slingers, and the Iron Warlord.',
     wavesPerRun: WAVES_PER_BIOME_RUN,
-    standardEnemyIds: ['road_bandit', 'dire_boar', 'iron_brute', 'shieldbearer', 'shadow_stalker'],
+    standardEnemyIds: ['road_bandit', 'dire_boar', 'bone_slinger', 'iron_brute', 'shieldbearer'],
     bossId: 'iron_warlord',
     hpMultiplier: 1.0,
     damageMultiplier: 1.0,
+    lootBias: {
+      label: 'Balanced Spoils',
+    },
     palette: {
       skyTop: '#070b16',
       skyMid: '#111c36',
@@ -28,15 +32,58 @@ export const BIOMES: readonly BiomeDefinition[] = [
     },
   },
   {
+    id: 'blighted_mire',
+    name: 'Blighted Mire',
+    subtitle: 'Toxic emerald bog haunted by plague alchemists, bone slingers, and the Mire Hydra.',
+    wavesPerRun: WAVES_PER_BIOME_RUN,
+    standardEnemyIds: [
+      'bone_slinger',
+      'plague_alchemist',
+      'dire_boar',
+      'shadow_stalker',
+      'road_bandit',
+    ],
+    bossId: 'mire_hydra_boss',
+    hpMultiplier: 1.18,
+    damageMultiplier: 1.14,
+    lootBias: {
+      label: '+20% Relic Drops',
+      relicWeightBonus: 0.2,
+    },
+    unlockRequiresBiomeId: 'twilight_road',
+    palette: {
+      skyTop: '#061412',
+      skyMid: '#0e2b25',
+      skyBottom: '#1c4437',
+      mountainColor: '#091f1a',
+      groundTop: '#12241d',
+      groundBottom: '#07110d',
+      roadColor: '#1e332a',
+      roadEdgeColor: 'rgba(52, 211, 153, 0.42)',
+      laneColor: 'rgba(167, 243, 208, 0.22)',
+      accentColor: '#34d399',
+    },
+  },
+  {
     id: 'ashen_wastes',
     name: 'Ashen Wastes',
-    subtitle: 'Scorched obsidian flats where stalkers and the Cinder Behemoth hunt.',
+    subtitle: 'Scorched obsidian flats where magma sentinels and the Cinder Behemoth hunt.',
     wavesPerRun: WAVES_PER_BIOME_RUN,
-    standardEnemyIds: ['dire_boar', 'shadow_stalker', 'road_bandit', 'shieldbearer', 'iron_brute'],
+    standardEnemyIds: [
+      'magma_sentinel',
+      'dire_boar',
+      'shadow_stalker',
+      'shieldbearer',
+      'iron_brute',
+    ],
     bossId: 'cinder_behemoth',
-    hpMultiplier: 1.32,
-    damageMultiplier: 1.25,
-    unlockRequiresBiomeId: 'twilight_road',
+    hpMultiplier: 1.34,
+    damageMultiplier: 1.24,
+    lootBias: {
+      label: '+20% Weapon Drops',
+      weaponWeightBonus: 0.2,
+    },
+    unlockRequiresBiomeId: 'blighted_mire',
     palette: {
       skyTop: '#180907',
       skyMid: '#3a140d',
@@ -51,15 +98,59 @@ export const BIOMES: readonly BiomeDefinition[] = [
     },
   },
   {
+    id: 'frostspire_keep',
+    name: 'Frostspire Keep',
+    subtitle: 'Glacial ramparts swept by blizzard steel, frost revenants, and the Glacier Sovereign.',
+    wavesPerRun: WAVES_PER_BIOME_RUN,
+    standardEnemyIds: [
+      'frost_revenant',
+      'shieldbearer',
+      'bone_slinger',
+      'iron_brute',
+      'shadow_stalker',
+    ],
+    bossId: 'glacier_sovereign_boss',
+    hpMultiplier: 1.5,
+    damageMultiplier: 1.34,
+    lootBias: {
+      label: '+20% Armor & +15% Scrap',
+      armorWeightBonus: 0.2,
+      scrapMultiplier: 1.15,
+    },
+    unlockRequiresBiomeId: 'ashen_wastes',
+    palette: {
+      skyTop: '#071322',
+      skyMid: '#122c4a',
+      skyBottom: '#234f78',
+      mountainColor: '#0c1f35',
+      groundTop: '#13273d',
+      groundBottom: '#08121f',
+      roadColor: '#213852',
+      roadEdgeColor: 'rgba(125, 211, 252, 0.46)',
+      laneColor: 'rgba(224, 242, 254, 0.26)',
+      accentColor: '#38bdf8',
+    },
+  },
+  {
     id: 'iron_citadel',
     name: 'Iron Citadel',
-    subtitle: 'Armored fortress bridge guarded by Shieldbearers and the Obsidian Warden.',
+    subtitle: 'Armored fortress bridge guarded by Valkyrie Lancers and the Obsidian Warden.',
     wavesPerRun: WAVES_PER_BIOME_RUN,
-    standardEnemyIds: ['shieldbearer', 'iron_brute', 'shadow_stalker', 'road_bandit'],
+    standardEnemyIds: [
+      'valkyrie_lancer',
+      'shieldbearer',
+      'magma_sentinel',
+      'frost_revenant',
+      'iron_brute',
+    ],
     bossId: 'obsidian_warden',
-    hpMultiplier: 1.65,
-    damageMultiplier: 1.45,
-    unlockRequiresBiomeId: 'ashen_wastes',
+    hpMultiplier: 1.66,
+    damageMultiplier: 1.44,
+    lootBias: {
+      label: '+10% Epic+ Odds',
+      epicRarityBonus: 0.1,
+    },
+    unlockRequiresBiomeId: 'frostspire_keep',
     palette: {
       skyTop: '#090915',
       skyMid: '#1b1635',
@@ -77,17 +168,34 @@ export const BIOMES: readonly BiomeDefinition[] = [
 
 export const BIOMES_BY_ID: Readonly<Record<BiomeId, BiomeDefinition>> = {
   twilight_road: BIOMES[0],
-  ashen_wastes: BIOMES[1],
-  iron_citadel: BIOMES[2],
+  blighted_mire: BIOMES[1],
+  ashen_wastes: BIOMES[2],
+  frostspire_keep: BIOMES[3],
+  iron_citadel: BIOMES[4],
 };
+
+function cloneEnemyDef(enemy: EnemyDefinition, hpScale: number, dmgScale: number): EnemyDefinition {
+  return {
+    ...enemy,
+    maxHp: Math.round(enemy.maxHp * hpScale),
+    attackDamage: Math.round(enemy.attackDamage * dmgScale),
+    approachShot: enemy.approachShot
+      ? {
+          triggerDistance: enemy.approachShot.triggerDistance,
+          move: { ...enemy.approachShot.move },
+        }
+      : undefined,
+    moves: enemy.moves.map((m) => ({ ...m })),
+  };
+}
 
 /**
  * Builds the enemy roster for a given Biome, Wave (1..5 or Endless 6+), and Ascension Level (0..N).
- * - Wave 1 of Twilight Road at Ascension 0 keeps the exact starter trio for benchmark parity.
- * - Waves 2–4 mix in Shieldbearer and Shadow Stalker scaled by wave, biome, and ascension.
+ * - Wave 1 of Twilight Road keeps the exact starter trio for benchmark parity.
+ * - Waves 2–4 deploy each Biome's signature 5-foe roster scaled by wave, biome, and ascension.
  * - Wave 5 spawns the Biome's signature Road Boss.
- * - Wave 6+ (Endless Mode): smooth exponential scaling (`1.12^(wave - 5)`), rotating all
- *   standard archetypes on non-boss waves and a scaled Road Boss every 5th wave (10, 15, 20...).
+ * - Wave 6+ (Endless Mode): smooth exponential scaling (`1.12^(wave - 5)` standard,
+ *   `1.16^(wave - 5)` bosses), rotating all 10 standard foes and 5 Road Bosses every 5 waves.
  */
 export function getBiomeWaveEnemies(
   biomeId: BiomeId,
@@ -104,14 +212,7 @@ export function getBiomeWaveEnemies(
   // Wave 5: Biome's signature Road Boss
   if (safeWave === biome.wavesPerRun) {
     const boss = ENEMIES_BY_ID[biome.bossId] ?? ENEMIES_BY_ID.iron_warlord;
-    return [
-      {
-        ...boss,
-        maxHp: Math.round(boss.maxHp * ascHpScale),
-        attackDamage: Math.round(boss.attackDamage * ascDmgScale),
-        moves: boss.moves.map((m) => ({ ...m })),
-      },
-    ];
+    return [cloneEnemyDef(boss, ascHpScale, ascDmgScale)];
   }
 
   // Endless Mode (Wave 6+): Exponential scaling & rotating Road Boss every 5 waves (10, 15, 20...)
@@ -119,16 +220,10 @@ export function getBiomeWaveEnemies(
     const endlessExp = Math.pow(ENDLESS_WAVE_EXPONENTIAL_BASE, safeWave - biome.wavesPerRun);
 
     if (safeWave % biome.wavesPerRun === 0) {
+      const bossExp = Math.pow(ENDLESS_BOSS_EXPONENTIAL_BASE, safeWave - biome.wavesPerRun);
       const bossRotationIndex = (Math.floor(safeWave / biome.wavesPerRun) - 1) % BOSS_ENEMIES.length;
       const boss = BOSS_ENEMIES[bossRotationIndex] ?? ENEMIES_BY_ID.iron_warlord;
-      return [
-        {
-          ...boss,
-          maxHp: Math.round(boss.maxHp * endlessExp * ascHpScale),
-          attackDamage: Math.round(boss.attackDamage * endlessExp * ascDmgScale),
-          moves: boss.moves.map((m) => ({ ...m })),
-        },
-      ];
+      return [cloneEnemyDef(boss, bossExp * ascHpScale, endlessExp * ascDmgScale)];
     }
 
     const allStandard: readonly EnemyDefinition[] = [...STARTER_ENEMIES, ...ADVANCED_ENEMIES];
@@ -136,12 +231,9 @@ export function getBiomeWaveEnemies(
     const wave4BaseHp = (1 + 3 * 0.18) * biome.hpMultiplier;
     const wave4BaseDmg = (1 + 3 * 0.12) * biome.damageMultiplier;
 
-    return rotated.map((enemy) => ({
-      ...enemy,
-      maxHp: Math.round(enemy.maxHp * wave4BaseHp * endlessExp * ascHpScale),
-      attackDamage: Math.round(enemy.attackDamage * wave4BaseDmg * endlessExp * ascDmgScale),
-      moves: enemy.moves.map((m) => ({ ...m })),
-    }));
+    return rotated.map((enemy) =>
+      cloneEnemyDef(enemy, wave4BaseHp * endlessExp * ascHpScale, wave4BaseDmg * endlessExp * ascDmgScale),
+    );
   }
 
   // Wave 1 on Twilight Road uses classic starter trio; deeper waves & biomes introduce full roster
@@ -155,10 +247,5 @@ export function getBiomeWaveEnemies(
   const waveHpScale = (1 + (safeWave - 1) * 0.18) * biome.hpMultiplier * ascHpScale;
   const waveDmgScale = (1 + (safeWave - 1) * 0.12) * biome.damageMultiplier * ascDmgScale;
 
-  return baseDefs.map((enemy) => ({
-    ...enemy,
-    maxHp: Math.round(enemy.maxHp * waveHpScale),
-    attackDamage: Math.round(enemy.attackDamage * waveDmgScale),
-    moves: enemy.moves.map((m) => ({ ...m })),
-  }));
+  return baseDefs.map((enemy) => cloneEnemyDef(enemy, waveHpScale, waveDmgScale));
 }

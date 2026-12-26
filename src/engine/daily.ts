@@ -12,7 +12,9 @@ import type {
 
 const DAILY_BIOME_POOL: readonly BiomeId[] = [
   'twilight_road',
+  'blighted_mire',
   'ashen_wastes',
+  'frostspire_keep',
   'iron_citadel',
 ] as const;
 

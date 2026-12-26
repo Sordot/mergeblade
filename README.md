@@ -10,9 +10,11 @@
   - **`BLOCK ONLY` (Cyan):** Hold Defend to block (`85%` mitigation) or time a late hold inside the `0.18s` window for a **Perfect Parry** (`100%` mitigation, enemy stagger, Armor crack, and a `1.5s` **Punish Window**).
   - **`DODGE ONLY` (Crimson):** Unblockable attacks require a fresh, tight late tap (`<= 0.20s`). Holding Guard too early triggers **Guard Crush** (full damage + `0.35s` stagger).
   - **Attack Commitment:** Active swings carry a brief `0.16s` commitment window (`0.24s` for Special) so greedy late swings cannot instant-cancel into Guard.
-- **7×7 Polyomino Backpack & Synergies (Between Waves):** Drag, rotate (`90°`), and merge matching gear/relics (`Common → Uncommon → Rare → Epic → Legendary`) to unlock bonus affixes, **orthogonal neighbor synergies**, **2-piece Set Bonuses**, and **Elemental Status Effects** (`Burn`, `Chill`, `Bleed`, `Shock`).
+- **3 Playable Hero Classes:** Choose **Vanguard** (*Iron Guard*: `+10%` Max HP, `+30ms` Parry window), **Skirmisher** (*Shadowstep*: `+8%` Crit, `+20%` Special charge on Perfect Dodge), or unlockable **Runesmith** (*Master Crafter*: `+25` starting Scrap, `+15%` salvage Scrap).
+- **7×7 Obsidian Polyomino Backpack, Molten-Gold Synergy Beams & Live Stat-Delta Previews (Between Waves):** Drag, rotate (`90°`), swap single occupied slots (`⇄`), watch live pre-drop `+SYN` molten-gold SVG synergy beams and header stat-delta pills (`ATK 42→58`) while dragging, and trigger juicy gold-vein merge celebrations (`Common → Uncommon → Rare → Epic → Legendary`) to unlock bonus affixes, **orthogonal neighbor synergies**, **2-piece Set Bonuses**, and **Elemental Status Effects** (`Burn`, `Chill`, `Bleed`, `Shock`).
+- **Obsidian & Gold Visual Identity, Multi-Stage Chests, Codex & Cosmetic Themes:** Designed around purplish-black obsidian surfaces veined with shining gold, featuring an ambient twilight title backdrop, multi-stage obsidian loot chest openings, delayed gold HP damage ghost bars, live `defenseStreak` badges, radial cooldown sweeps, dynamic combat camera feel, 5-biome roadside props, 15-enemy Bestiary, and 8 zero-power-creep **Mastery Feats** unlocking **Gilded Forge** (2 Feats) and **Abyssal Crown** (5 Feats) themes — all degrading cleanly under **Reduced Motion**.
 - **Scrap Forge & Road Forks:** Salvage unwanted drops into Scrap to forge targeted Weapons/Armor/Relics, reroll Epic+ affixes, or buy Companion Boxes (duplicate pulls fuse pets up to `Lv.3 ★★★`). Choose between **Standard Road**, **Elite Ambush**, **Blood Shrine**, and **Wandering Tinker** forks between waves.
-- **3 Biome Roads, Seeded Daily Road & Endless Ascension:** Conquer **Twilight Road**, **Ashen Wastes**, and **Iron Citadel** to earn **Ascension Keys** for permanent Camp Upgrades, test your build on the deterministic **Daily Road** (with shareable spoiler-free results), or push past Wave 5 into **Endless Road (Wave 6+)** with scaling Bosses every 5 waves.
+- **5 Biome Roads, Interactive World Map, Daily Road & Endless Ascension:** Chart your progression across **Twilight Road**, **Blighted Mire** (`+20%` Relics), **Ashen Wastes** (`+20%` Weapons), **Frostspire Keep** (`+20%` Armor & `+15%` Scrap), and **Iron Citadel** (`+10%` Epic+ odds) against 10 standard foes (featuring 2-hit combos, mid-approach ranged shots, and reflective Counter-Stances) and 5 Road Bosses, or push into **Endless Road (Wave 6+)** with escalating Bosses every 5 waves.
 
 ---
 
@@ -54,7 +56,7 @@ npm run build
 # Wave 1 4-Policy benchmark (Mash vs. Turtle vs. Greedy Swinger vs. Read & React)
 node -e "const esbuild = require('esbuild'); const out = esbuild.buildSync({ entryPoints: ['scripts/probe.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }); eval(out.outputFiles[0].text);"
 
-# Full Wave 1 + 3-Biome x Ascension 0/2 Road Boss suite
+# Full Wave 1 + 5-Biome Bosses + 3-Class Wave 1 + Endless Wave 10/15 Boss suite
 node -e "process.argv.push('--full'); const esbuild = require('esbuild'); const out = esbuild.buildSync({ entryPoints: ['scripts/probe.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }); eval(out.outputFiles[0].text);"
 ```
 

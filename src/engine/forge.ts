@@ -1,3 +1,4 @@
+import { HERO_CLASSES_BY_ID } from '../data/classes';
 import {
   STARTER_ARMOR,
   STARTER_COMPANIONS,
@@ -12,6 +13,7 @@ import type {
   BonusAffix,
   Companion,
   GridState,
+  HeroClassId,
   ItemCategory,
   ItemDefinition,
   ItemInstance,
@@ -105,10 +107,16 @@ export function getDiscountedForgeCost(baseCost: number, discountRatio: number =
 }
 
 /**
- * Returns the Scrap value gained when salvaging an item of a given rarity.
+ * Returns the Scrap value gained when salvaging an item of a given rarity,
+ * optionally applying Hero Class salvage multipliers (e.g., Runesmith +15%).
  */
-export function getSalvageValue(item: Pick<ItemInstance, 'rarity'>): number {
-  return SALVAGE_VALUES[item.rarity];
+export function getSalvageValue(
+  item: Pick<ItemInstance, 'rarity'>,
+  classId?: HeroClassId,
+): number {
+  const base = SALVAGE_VALUES[item.rarity];
+  const mult = classId ? HERO_CLASSES_BY_ID[classId]?.passive.salvageScrapMultiplier ?? 1 : 1;
+  return Math.round(base * mult);
 }
 
 function getPoolForCategory(category: ItemCategory): readonly ItemDefinition[] {

@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react';
 import { sfx } from '../audio/sfx';
+import { UI_THEMES, isUiThemeUnlocked, type UiThemeId } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import {
   exportSaveBundle,
   formatKeybindLabel,
   type KeybindAction,
 } from '../store/persistence';
+
+const THEME_SWATCHES: Readonly<Record<UiThemeId, [string, string, string]>> = {
+  twilight_slate: ['#110b1c', '#2a1d44', '#f5c84c'],
+  gilded_forge: ['#19100b', '#3f2818', '#fbbf24'],
+  obsidian_citadel: ['#12081c', '#3a1a52', '#f43f5e'],
+};
 
 const KEYBIND_ROWS: readonly { action: KeybindAction; label: string; hint: string }[] = [
   { action: 'attack', label: 'Attack (Hold)', hint: 'Primary melee strike' },
@@ -144,6 +151,8 @@ export function SettingsModal() {
           </button>
         </header>
 
+        <div className="obsidian-divider" aria-hidden="true" />
+
         {/* Accessibility & Audio */}
         <section className="settings-section" aria-label="Accessibility and Audio">
           <h3 className="settings-section-title">Accessibility & Audio</h3>
@@ -222,6 +231,59 @@ export function SettingsModal() {
                 aria-label="SFX Volume"
               />
             </div>
+          </div>
+        </section>
+
+        {/* Unlockable Cosmetic UI Themes (Zero Power Creep) */}
+        <section className="settings-section" aria-label="Cosmetic UI Themes">
+          <div className="settings-section-head">
+            <h3 className="settings-section-title">Cosmetic UI Theme</h3>
+            <span className="settings-row-desc">
+              {meta.unlockedFeatIds.length}/8 Mastery Feats Unlocked
+            </span>
+          </div>
+          <div className="theme-selector-grid">
+            {UI_THEMES.map((theme) => {
+              const unlocked = isUiThemeUnlocked(meta, theme.id);
+              const active = settings.uiTheme === theme.id;
+              const swatches = THEME_SWATCHES[theme.id];
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  disabled={!unlocked}
+                  className={`theme-option-btn ${active ? 'theme-option-btn--active' : ''} ${
+                    !unlocked ? 'theme-option-btn--locked' : ''
+                  }`}
+                  onClick={() => {
+                    updateSettings({ uiTheme: theme.id });
+                    sfx.playGridSnap();
+                  }}
+                >
+                  <span className="theme-swatch-row" aria-hidden="true">
+                    {swatches.map((color, idx) => (
+                      <span
+                        key={idx}
+                        className="theme-swatch-dot"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </span>
+                  <span className="theme-option-name">{theme.name}</span>
+                  <span className="theme-option-meta">
+                    {unlocked
+                      ? active
+                        ? theme.requiredFeats === 0
+                          ? 'Active • Default'
+                          : 'Active'
+                        : theme.requiredFeats === 0
+                          ? 'Default'
+                          : 'Unlocked'
+                      : `🔒 ${theme.requiredFeats} Feats`}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
 

@@ -230,6 +230,33 @@ export interface CombatSnapshot {
 
 export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'warhammer' | 'unarmed';
 
+export type HeroClassId = 'vanguard' | 'skirmisher' | 'runesmith';
+
+export interface HeroClassPassive {
+  name: string;
+  description: string;
+  maxHpMultiplier: number;
+  blockWindowBonusSec: number;
+  critChanceBonus: number;
+  perfectDodgeSpecialChargeBonusRatio: number;
+  startingScrapBonus: number;
+  salvageScrapMultiplier: number;
+}
+
+export interface HeroClassDefinition {
+  id: HeroClassId;
+  name: string;
+  role: string;
+  description: string;
+  accentColor: string;
+  starterWeaponId: string;
+  starterRelicId: string;
+  starterCompanionId: string;
+  unlockRequiresBiomeId?: BiomeId;
+  unlockKeyCost?: number;
+  passive: HeroClassPassive;
+}
+
 export interface SynergyLink {
   sourceId: string;
   targetId: string;
@@ -256,6 +283,8 @@ export interface PlayerCombatStats {
   dodgeWindowBonusSec: number;
   punishDamageMultiplier: number;
   defendWindowSec: number;
+  perfectDodgeSpecialChargeBonusRatio: number;
+  heroClassId?: HeroClassId;
   attackCooldownSec: number;
   weaponArchetype: WeaponVisualArchetype;
   weaponRarity: Rarity | null;
@@ -272,11 +301,32 @@ export type EnemyArchetype =
   | 'brute'
   | 'shieldbearer'
   | 'stalker'
+  | 'bone_slinger'
+  | 'plague_alchemist'
+  | 'frost_revenant'
+  | 'magma_sentinel'
+  | 'valkyrie_lancer'
   | 'warlord_boss'
+  | 'mire_hydra_boss'
   | 'behemoth_boss'
+  | 'glacier_sovereign_boss'
   | 'warden_boss';
 
-export type BiomeId = 'twilight_road' | 'ashen_wastes' | 'iron_citadel';
+export type BiomeId =
+  | 'twilight_road'
+  | 'blighted_mire'
+  | 'ashen_wastes'
+  | 'frostspire_keep'
+  | 'iron_citadel';
+
+export interface BiomeLootBias {
+  label: string;
+  weaponWeightBonus?: number;
+  armorWeightBonus?: number;
+  relicWeightBonus?: number;
+  scrapMultiplier?: number;
+  epicRarityBonus?: number;
+}
 
 export interface BiomePalette {
   skyTop: string;
@@ -300,6 +350,7 @@ export interface BiomeDefinition {
   bossId: string;
   hpMultiplier: number;
   damageMultiplier: number;
+  lootBias: BiomeLootBias;
   unlockRequiresBiomeId?: BiomeId;
   palette: BiomePalette;
 }
@@ -320,10 +371,25 @@ export interface EnemyMove {
   feintPauseSec?: number;
   /** Normalized `0..1` telegraph progress at which the feint pause triggers. */
   feintAtProgress?: number;
+  /** Optional move ID chained immediately after this strike (2-hit combo). */
+  followUpMoveId?: string;
+  /** Brief delay in seconds before the chained follow-up move telegraph begins. */
+  followUpDelaySec?: number;
+  /** Optional reflective Counter-Stance duration entered after this strike. */
+  counterStanceSec?: number;
+  /** When true, this move is only executed as a chained follow-up and not rolled randomly. */
+  isComboFollowUpOnly?: boolean;
   /** Positive selection weight for deterministic random selection. */
   weight: number;
   /** When true, this signature move only enters the Boss move pool in Enraged Phase 2. */
   enragedOnly?: boolean;
+}
+
+export interface ApproachShotSpec {
+  /** Normalized road distance (`0..1`) at which the enemy pauses to fire a ranged shot. */
+  triggerDistance: number;
+  /** Telegraphed ranged move executed during approach. */
+  move: EnemyMove;
 }
 
 export interface EnemyDefinition {
@@ -340,6 +406,8 @@ export interface EnemyDefinition {
   betweenMoveIdleSec: number;
   /** Optional guaranteed first move ID on arrival. */
   openerMoveId?: string;
+  /** Optional telegraphed ranged shot fired mid-approach before reaching melee. */
+  approachShot?: ApproachShotSpec;
   /** Arrives with an Armor Poise layer reducing normal Attack damage by 40% until cracked. */
   isArmored?: boolean;
   /** Marks a Wave 5 Road Boss (no 25s cutoff; Phase 2 Enrage at 50% HP). */
@@ -360,6 +428,9 @@ export interface ActiveEnemy {
   firstIdleSec: number;
   betweenMoveIdleSec: number;
   openerMoveId?: string;
+  approachShot?: ApproachShotSpec;
+  approachShotFired: boolean;
+  isFiringApproachShot: boolean;
   isBoss: boolean;
   isEnraged: boolean;
   /** True if this enemy archetype spawned with Armored Poise (refreshed on Boss Phase 2 Enrage). */
@@ -369,6 +440,18 @@ export interface ActiveEnemy {
   enrageGuardRemainingSec: number;
   /** Warhammer hits landed while armor is intact (cracks armor on hit #2). */
   warhammerArmorHits: number;
+  /** Tracks how many Endless Boss poise refresh thresholds (66%, 33%) have triggered. */
+  endlessPoiseRefreshesDone: number;
+  /** Pending chained follow-up move ID (2-hit combo). */
+  pendingComboMoveId: string | null;
+  /** Delay countdown before launching `pendingComboMoveId`. */
+  pendingComboDelayRemainingSec: number;
+  /** `0` normal strike, `1` first hit of combo chain, `2` follow-up hit of combo chain. */
+  comboStep: 0 | 1 | 2;
+  /** True if the player cleanly defended hit 1 of the current 2-hit combo. */
+  comboFirstHitDefended: boolean;
+  /** Remaining reflective Counter-Stance duration (`> 0` reflects basic Attacks). */
+  counterStanceRemainingSec: number;
   moves: readonly EnemyMove[];
   /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
   distance: number;
@@ -410,6 +493,7 @@ export interface PlayerCombatRuntime {
   companionBlockBuffRemainingSec: number;
   specialCharge: number;
   ultimateCharge: number;
+  defenseStreak: number;
 }
 
 export type PlayerCombatState = PlayerCombatRuntime;
@@ -497,6 +581,29 @@ export type CombatEvent =
       moveName: string;
     }
   | {
+      type: 'combo_defended';
+      enemyInstanceId: string;
+      enemyName: string;
+      specialChargeGain: number;
+      ultimateChargeGain: number;
+      punishBonusSec: number;
+    }
+  | {
+      type: 'counter_reflected';
+      enemyInstanceId: string;
+      enemyName: string;
+      reflectedDamage: number;
+      shieldAbsorbed: number;
+      hpDamage: number;
+      reducedDamageDealt: number;
+    }
+  | {
+      type: 'counter_shattered';
+      enemyInstanceId: string;
+      enemyName: string;
+      by: 'special' | 'ultimate';
+    }
+  | {
       type: 'player_hit';
       rawDamage: number;
       mitigatedDamage: number;
@@ -512,6 +619,8 @@ export type CombatEvent =
       defenseType: DefenseType;
       telegraphSec: number;
       durationSec: number;
+      isApproachShot?: boolean;
+      comboStep?: 1 | 2;
     }
   | {
       type: 'armor_cracked';
@@ -578,6 +687,8 @@ export interface WaveRewardOptions {
   guaranteedMinRarity?: 'uncommon' | 'rare' | 'epic';
   /** Additive rarity weight shift for Ascension levels. */
   rarityBoost?: number;
+  /** Optional Biome-specific category & rarity loot bias. */
+  lootBias?: BiomeLootBias;
 }
 
 export interface WaveRewardBundle {
@@ -659,15 +770,63 @@ export interface DailyHistoryEntry {
   highestRarity: Rarity;
 }
 
+export type RunMode = 'standard' | 'daily' | 'endless';
+
+export interface RunHistoryEntry {
+  id: string;
+  dateIso: string;
+  mode: RunMode;
+  biomeId: BiomeId;
+  classId: HeroClassId;
+  ascensionLevel: number;
+  waveReached: number;
+  victory: boolean;
+  perfectParries: number;
+  perfectDodges: number;
+  highestRarity: Rarity;
+}
+
+export type FeatId =
+  | 'first_blood'
+  | 'untouchable'
+  | 'ghost_step'
+  | 'master_forger'
+  | 'synergy_architect'
+  | 'citadel_conqueror'
+  | 'endless_walker'
+  | 'class_master';
+
+export interface FeatDefinition {
+  id: FeatId;
+  name: string;
+  description: string;
+  icon: string;
+}
+
+export type UiThemeId = 'twilight_slate' | 'gilded_forge' | 'obsidian_citadel';
+
+export interface UiThemeDefinition {
+  id: UiThemeId;
+  name: string;
+  description: string;
+  requiredFeats: number;
+}
+
 export interface MetaProfile {
   version: number;
   ascensionKeys: number;
   unlockedBiomeIds: BiomeId[];
+  unlockedClassIds: HeroClassId[];
+  clearedClassIds: HeroClassId[];
   highestAscensionByBiome: Record<BiomeId, number>;
   campUpgrades: Record<CampUpgradeId, number>;
   hasSeenTutorial: boolean;
   lifetimeStats: LifetimeStats;
   dailyHistory: Record<string, DailyHistoryEntry>;
+  discoveredItemIds: string[];
+  discoveredEnemyIds: string[];
+  runHistory: RunHistoryEntry[];
+  unlockedFeatIds: FeatId[];
 }
 
 export interface RunSummaryStats {

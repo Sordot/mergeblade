@@ -13,18 +13,25 @@ import {
   getOccupiedCells,
   getRarityIndex,
   getShapeDimensions,
+  getSwapPlan,
+  previewLoadoutDelta,
+  previewPlacementSynergies,
   rotateShapeByDegrees,
   type CellOffset,
   type GridState,
   type ItemInstance,
+  type LoadoutPreviewAction,
+  type LoadoutStatDelta,
   type PlacedItem,
   type Rotation,
+  type SynergyLink,
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { BackpackGrid } from './BackpackGrid';
 import { ItemInspector } from './ItemInspector';
 import { LootTray } from './LootTray';
 import { RoadForkBar } from './RoadForkBar';
+import { RouteStrip } from './RouteStrip';
 
 const DRAG_THRESHOLD_PX = 6;
 
@@ -50,7 +57,23 @@ export type GridDropPreview =
       cells: CellOffset[];
     }
   | {
-      kind: 'valid' | 'invalid';
+      kind: 'valid';
+      row: number;
+      col: number;
+      cells: CellOffset[];
+      previewSynergies: SynergyLink[];
+    }
+  | {
+      kind: 'swap';
+      row: number;
+      col: number;
+      displacedId: string;
+      displacedCells: CellOffset[];
+      cells: CellOffset[];
+      previewSynergies: SynergyLink[];
+    }
+  | {
+      kind: 'invalid';
       row: number;
       col: number;
       cells: CellOffset[];
@@ -151,8 +174,56 @@ function computeGridDropPreview(
     .map(([dr, dc]): CellOffset => [targetRow + dr, targetCol + dc])
     .filter(([r, c]) => r >= 0 && r < grid.size && c >= 0 && c < grid.size);
 
+  if (isValid) {
+    return {
+      kind: 'valid',
+      row: targetRow,
+      col: targetCol,
+      cells: visibleCells,
+      previewSynergies: previewPlacementSynergies(
+        grid,
+        session.item,
+        targetRow,
+        targetCol,
+        session.rotation,
+      ),
+    };
+  }
+
+  // Smart single-target swap check when dragging a grid item over one occupied piece
+  if (session.source === 'grid') {
+    const swapPlan = getSwapPlan(
+      grid,
+      session.item.instanceId,
+      targetRow,
+      targetCol,
+      session.rotation,
+    );
+    if (swapPlan) {
+      const displaced = grid.items[swapPlan.displacedId];
+      const displacedCells = displaced
+        ? getOccupiedCells(displaced.shape, displaced.row, displaced.col, displaced.rotation)
+        : [];
+      return {
+        kind: 'swap',
+        row: targetRow,
+        col: targetCol,
+        displacedId: swapPlan.displacedId,
+        displacedCells,
+        cells: visibleCells,
+        previewSynergies: previewPlacementSynergies(
+          grid,
+          session.item,
+          targetRow,
+          targetCol,
+          session.rotation,
+        ),
+      };
+    }
+  }
+
   return {
-    kind: isValid ? 'valid' : 'invalid',
+    kind: 'invalid',
     row: targetRow,
     col: targetCol,
     cells: visibleCells,
@@ -162,6 +233,7 @@ function computeGridDropPreview(
 export function BackpackDrawer() {
   const grid = useGameStore((state) => state.grid);
   const loadout = useGameStore((state) => state.loadout);
+  const selectedClassId = useGameStore((state) => state.selectedClassId);
   const scrap = useGameStore((state) => state.scrap);
   const meta = useGameStore((state) => state.meta);
   const tinkerDiscountActive = useGameStore((state) => state.tinkerDiscountActive);
@@ -175,6 +247,7 @@ export function BackpackDrawer() {
   const placeFromTray = useGameStore((state) => state.placeFromTray);
   const mergeFromTray = useGameStore((state) => state.mergeFromTray);
   const moveGridItem = useGameStore((state) => state.moveGridItem);
+  const swapGridItem = useGameStore((state) => state.swapGridItem);
   const mergeGridItems = useGameStore((state) => state.mergeGridItems);
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
   const forgeItem = useGameStore((state) => state.forgeItem);
@@ -349,6 +422,13 @@ export function BackpackDrawer() {
           if (mergedOk && !meta.hasSeenTutorial) {
             markTutorialSeen();
           }
+        } else if (preview.kind === 'swap' && finalSession.source === 'grid') {
+          swapGridItem(
+            finalSession.item.instanceId,
+            preview.row,
+            preview.col,
+            finalSession.rotation,
+          );
         } else if (preview.kind === 'valid') {
           if (finalSession.source === 'grid') {
             moveGridItem(
@@ -379,6 +459,7 @@ export function BackpackDrawer() {
       moveGridItem,
       placeFromTray,
       selectItem,
+      swapGridItem,
       updateDragSession,
     ],
   );
@@ -399,6 +480,70 @@ export function BackpackDrawer() {
     () => computeGridDropPreview(grid, dragSession, gridRef.current),
     [grid, dragSession],
   );
+
+  const loadoutDelta: LoadoutStatDelta | null = useMemo(() => {
+    if (!preview || !dragSession || preview.kind === 'invalid') return null;
+    let action: LoadoutPreviewAction | null = null;
+    if (preview.kind === 'valid') {
+      action = {
+        kind: 'place',
+        item: dragSession.item,
+        row: preview.row,
+        col: preview.col,
+        rotation: dragSession.rotation,
+      };
+    } else if (preview.kind === 'swap' && dragSession.source === 'grid') {
+      action = {
+        kind: 'swap',
+        itemId: dragSession.item.instanceId,
+        row: preview.row,
+        col: preview.col,
+        rotation: dragSession.rotation,
+      };
+    } else if (preview.kind === 'merge') {
+      action = {
+        kind: 'merge',
+        sourceItem: dragSession.item,
+        targetId: preview.targetId,
+      };
+    }
+    return action ? previewLoadoutDelta(grid, action, selectedClassId) : null;
+  }, [grid, preview, dragSession, selectedClassId]);
+
+  const renderStatPill = (
+    label: string,
+    currentText: string,
+    nextText: string,
+    deltaVal: number,
+    deltaText: string,
+    extraClass: string = '',
+  ) => {
+    const hasDelta = loadoutDelta !== null && Math.abs(deltaVal) > 0.0005;
+    const isUp = deltaVal > 0;
+    const cls = [
+      'drawer-stat-pill',
+      extraClass,
+      hasDelta ? (isUp ? 'drawer-stat-pill--delta-up' : 'drawer-stat-pill--delta-down') : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return (
+      <span className={cls}>
+        {label}{' '}
+        {hasDelta ? (
+          <>
+            {currentText}→{nextText}{' '}
+            <span className={isUp ? 'stat-delta-val--up' : 'stat-delta-val--down'}>
+              ({isUp ? '+' : ''}
+              {deltaText})
+            </span>
+          </>
+        ) : (
+          currentText
+        )}
+      </span>
+    );
+  };
 
   const campBonuses = useMemo(() => getCampBonuses(meta), [meta]);
   const effectiveForgeDiscount = tinkerDiscountActive
@@ -452,6 +597,8 @@ export function BackpackDrawer() {
             </button>
           </div>
 
+          <RouteStrip />
+
           <div className="drawer-tab-bar" role="tablist" aria-label="Backpack sections">
             <button
               type="button"
@@ -474,18 +621,49 @@ export function BackpackDrawer() {
           </div>
 
           <div className="drawer-loadout-strip" aria-label="Live loadout stats summary">
-            <span className="drawer-stat-pill">ATK {loadout.totalAttackDamage}</span>
-            <span className="drawer-stat-pill">HP {loadout.maxHp}</span>
-            <span className="drawer-stat-pill">CRIT {Math.round(loadout.critChance * 100)}%</span>
-            <span className="drawer-stat-pill">ARM {loadout.totalArmor}</span>
-            <span className="drawer-stat-pill">PUNISH {loadout.punishDamageMultiplier.toFixed(2)}x</span>
-            <span
-              className={`drawer-stat-pill ${
-                loadout.activeSynergies.length > 0 ? 'drawer-stat-pill--synergy' : ''
-              }`}
-            >
-              SYN {loadout.activeSynergies.length}
-            </span>
+            {renderStatPill(
+              'ATK',
+              `${loadout.totalAttackDamage}`,
+              `${loadoutDelta?.after.totalAttackDamage ?? loadout.totalAttackDamage}`,
+              loadoutDelta?.attackDamage ?? 0,
+              `${loadoutDelta?.attackDamage ?? 0}`,
+            )}
+            {renderStatPill(
+              'HP',
+              `${loadout.maxHp}`,
+              `${loadoutDelta?.after.maxHp ?? loadout.maxHp}`,
+              loadoutDelta?.maxHp ?? 0,
+              `${loadoutDelta?.maxHp ?? 0}`,
+            )}
+            {renderStatPill(
+              'CRIT',
+              `${Math.round(loadout.critChance * 100)}%`,
+              `${Math.round((loadoutDelta?.after.critChance ?? loadout.critChance) * 100)}%`,
+              Math.round((loadoutDelta?.critChance ?? 0) * 100),
+              `${Math.round((loadoutDelta?.critChance ?? 0) * 100)}%`,
+            )}
+            {renderStatPill(
+              'ARM',
+              `${loadout.totalArmor}`,
+              `${loadoutDelta?.after.totalArmor ?? loadout.totalArmor}`,
+              loadoutDelta?.totalArmor ?? 0,
+              `${loadoutDelta?.totalArmor ?? 0}`,
+            )}
+            {renderStatPill(
+              'PUNISH',
+              `${loadout.punishDamageMultiplier.toFixed(2)}x`,
+              `${(loadoutDelta?.after.punishDamageMultiplier ?? loadout.punishDamageMultiplier).toFixed(2)}x`,
+              loadoutDelta?.punishDamageMultiplier ?? 0,
+              `${(loadoutDelta?.punishDamageMultiplier ?? 0).toFixed(2)}x`,
+            )}
+            {renderStatPill(
+              'SYN',
+              `${loadout.activeSynergies.length}`,
+              `${loadoutDelta?.after.activeSynergies.length ?? loadout.activeSynergies.length}`,
+              loadoutDelta?.synergyCount ?? 0,
+              `${loadoutDelta?.synergyCount ?? 0}`,
+              loadout.activeSynergies.length > 0 ? 'drawer-stat-pill--synergy' : '',
+            )}
             {loadout.statusProfile.burnChance > 0 && (
               <span className="drawer-stat-pill">
                 🔥 {Math.round(loadout.statusProfile.burnChance * 100)}%

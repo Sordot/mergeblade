@@ -111,6 +111,10 @@ export class CombatCanvasRenderer {
   private weaponAnimPunish = false;
   private screenFlash: ScreenFlashState | null = null;
   private dyingEnemy: DyingEnemyVfx | null = null;
+  private enemyGhostEnemyId: string | null = null;
+  private enemyGhostHpRatio = 1;
+  private enemyLastHpRatio = 1;
+  private enemyGhostHoldSec = 0;
   private floatingTexts: FloatingText[] = [];
   private particles: HitParticle[] = [];
   private readonly ambientParticles: AmbientParticle[] = Array.from({ length: 26 }, (_, i) => {
@@ -137,6 +141,10 @@ export class CombatCanvasRenderer {
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.screenFlash = null;
     this.dyingEnemy = null;
+    this.enemyGhostEnemyId = null;
+    this.enemyGhostHpRatio = 1;
+    this.enemyLastHpRatio = 1;
+    this.enemyGhostHoldSec = 0;
     this.floatingTexts = [];
     this.particles = [];
   }
@@ -277,6 +285,53 @@ export class CombatCanvasRenderer {
               ? `-${event.hpDamage} HP`
               : `SHIELD -${event.shieldAbsorbed}`;
           this.spawnText(dmgLabel, 0.5, 0.64, '#fca5a5', 1.15);
+          break;
+        }
+
+        case 'combo_defended': {
+          this.triggerHitstop(0.05);
+          this.screenFlash = {
+            color: '#f5c84c',
+            style: 'edge',
+            elapsed: 0,
+            duration: 0.36,
+            maxAlpha: 0.56,
+          };
+          this.spawnBurst(0.5, 0.46, '#ffe793', 22);
+          this.spawnBurst(0.5, 0.46, '#38bdf8', 14);
+          this.spawnText('COMBO MASTER!', 0.5, 0.3, '#ffe793', 1.3);
+          break;
+        }
+
+        case 'counter_reflected': {
+          this.triggerHitstop(0.055);
+          this.triggerShake(9.5, 0.28);
+          this.screenFlash = {
+            color: '#f59e0b',
+            style: 'vignette',
+            elapsed: 0,
+            duration: 0.36,
+            maxAlpha: 0.62,
+          };
+          this.spawnBurst(0.5, 0.52, '#f59e0b', 16);
+          this.spawnBurst(0.5, 0.52, '#ef4444', 10);
+          this.spawnText(`REFLECTED -${event.reflectedDamage}!`, 0.5, 0.38, '#fbbf24', 1.22);
+          break;
+        }
+
+        case 'counter_shattered': {
+          this.triggerHitstop(0.06);
+          this.triggerShake(8, 0.24);
+          this.screenFlash = {
+            color: '#ffe793',
+            style: 'edge',
+            elapsed: 0,
+            duration: 0.38,
+            maxAlpha: 0.58,
+          };
+          this.spawnBurst(0.5, 0.45, '#ffe793', 22);
+          this.spawnBurst(0.5, 0.45, '#f5c84c', 16);
+          this.spawnText('COUNTER BROKEN!', 0.5, 0.32, '#ffe793', 1.28);
           break;
         }
 
@@ -431,6 +486,15 @@ export class CombatCanvasRenderer {
       this.enemyFlashRemainingSec = Math.max(0, this.enemyFlashRemainingSec - safeDt);
     }
 
+    if (this.enemyGhostHoldSec > 0) {
+      this.enemyGhostHoldSec = Math.max(0, this.enemyGhostHoldSec - safeDt);
+    } else if (this.enemyGhostHpRatio > this.enemyLastHpRatio) {
+      this.enemyGhostHpRatio = Math.max(
+        this.enemyLastHpRatio,
+        this.enemyGhostHpRatio - safeDt * 0.85,
+      );
+    }
+
     if (this.shakeDuration > 0) {
       this.shakeElapsed += safeDt;
       if (this.shakeElapsed >= this.shakeDuration) {
@@ -531,15 +595,19 @@ export class CombatCanvasRenderer {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Apply decaying camera screen shake (scaled down cleanly when reducedMotion is enabled)
+    // Apply decaying camera screen shake + dynamic combat camera lunge/sway/recoil
     const { shakeX, shakeY } = this.computeShakeOffset(reducedMotion);
-    ctx.translate(shakeX, shakeY);
+    const cam = this.computeCameraMotion(cssH, reducedMotion);
+    ctx.translate(cssW * 0.5 + shakeX + cam.tx, cssH * 0.5 + shakeY + cam.ty);
+    if (cam.rot !== 0) ctx.rotate(cam.rot);
+    if (cam.scale !== 1) ctx.scale(cam.scale, cam.scale);
+    ctx.translate(-cssW * 0.5, -cssH * 0.5);
 
     // 1. Sky, moon, distant horizon & 0.35x parallax silhouettes
     this.drawSkyAndHorizon(ctx, cssW, cssH, palette, biomeId, combat.roadScrollDistance);
 
-    // 2. First-person perspective road with scrolling dashes & roadside pillars
-    this.drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette);
+    // 2. First-person perspective road with scrolling dashes & 5-biome roadside props
+    this.drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette, biomeId);
 
     // 2b. Ambient biome weather particles (fireflies / rising embers / citadel sparks)
     this.drawBiomeWeather(ctx, cssW, cssH, biomeId, palette, reducedMotion);
@@ -621,6 +689,54 @@ export class CombatCanvasRenderer {
     return {
       shakeX: Math.sin(this.shakeElapsed * 68) * amp,
       shakeY: Math.cos(this.shakeElapsed * 53) * amp * 0.75,
+    };
+  }
+
+  private computeCameraMotion(
+    h: number,
+    reducedMotion: boolean,
+  ): { tx: number; ty: number; scale: number; rot: number } {
+    if (reducedMotion || this.weaponAnim.kind === 'idle' || this.weaponAnim.duration <= 0) {
+      return { tx: 0, ty: 0, scale: 1, rot: 0 };
+    }
+    const t = Math.min(1, this.weaponAnim.elapsed / this.weaponAnim.duration);
+    const arc = Math.sin(t * Math.PI);
+    const refScale = this.getRefScale(h);
+
+    if (
+      this.weaponAnim.kind === 'basic' ||
+      this.weaponAnim.kind === 'special' ||
+      this.weaponAnim.kind === 'ultimate'
+    ) {
+      const strength =
+        this.weaponAnim.kind === 'ultimate'
+          ? 1.0
+          : this.weaponAnim.kind === 'special'
+            ? 0.75
+            : 0.42;
+      return {
+        tx: 0,
+        ty: -6.5 * strength * arc * refScale,
+        scale: 1 + 0.042 * strength * arc,
+        rot: 0,
+      };
+    }
+
+    if (this.weaponAnim.kind === 'dodge') {
+      return {
+        tx: -16 * arc * refScale,
+        ty: 3 * arc * refScale,
+        scale: 1,
+        rot: -0.022 * arc,
+      };
+    }
+
+    // Block / Parry bracing recoil
+    return {
+      tx: 0,
+      ty: 5.5 * arc * refScale,
+      scale: 1 - 0.016 * arc,
+      rot: 0,
     };
   }
 
@@ -796,9 +912,23 @@ export class CombatCanvasRenderer {
       const twinkle = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
 
       ctx.globalAlpha = reducedMotion ? twinkle * 0.5 : twinkle;
-      if (biomeId === 'ashen_wastes') {
+      if (biomeId === 'blighted_mire') {
+        // Drifting toxic emerald & violet swamp spores
+        ctx.fillStyle = i % 3 === 0 ? '#c084fc' : '#34d399';
+        ctx.beginPath();
+        ctx.arc(px + Math.cos(p.phase) * 6 * refScale, py, p.size * 1.2 * refScale, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (biomeId === 'ashen_wastes') {
         ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
         ctx.fillRect(px, py, p.size * 1.3 * refScale, p.size * 1.8 * refScale);
+      } else if (biomeId === 'frostspire_keep') {
+        // Diagonal driving snow streaks
+        ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#7dd3fc';
+        ctx.lineWidth = Math.max(1.2, p.size * 0.7 * refScale);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - 6 * refScale, py + 7 * refScale);
+        ctx.stroke();
       } else if (biomeId === 'iron_citadel') {
         ctx.fillStyle = i % 2 === 0 ? '#d8b4fe' : '#94a3b8';
         ctx.fillRect(px, py, p.size * 0.9 * refScale, p.size * 2.4 * refScale);
@@ -818,6 +948,7 @@ export class CombatCanvasRenderer {
     h: number,
     scrollDistance: number,
     palette: BiomePalette,
+    biomeId: BiomeId,
   ): void {
     const cx = w * 0.5;
     const horizonY = h * 0.36;
@@ -869,15 +1000,14 @@ export class CombatCanvasRenderer {
       ctx.fillStyle = palette.laneColor;
       ctx.fillRect(cx - dashW * 0.5, y, dashW, dashLen);
 
-      // Roadside stone ruin pillars / wayposts
-      const pillarH = (10 + perspT * 58) * refScale;
+      // Biome-specific roadside silhouette props (zero shadowBlur)
+      const pillarH = (12 + perspT * 62) * refScale;
       const pillarW = (4 + perspT * 18) * refScale;
       const margin = (10 + perspT * 30) * refScale;
-      ctx.fillStyle = `rgba(15, 23, 42, ${0.45 + perspT * 0.5})`;
-
-      // Left & right pillars
-      ctx.fillRect(cx - halfW - margin - pillarW, y - pillarH, pillarW, pillarH);
-      ctx.fillRect(cx + halfW + margin, y - pillarH, pillarW, pillarH);
+      const leftX = cx - halfW - margin - pillarW * 0.5;
+      const rightX = cx + halfW + margin + pillarW * 0.5;
+      this.drawBiomeRoadsideProp(ctx, leftX, y, pillarW, pillarH, perspT, biomeId, palette, -1, i % 2 === 0);
+      this.drawBiomeRoadsideProp(ctx, rightX, y, pillarW, pillarH, perspT, biomeId, palette, 1, i % 2 === 0);
 
       // Expanded widescreen outer pine/monolith silhouettes visible on tablets & desktops
       const outerOffset = halfW + margin + pillarW + (36 + perspT * 110) * refScale;
@@ -902,32 +1032,133 @@ export class CombatCanvasRenderer {
         ctx.closePath();
         ctx.fill();
       }
+    }
+  }
 
-      // Biome-accented torch / rune highlight on every second pair
-      if (i % 2 === 0 && perspT > 0.12) {
-        const glowR = (2 + perspT * 6) * refScale;
-        ctx.save();
-        ctx.globalAlpha = 0.35 + perspT * 0.5;
-        ctx.fillStyle = palette.accentColor;
+  private drawBiomeRoadsideProp(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    baseY: number,
+    propW: number,
+    propH: number,
+    perspT: number,
+    biomeId: BiomeId,
+    palette: BiomePalette,
+    side: -1 | 1,
+    hasAccent: boolean,
+  ): void {
+    const alpha = 0.48 + perspT * 0.48;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (biomeId === 'blighted_mire') {
+      // Twisted gnarled swamp roots & glowing toxic spore bulbs
+      ctx.strokeStyle = '#141c1a';
+      ctx.lineWidth = Math.max(2, propW * 0.42);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(px, baseY);
+      ctx.quadraticCurveTo(px - side * propW * 0.7, baseY - propH * 0.48, px + side * propW * 0.35, baseY - propH * 0.92);
+      ctx.stroke();
+
+      if (hasAccent && perspT > 0.1) {
+        const bulbR = Math.max(2, propW * 0.32);
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.32)';
         ctx.beginPath();
-        ctx.arc(
-          cx - halfW - margin - pillarW * 0.5,
-          y - pillarH + glowR,
-          glowR * 0.55,
-          0,
-          Math.PI * 2,
-        );
-        ctx.arc(
-          cx + halfW + margin + pillarW * 0.5,
-          y - pillarH + glowR,
-          glowR * 0.55,
-          0,
-          Math.PI * 2,
-        );
+        ctx.arc(px + side * propW * 0.35, baseY - propH * 0.92, bulbR * 2.1, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
+        ctx.fillStyle = '#6ee7b7';
+        ctx.beginPath();
+        ctx.arc(px + side * propW * 0.35, baseY - propH * 0.92, bulbR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (biomeId === 'ashen_wastes') {
+      // Jagged basalt volcanic spires with glowing orange-gold magma fissures
+      ctx.fillStyle = '#180d0b';
+      ctx.beginPath();
+      ctx.moveTo(px - propW * 0.62, baseY);
+      ctx.lineTo(px - propW * 0.25, baseY - propH * 0.65);
+      ctx.lineTo(px + side * propW * 0.15, baseY - propH * 1.12);
+      ctx.lineTo(px + propW * 0.58, baseY - propH * 0.45);
+      ctx.lineTo(px + propW * 0.65, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      if (hasAccent && perspT > 0.12) {
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = Math.max(1, propW * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(px, baseY - propH * 0.15);
+        ctx.lineTo(px - side * propW * 0.12, baseY - propH * 0.55);
+        ctx.lineTo(px + side * propW * 0.08, baseY - propH * 0.88);
+        ctx.stroke();
+      }
+    } else if (biomeId === 'frostspire_keep') {
+      // Faceted glacial crystal obelisks with bright ice-cyan edge glints
+      ctx.fillStyle = '#10243b';
+      ctx.beginPath();
+      ctx.moveTo(px - propW * 0.52, baseY);
+      ctx.lineTo(px - propW * 0.34, baseY - propH * 0.78);
+      ctx.lineTo(px, baseY - propH * 1.14);
+      ctx.lineTo(px + propW * 0.34, baseY - propH * 0.78);
+      ctx.lineTo(px + propW * 0.52, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = hasAccent ? '#7dd3fc' : 'rgba(186, 230, 253, 0.5)';
+      ctx.lineWidth = Math.max(1, propW * 0.11);
+      ctx.beginPath();
+      ctx.moveTo(px, baseY - propH * 1.12);
+      ctx.lineTo(px, baseY - propH * 0.15);
+      ctx.stroke();
+    } else if (biomeId === 'iron_citadel') {
+      // Obsidian fortress pillars draped with dark-violet & shining gold-trimmed war banners
+      ctx.fillStyle = '#120a1e';
+      ctx.fillRect(px - propW * 0.48, baseY - propH, propW * 0.96, propH);
+      if (hasAccent && perspT > 0.12) {
+        const bannerW = propW * 0.68;
+        const bannerH = propH * 0.54;
+        const bannerY = baseY - propH * 0.88;
+        ctx.fillStyle = '#2e154c';
+        ctx.beginPath();
+        ctx.moveTo(px - bannerW * 0.5, bannerY);
+        ctx.lineTo(px + bannerW * 0.5, bannerY);
+        ctx.lineTo(px + bannerW * 0.5, bannerY + bannerH * 0.78);
+        ctx.lineTo(px, bannerY + bannerH);
+        ctx.lineTo(px - bannerW * 0.5, bannerY + bannerH * 0.78);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#f5c84c';
+        ctx.lineWidth = Math.max(1, propW * 0.1);
+        ctx.stroke();
+      }
+    } else {
+      // Twilight Road: obsidian lantern posts topped with warm gold-lit lanterns
+      const postW = Math.max(2, propW * 0.34);
+      ctx.fillStyle = '#110b1c';
+      ctx.fillRect(px - postW * 0.5, baseY - propH, postW, propH);
+      // Horizontal lantern crossbar extending roadward
+      const armLen = propW * 0.72;
+      const armX = side < 0 ? px : px - armLen;
+      ctx.fillRect(armX, baseY - propH * 0.92, armLen, Math.max(1.5, postW * 0.45));
+
+      if (hasAccent && perspT > 0.1) {
+        const lx = side < 0 ? px + armLen * 0.85 : px - armLen * 0.85;
+        const ly = baseY - propH * 0.82;
+        const glowR = Math.max(2.5, propW * 0.42);
+        ctx.fillStyle = 'rgba(245, 200, 76, 0.28)';
+        ctx.beginPath();
+        ctx.arc(lx, ly, glowR * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = palette.accentColor || '#ffe793';
+        ctx.beginPath();
+        ctx.arc(lx, ly, glowR * 0.72, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
+
+    ctx.restore();
   }
 
   private getEnemyScreenAnchor(w: number, h: number, distance: number) {
@@ -1084,15 +1315,22 @@ export class CombatCanvasRenderer {
       switch (enemy.archetype) {
         case 'bandit':
         case 'stalker':
+        case 'bone_slinger':
+        case 'plague_alchemist':
+        case 'frost_revenant':
+        case 'valkyrie_lancer':
           this.drawBanditSilhouette(ctx, flash, isStaggered);
           break;
         case 'boar':
+        case 'mire_hydra_boss':
           this.drawBoarSilhouette(ctx, flash, isStaggered);
           break;
         case 'brute':
         case 'shieldbearer':
+        case 'magma_sentinel':
         case 'warlord_boss':
         case 'behemoth_boss':
+        case 'glacier_sovereign_boss':
         case 'warden_boss':
           this.drawBruteSilhouette(ctx, flash, isStaggered);
           break;
@@ -1104,18 +1342,86 @@ export class CombatCanvasRenderer {
     // Subtle status-effect micro-particles orbiting/rising around afflicted enemies
     this.drawEnemyStatusMicroParticles(ctx, ex, ey, scale, enemy, reducedMotion);
 
-    // Overhead enemy nameplate & HP bar
+    // Reflective Counter-Stance amber jagged aura + clear HOLD FIRE banner (zero shadowBlur)
+    if (enemy.counterStanceRemainingSec > 0 && enemy.hp > 0) {
+      ctx.save();
+      const pulse = 0.55 + 0.45 * Math.sin(this.bobClock * 18);
+      const auraR = (enemy.isBoss ? 72 : 56) * scale;
+      const auraY = ey - (enemy.isBoss ? 68 : 54) * scale;
+      const spikes = 12;
+
+      ctx.strokeStyle = `rgba(245, 158, 11, ${0.32 + pulse * 0.25})`;
+      ctx.lineWidth = 7 * scale;
+      ctx.beginPath();
+      for (let i = 0; i <= spikes * 2; i++) {
+        const angle = (i / (spikes * 2)) * Math.PI * 2 + this.bobClock * 1.4;
+        const r = i % 2 === 0 ? auraR * 1.12 : auraR * 0.92;
+        const px = ex + Math.cos(angle) * r;
+        const py = auraY + Math.sin(angle) * r * 1.1;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.4 * scale;
+      ctx.stroke();
+
+      const bannerW = 192 * Math.max(0.85, scale);
+      const bannerH = 22 * Math.max(0.85, scale);
+      const bannerY = ey - (enemy.isBoss ? 172 : 152) * scale;
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.95)';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(ex - bannerW * 0.5, bannerY, bannerW, bannerH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.max(9, Math.round(10 * Math.max(0.85, scale)))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('COUNTER STANCE — HOLD FIRE!', ex, bannerY + bannerH * 0.5);
+      ctx.restore();
+    }
+
+    // Overhead enemy nameplate & obsidian-framed HP bar with delayed gold ghost drain
     const barW = Math.max(enemy.isBoss ? 108 : 66, (enemy.isBoss ? 168 : 124) * scale);
     const barH = Math.max(5, (enemy.isBoss ? 10 : 8) * scale);
     const barX = ex - barW * 0.5;
     const barY = ey - (enemy.isBoss ? 148 : 128) * scale;
 
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+    ctx.fillStyle = 'rgba(11, 7, 20, 0.9)';
     ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
+    ctx.strokeStyle = enemy.isBoss ? 'rgba(245, 200, 76, 0.72)' : 'rgba(147, 94, 232, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX - 2, barY - 2, barW + 4, barH + 4);
 
     const hpRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
+    if (this.enemyGhostEnemyId !== enemy.instanceId || reducedMotion) {
+      this.enemyGhostEnemyId = enemy.instanceId;
+      this.enemyGhostHpRatio = hpRatio;
+      this.enemyLastHpRatio = hpRatio;
+      this.enemyGhostHoldSec = 0;
+    } else {
+      if (hpRatio < this.enemyLastHpRatio - 0.001) {
+        // Fresh damage hit: hold the ghost bar briefly before draining
+        this.enemyGhostHoldSec = 0.16;
+      } else if (hpRatio > this.enemyGhostHpRatio) {
+        this.enemyGhostHpRatio = hpRatio;
+      }
+      this.enemyLastHpRatio = hpRatio;
+    }
+    const clampedGhostRatio = Math.max(hpRatio, Math.min(1, this.enemyGhostHpRatio));
+    if (clampedGhostRatio > hpRatio + 0.004) {
+      ctx.fillStyle = '#ffe793';
+      ctx.fillRect(barX, barY, barW * clampedGhostRatio, barH);
+    }
+
     ctx.fillStyle = isPunishActive
-      ? '#fbbf24'
+      ? '#f5c84c'
       : enemy.isEnraged
         ? '#dc2626'
         : enemy.armorIntact
@@ -1652,6 +1958,52 @@ export class CombatCanvasRenderer {
       this.drawShieldLockEmblem(ctx, drawX, centerY, refScale * 1.05, isFeinting);
     } else {
       this.drawShatteredShieldEmblem(ctx, drawX, centerY, refScale * 1.08);
+    }
+
+    // Combo chain or mid-approach ranged shot sub-tag above the telegraph ring
+    if (enemy.isFiringApproachShot || enemy.comboStep === 1 || enemy.comboStep === 2) {
+      const topLabel = enemy.isFiringApproachShot
+        ? 'INCOMING SHOT'
+        : `COMBO ${enemy.comboStep}/2`;
+      const topW = (enemy.isFiringApproachShot ? 116 : 92) * refScale;
+      const topH = 18 * refScale;
+      const topY = centerY - targetRadius - topH - 10 * refScale;
+
+      ctx.fillStyle = enemy.isFiringApproachShot
+        ? 'rgba(120, 53, 15, 0.95)'
+        : 'rgba(88, 28, 135, 0.95)';
+      ctx.strokeStyle = enemy.isFiringApproachShot ? '#fbbf24' : '#e879f9';
+      ctx.lineWidth = 1.8 * refScale;
+      ctx.beginPath();
+      ctx.roundRect(drawX - topW * 0.5, topY, topW, topH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.round(9.5 * refScale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = enemy.isFiringApproachShot ? '#fef08a' : '#f5d0fe';
+      ctx.fillText(topLabel, drawX, topY + topH * 0.5);
+
+      // Speeding projectile streak approaching camera during mid-approach ranged shots
+      if (enemy.isFiringApproachShot && progress > 0.25) {
+        const travel = Math.min(1, (progress - 0.25) / 0.75);
+        const startY = centerY;
+        const endY = h * 0.78;
+        const projY = startY + (endY - startY) * travel;
+        const projTailY = Math.max(startY, projY - 36 * refScale * (0.4 + travel));
+        ctx.strokeStyle = isBlockOnly ? '#7dd3fc' : '#fda4af';
+        ctx.lineWidth = (3 + travel * 4) * refScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(drawX, projTailY);
+        ctx.lineTo(drawX, projY);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(drawX, projY, (3.5 + travel * 3.5) * refScale, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Crisp explicit instruction badge (colorblind/high-contrast adds geometric ■ HOLD vs ▲ TAP markers)

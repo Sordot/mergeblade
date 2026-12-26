@@ -32,6 +32,16 @@ export function vibrateDefendSuccess(): boolean {
   return safeVibrate(25);
 }
 
+/** Tactile double-beat pulse on polyomino Merge forge. */
+export function vibrateMergeSuccess(): boolean {
+  return safeVibrate([14, 18, 28]);
+}
+
+/** Tactile burst pulse when an Obsidian loot chest bursts open. */
+export function vibrateChestBurst(isHighRarity: boolean = false): boolean {
+  return safeVibrate(isHighRarity ? [18, 18, 34] : 22);
+}
+
 /** Heavy multi-beat rattle on Guard Crush. */
 export function vibrateGuardCrush(): boolean {
   return safeVibrate([30, 20, 40]);
@@ -62,6 +72,15 @@ export function playCombatHaptics(events: readonly CombatEvent[]): void {
         break;
       case 'guard_crushed':
         vibrateGuardCrush();
+        break;
+      case 'combo_defended':
+        vibrateDefendSuccess();
+        break;
+      case 'counter_reflected':
+        vibrateGuardCrush();
+        break;
+      case 'counter_shattered':
+        vibrateDefendSuccess();
         break;
       case 'armor_cracked':
         vibrateDefendSuccess();

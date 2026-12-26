@@ -1,57 +1,57 @@
 { "frames": [
    {
-    "filename": "enemy_stalker 0.aseprite",
+    "filename": "enemy_stalker_remaster 0.aseprite",
     "frame": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 100
+    "duration": 220
    },
    {
-    "filename": "enemy_stalker 1.aseprite",
+    "filename": "enemy_stalker_remaster 1.aseprite",
     "frame": { "x": 64, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 200
+    "duration": 180
    },
    {
-    "filename": "enemy_stalker 2.aseprite",
+    "filename": "enemy_stalker_remaster 2.aseprite",
     "frame": { "x": 128, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 200
+    "duration": 180
    },
    {
-    "filename": "enemy_stalker 3.aseprite",
+    "filename": "enemy_stalker_remaster 3.aseprite",
     "frame": { "x": 192, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 200
+    "duration": 180
    },
    {
-    "filename": "enemy_stalker 4.aseprite",
+    "filename": "enemy_stalker_remaster 4.aseprite",
     "frame": { "x": 256, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 200
+    "duration": 180
    },
    {
-    "filename": "enemy_stalker 5.aseprite",
+    "filename": "enemy_stalker_remaster 5.aseprite",
     "frame": { "x": 320, "y": 0, "w": 64, "h": 64 },
     "rotated": false,
     "trimmed": false,
     "spriteSourceSize": { "x": 0, "y": 0, "w": 64, "h": 64 },
     "sourceSize": { "w": 64, "h": 64 },
-    "duration": 200
+    "duration": 180
    }
  ],
  "meta": {
@@ -66,6 +66,11 @@
    { "name": "telegraph", "from": 2, "to": 3, "direction": "forward", "color": "#000000ff" },
    { "name": "hit", "from": 4, "to": 4, "direction": "forward", "color": "#000000ff" },
    { "name": "death", "from": 5, "to": 5, "direction": "forward", "color": "#000000ff" }
+  ],
+  "layers": [
+   { "name": "Sprite", "opacity": 255, "blendMode": "normal" }
+  ],
+  "slices": [
   ]
  }
 }

@@ -1,7 +1,13 @@
 import { create } from 'zustand';
-import { setHapticsEnabled, vibrateDefendSuccess, vibrateLight } from '../audio/haptics';
+import {
+  setHapticsEnabled,
+  vibrateDefendSuccess,
+  vibrateLight,
+  vibrateMergeSuccess,
+} from '../audio/haptics';
 import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID, getBiomeWaveEnemies } from '../data/biomes';
+import { DEFAULT_HERO_CLASS_ID, HERO_CLASSES_BY_ID } from '../data/classes';
 import {
   COMPANIONS_BY_ID,
   ITEMS_BY_ID,
@@ -22,6 +28,7 @@ import {
   canMergeItems,
   canMoveItem,
   canPlaceItem,
+  canSwapGridItem,
   clearPlayerHeldInputs,
   computePlayerLoadout,
   createCombatState,
@@ -32,6 +39,7 @@ import {
   createItemInstance,
   createSeededRng,
   createStandardRoadChoice,
+  evaluateFeats,
   findFirstFit,
   forceWaveOutro,
   forgeTargetedItem,
@@ -42,6 +50,7 @@ import {
   getCampBonuses,
   getDailyChallengeConfig,
   getSalvageValue,
+  isHeroClassUnlocked,
   mergeItemIntoGridTarget,
   mergeItems,
   moveItem,
@@ -49,7 +58,10 @@ import {
   pressPlayerDefend,
   purchaseCampUpgrade,
   recordDailyHistoryEntry,
+  recordDiscoveredEnemy,
+  recordDiscoveredItems,
   recordPartialRunStats,
+  recordRunHistoryEntry,
   recordRunVictory,
   releasePlayerDefend,
   removeItem,
@@ -60,12 +72,14 @@ import {
   setPlayerAttackHeld,
   spawnCombatEnemy,
   startNextWave as createNextWaveCombatState,
+  swapGridItems,
   syncCombatCompanions,
   syncCombatLoadout,
   tickCombat,
   triggerPlayerAttack,
   triggerPlayerSpecial,
   triggerPlayerUltimate,
+  unlockHeroClassWithKey,
   type BiomeId,
   type BonusAffix,
   type CampUpgradeId,
@@ -75,7 +89,9 @@ import {
   type CompanionSystemState,
   type DailyChallengeConfig,
   type DailyMutator,
+  type FeatEvaluationContext,
   type GridState,
+  type HeroClassId,
   type ItemCategory,
   type ItemDefinition,
   type ItemInstance,
@@ -85,6 +101,7 @@ import {
   type RoadChoice,
   type RngFn,
   type Rotation,
+  type RunHistoryEntry,
   type RunSummaryStats,
   type WaveRewardBundle,
 } from '../engine';
@@ -110,6 +127,17 @@ export const MAX_LOOT_TRAY_SIZE = 12 as const;
 export interface SelectedItem {
   source: 'grid' | 'tray';
   instanceId: string;
+}
+
+export interface MergeEffectEvent {
+  id: string;
+  itemInstanceId: string;
+  row: number;
+  col: number;
+  rarity: Rarity;
+  statDeltas: string[];
+  bonusAffixLabel: string | null;
+  timestamp: number;
 }
 
 export type CombatEventListener = (events: readonly CombatEvent[]) => void;
@@ -228,6 +256,7 @@ export interface GameState {
   settings: UserSettings;
   savedRun: SavedRunSnapshot | null;
   biomeId: BiomeId;
+  selectedClassId: HeroClassId;
   ascensionLevel: number;
   isDailyRun: boolean;
   isEndlessMode: boolean;
@@ -253,13 +282,20 @@ export interface GameState {
   activeWaveRoadChoice: RoadChoice | null;
   roadChoiceLocked: boolean;
   tinkerDiscountActive: boolean;
+  lastMergeEffect: MergeEffectEvent | null;
   toastMessage: string | null;
   nextIdSeq: number;
 }
 
 export interface GameActions {
-  startBiomeRun: (biomeId: BiomeId, ascensionLevel?: number) => void;
-  startDailyRun: (dateKey?: string) => void;
+  startBiomeRun: (
+    biomeId: BiomeId,
+    ascensionLevel?: number,
+    classId?: HeroClassId,
+  ) => void;
+  startDailyRun: (dateKey?: string, classId?: HeroClassId) => void;
+  setSelectedClass: (classId: HeroClassId) => boolean;
+  unlockHeroClass: (classId: HeroClassId) => boolean;
   enterEndlessMode: () => void;
   resumeSavedRun: () => boolean;
   buyCampUpgrade: (upgradeId: CampUpgradeId) => boolean;
@@ -279,6 +315,7 @@ export interface GameActions {
   toggleBag: (open?: boolean) => void;
   toggleManualPause: (paused?: boolean) => void;
   selectItem: (selection: SelectedItem | null) => void;
+  clearLastMergeEffect: () => void;
   clearToast: () => void;
   collectChestRewards: () => void;
   spawnRandomGear: (rng?: RngFn) => ItemInstance | null;
@@ -297,6 +334,12 @@ export interface GameActions {
   ) => boolean;
   moveGridItem: (
     instanceId: string,
+    toRow: number,
+    toCol: number,
+    newRotation?: Rotation,
+  ) => boolean;
+  swapGridItem: (
+    sourceId: string,
     toRow: number,
     toCol: number,
     newRotation?: Rotation,
@@ -373,13 +416,41 @@ function buildMergeToast(name: string, rarity: Rarity, rolledAffix: BonusAffix |
   return rolledAffix ? `${base} Bonus: ${formatAffixSummary(rolledAffix)}` : base;
 }
 
-function buildInitialGrid(): GridState {
-  let grid = createEmptyGrid();
-  const starterSword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'starter_sword_1');
-  const starterRelic = createItemInstance(ITEMS_BY_ID.bastion_idol, 'common', 'starter_relic_1');
+function buildMergeStatDeltas(
+  before: PlayerCombatStats,
+  after: PlayerCombatStats,
+  mergedItemStats: ItemInstance['stats'],
+): string[] {
+  const deltas: string[] = [];
+  const atkDiff = after.totalAttackDamage - before.totalAttackDamage;
+  const hpDiff = after.maxHp - before.maxHp;
+  const armDiff = after.totalArmor - before.totalArmor;
+  const critDiffPct = Math.round((after.critChance - before.critChance) * 100);
+  if (atkDiff > 0) deltas.push(`+${atkDiff} ATK`);
+  if (hpDiff > 0) deltas.push(`+${hpDiff} HP`);
+  if (armDiff > 0 && deltas.length < 2) deltas.push(`+${armDiff} ARM`);
+  if (critDiffPct > 0 && deltas.length < 2) deltas.push(`+${critDiffPct}% CRIT`);
+  if (deltas.length === 0) {
+    if (mergedItemStats.damage) deltas.push(`${mergedItemStats.damage} ATK`);
+    else if (mergedItemStats.maxHp) deltas.push(`${mergedItemStats.maxHp} HP`);
+  }
+  return deltas.slice(0, 2);
+}
 
-  grid = placeItem(grid, starterSword, 0, 0, 0);
-  grid = placeItem(grid, starterRelic, 1, 2, 0);
+function buildInitialGridForClass(classId: HeroClassId): GridState {
+  let grid = createEmptyGrid();
+  const classDef = HERO_CLASSES_BY_ID[classId] ?? HERO_CLASSES_BY_ID.vanguard;
+  const starterWeaponDef = ITEMS_BY_ID[classDef.starterWeaponId] ?? ITEMS_BY_ID.iron_sword;
+  const starterRelicDef = ITEMS_BY_ID[classDef.starterRelicId] ?? ITEMS_BY_ID.bastion_idol;
+
+  const starterWeapon = createItemInstance(starterWeaponDef, 'common', 'starter_sword_1');
+  const starterRelic = createItemInstance(starterRelicDef, 'common', 'starter_relic_1');
+
+  grid = placeItem(grid, starterWeapon, 0, 0, 0);
+  // Keep Vanguard's exact historical placement (1, 2); place Skirmisher & Runesmith relics adjacent at (0, 1)
+  const relicRow = classId === 'vanguard' ? 1 : 0;
+  const relicCol = classId === 'vanguard' ? 2 : 1;
+  grid = placeItem(grid, starterRelic, relicRow, relicCol, 0);
   return grid;
 }
 
@@ -392,8 +463,10 @@ function deriveAndSyncCombat(
   companions: CompanionSystemState,
   combat: CombatState,
   dailyMutator?: DailyMutator | null,
+  classId?: HeroClassId,
 ): Pick<GameState, 'grid' | 'loadout' | 'companions' | 'combat'> {
-  const baseLoadout = computePlayerLoadout(grid);
+  const resolvedClassId = classId ?? combat.loadout.heroClassId;
+  const baseLoadout = computePlayerLoadout(grid, resolvedClassId);
   const nextLoadout = applyDailyMutatorToLoadout(baseLoadout, dailyMutator);
   const syncedLoadoutCombat = syncCombatLoadout(combat, nextLoadout);
   const nextCombat = syncCombatCompanions(syncedLoadoutCombat, companions);
@@ -409,6 +482,7 @@ function buildRunSnapshotFromState(state: GameState): SavedRunSnapshot {
   return {
     version: RUN_SNAPSHOT_VERSION,
     biomeId: state.biomeId,
+    selectedClassId: state.selectedClassId,
     ascensionLevel: state.ascensionLevel,
     waveNumber: state.combat.waveNumber,
     grid: state.grid,
@@ -429,6 +503,31 @@ function buildRunSnapshotFromState(state: GameState): SavedRunSnapshot {
   };
 }
 
+function formatFeatUnlockToast(
+  baseToast: string | null,
+  newlyUnlocked: readonly { name: string }[],
+): string | null {
+  if (newlyUnlocked.length === 0) return baseToast;
+  const names = newlyUnlocked.map((f) => f.name).join(', ');
+  return `🏆 Feat Unlocked: ${names}!`;
+}
+
+function applyFeatCheck(
+  meta: MetaProfile,
+  context: FeatEvaluationContext,
+): { meta: MetaProfile; featToast: string | null } {
+  const res = evaluateFeats(meta, context);
+  if (res.newlyUnlocked.length > 0) {
+    saveMetaProfile(res.profile);
+    sfx.playMergeChime('legendary');
+    return {
+      meta: res.profile,
+      featToast: formatFeatUnlockToast(null, res.newlyUnlocked),
+    };
+  }
+  return { meta, featToast: null };
+}
+
 function persistBetweenWavesIfClear(get: () => GameStore, set: (partial: Partial<GameState>) => void): void {
   const latest = get();
   if (latest.combat.status !== 'wave_clear') return;
@@ -447,6 +546,7 @@ export function createInitialGameState(
   ascensionLevel: number = 0,
   metaOverride?: MetaProfile,
   dailyConfig: DailyChallengeConfig | null = null,
+  classId: HeroClassId = DEFAULT_HERO_CLASS_ID,
 ): GameState {
   const meta = metaOverride ?? loadMetaProfile();
   const settings = loadUserSettings();
@@ -454,10 +554,17 @@ export function createInitialGameState(
   const savedRun = loadSavedRun();
   const campBonuses = getCampBonuses(meta);
   const safeAscension = Math.max(0, Math.floor(ascensionLevel));
-  const grid = buildInitialGrid();
-  const loadout = applyDailyMutatorToLoadout(computePlayerLoadout(grid), dailyConfig?.mutator);
+  const resolvedClassId: HeroClassId = HERO_CLASSES_BY_ID[classId] ? classId : DEFAULT_HERO_CLASS_ID;
+  const classDef = HERO_CLASSES_BY_ID[resolvedClassId];
+  const grid = buildInitialGridForClass(resolvedClassId);
+  const loadout = applyDailyMutatorToLoadout(
+    computePlayerLoadout(grid, resolvedClassId),
+    dailyConfig?.mutator,
+  );
+  const starterCompTemplate =
+    COMPANIONS_BY_ID[classDef.starterCompanionId] ?? COMPANIONS_BY_ID.ember_fox;
   const starterCompanion = createCompanionFromTemplate(
-    COMPANIONS_BY_ID.ember_fox,
+    starterCompTemplate,
     'common',
     'starter_comp_1',
     1,
@@ -478,6 +585,7 @@ export function createInitialGameState(
     settings,
     savedRun,
     biomeId,
+    selectedClassId: resolvedClassId,
     ascensionLevel: safeAscension,
     isDailyRun: dailyConfig !== null,
     isEndlessMode: false,
@@ -489,7 +597,7 @@ export function createInitialGameState(
     lootTray: [],
     trayRotations: {},
     companions,
-    scrap: campBonuses.startingScrap,
+    scrap: campBonuses.startingScrap + classDef.passive.startingScrapBonus,
     selectedItem: null,
     isBagOpen: false,
     isManualPaused: false,
@@ -503,6 +611,7 @@ export function createInitialGameState(
     activeWaveRoadChoice: null,
     roadChoiceLocked: false,
     tinkerDiscountActive: false,
+    lastMergeEffect: null,
     toastMessage: null,
     nextIdSeq: 1,
   };
@@ -511,34 +620,71 @@ export function createInitialGameState(
 export const useGameStore = create<GameStore>((set, get) => ({
   ...createInitialGameState(),
 
-  startBiomeRun: (biomeId, ascensionLevel = 0) => {
+  startBiomeRun: (biomeId, ascensionLevel = 0, classId) => {
     const state = get();
     const biome = BIOMES_BY_ID[biomeId] ?? BIOMES_BY_ID.twilight_road;
+    const desiredClass = classId ?? state.selectedClassId;
+    const activeClass: HeroClassId = isHeroClassUnlocked(state.meta, desiredClass)
+      ? desiredClass
+      : DEFAULT_HERO_CLASS_ID;
+    const classDef = HERO_CLASSES_BY_ID[activeClass];
     resetDailyRngStreams();
     clearSavedRun();
-    const fresh = createInitialGameState(biome.id, ascensionLevel, state.meta, null);
+    const fresh = createInitialGameState(biome.id, ascensionLevel, state.meta, null, activeClass);
+    let nextMeta = recordDiscoveredItems(
+      state.meta,
+      Object.values(fresh.grid.items).map((item) => item.definitionId),
+    );
+    if (fresh.combat.enemy?.definitionId) {
+      nextMeta = recordDiscoveredEnemy(nextMeta, fresh.combat.enemy.definitionId);
+    }
+    if (nextMeta !== state.meta) {
+      saveMetaProfile(nextMeta);
+    }
     set({
       ...fresh,
+      meta: nextMeta,
       screen: 'playing',
       showRunSummary: false,
       isSettingsOpen: false,
       settings: state.settings,
       devModeEnabled: state.devModeEnabled,
       savedRun: null,
-      toastMessage: `Entered ${biome.name}${ascensionLevel > 0 ? ` (Ascension ${ascensionLevel})` : ''}!`,
+      toastMessage: `${classDef.name} entered ${biome.name}${ascensionLevel > 0 ? ` (Ascension ${ascensionLevel})` : ''}!`,
     });
   },
 
-  startDailyRun: (dateKey) => {
+  startDailyRun: (dateKey, classId) => {
     const state = get();
     const resolvedDateKey = dateKey ?? formatDateKey();
     const config = getDailyChallengeConfig(resolvedDateKey);
     const biome = BIOMES_BY_ID[config.biomeId] ?? BIOMES_BY_ID.twilight_road;
+    const desiredClass = classId ?? state.selectedClassId;
+    const activeClass: HeroClassId = isHeroClassUnlocked(state.meta, desiredClass)
+      ? desiredClass
+      : DEFAULT_HERO_CLASS_ID;
     resetDailyRngStreams();
     clearSavedRun();
-    const fresh = createInitialGameState(config.biomeId, config.ascensionLevel, state.meta, config);
+    const fresh = createInitialGameState(
+      config.biomeId,
+      config.ascensionLevel,
+      state.meta,
+      config,
+      activeClass,
+    );
+    let nextMeta = recordDiscoveredItems(
+      state.meta,
+      Object.values(fresh.grid.items).map((item) => item.definitionId),
+    );
+    if (fresh.combat.enemy?.definitionId) {
+      nextMeta = recordDiscoveredEnemy(nextMeta, fresh.combat.enemy.definitionId);
+    }
+    if (nextMeta !== state.meta) {
+      saveMetaProfile(nextMeta);
+    }
     set({
       ...fresh,
+      meta: nextMeta,
       screen: 'playing',
       showRunSummary: false,
       isSettingsOpen: false,
@@ -547,6 +693,37 @@ export const useGameStore = create<GameStore>((set, get) => ({
       savedRun: null,
       toastMessage: `Daily Road ${config.dateKey}: ${biome.name} (A${config.ascensionLevel}) • ${config.mutator.name}!`,
     });
+  },
+
+  setSelectedClass: (classId) => {
+    const state = get();
+    if (!isHeroClassUnlocked(state.meta, classId)) {
+      return false;
+    }
+    set({ selectedClassId: classId });
+    return true;
+  },
+
+  unlockHeroClass: (classId) => {
+    const state = get();
+    const res = unlockHeroClassWithKey(state.meta, classId);
+    if (!res.ok) {
+      if (res.reason === 'insufficient_keys') {
+        set({
+          toastMessage: `Need ${res.cost} Ascension Key (or clear Twilight Road) to unlock Runesmith.`,
+        });
+      }
+      return false;
+    }
+    saveMetaProfile(res.profile);
+    set({
+      meta: res.profile,
+      selectedClassId: classId,
+      toastMessage: `Unlocked ${HERO_CLASSES_BY_ID[classId].name}!`,
+    });
+    sfx.playMergeChime('epic');
+    vibrateDefendSuccess();
+    return true;
   },
 
   enterEndlessMode: () => {
@@ -580,8 +757,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!snapshot) return false;
 
     const resumedDailyConfig = snapshot.dailyConfig ?? null;
+    const resumedClassId: HeroClassId = snapshot.selectedClassId ?? DEFAULT_HERO_CLASS_ID;
     const loadout = applyDailyMutatorToLoadout(
-      computePlayerLoadout(snapshot.grid),
+      computePlayerLoadout(snapshot.grid, resumedClassId),
       resumedDailyConfig?.mutator,
     );
     const waveEnemies = applyDailyMutatorToEnemies(
@@ -608,6 +786,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       screen: 'playing',
       showRunSummary: false,
       biomeId: snapshot.biomeId,
+      selectedClassId: resumedClassId,
       ascensionLevel: snapshot.ascensionLevel,
       isDailyRun: resumedDailyConfig !== null,
       isEndlessMode: Boolean(snapshot.isEndlessMode) || snapshot.waveNumber >= 6,
@@ -679,6 +858,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
   endRunToSummary: () => {
     const state = get();
     let nextMeta = recordPartialRunStats(state.meta, state.runStats, state.combat.waveNumber);
+    const historyEntry: RunHistoryEntry = {
+      id: `run_${Date.now()}_${state.combat.waveNumber}`,
+      dateIso: new Date().toISOString(),
+      mode: state.isDailyRun ? 'daily' : state.isEndlessMode ? 'endless' : 'standard',
+      biomeId: state.biomeId,
+      classId: state.selectedClassId,
+      ascensionLevel: state.ascensionLevel,
+      waveReached: state.combat.waveNumber,
+      victory: false,
+      perfectParries: state.runStats.perfectParries,
+      perfectDodges: state.runStats.perfectDodges,
+      highestRarity: state.runStats.highestRarity,
+    };
+    nextMeta = recordRunHistoryEntry(nextMeta, historyEntry);
     if (state.isDailyRun && state.dailyConfig) {
       nextMeta = recordDailyHistoryEntry(nextMeta, {
         dateKey: state.dailyConfig.dateKey,
@@ -692,6 +885,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
         highestRarity: state.runStats.highestRarity,
       });
     }
+    const featRes = applyFeatCheck(nextMeta, {
+      biomeId: state.biomeId,
+      ascensionLevel: state.ascensionLevel,
+      victory: false,
+      waveReached: state.combat.waveNumber,
+      runStats: state.runStats,
+      activeSynergyCount: state.loadout.activeSynergies.length,
+    });
+    nextMeta = featRes.meta;
     saveMetaProfile(nextMeta);
     clearSavedRun();
     set({
@@ -701,6 +903,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       isBagOpen: false,
       isCombatPaused: true,
       combat: clearPlayerHeldInputs(state.combat),
+      ...(featRes.featToast ? { toastMessage: featRes.featToast } : {}),
     });
   },
 
@@ -838,7 +1041,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (choice.kind === 'blood_shrine') {
       if (choice.immediateRareRelic) {
         const relic = rollBloodShrineRelic(effectiveRng, `shrine_relic_${state.nextIdSeq}`);
+        const nextMeta = recordDiscoveredItems(state.meta, [relic.definitionId]);
+        if (nextMeta !== state.meta) saveMetaProfile(nextMeta);
         set({
+          meta: nextMeta,
           selectedRoadChoice: choice,
           roadChoiceLocked: true,
           lootTray: [...state.lootTray, relic],
@@ -920,6 +1126,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }),
 
   selectItem: (selection) => set({ selectedItem: selection }),
+
+  clearLastMergeEffect: () => set({ lastMergeEffect: null }),
 
   clearToast: () => set({ toastMessage: null }),
 
@@ -1057,11 +1265,24 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ? { source: 'grid', instanceId }
         : state.selectedItem;
 
+    const synced = deriveAndSyncCombat(
+      nextGrid,
+      state.companions,
+      state.combat,
+      state.dailyConfig?.mutator,
+      state.selectedClassId,
+    );
+    const featCheck = applyFeatCheck(state.meta, {
+      activeSynergyCount: synced.loadout.activeSynergies.length,
+    });
+
     set({
-      ...deriveAndSyncCombat(nextGrid, state.companions, state.combat, state.dailyConfig?.mutator),
+      ...synced,
+      ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: nextSelection,
+      ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
     });
     sfx.playGridSnap();
     vibrateLight();
@@ -1088,11 +1309,38 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const nextTrayRotations = { ...state.trayRotations };
     delete nextTrayRotations[trayInstanceId];
 
+    const synced = deriveAndSyncCombat(
+      result.grid,
+      state.companions,
+      state.combat,
+      state.dailyConfig?.mutator,
+      state.selectedClassId,
+    );
+    const featCheck = applyFeatCheck(state.meta, {
+      activeSynergyCount: synced.loadout.activeSynergies.length,
+      hasLegendaryItem: result.mergedItem.rarity === 'legendary',
+    });
+
+    const oriented = rotateShapeByDegrees(result.mergedItem.shape, result.mergedItem.rotation);
+    const [anchorDr, anchorDc] = oriented[0] ?? [0, 0];
+    const mergeEffect: MergeEffectEvent = {
+      id: `mfx_${state.nextIdSeq}_${Date.now()}`,
+      itemInstanceId: result.mergedItem.instanceId,
+      row: result.mergedItem.row + anchorDr,
+      col: result.mergedItem.col + anchorDc,
+      rarity: result.mergedItem.rarity,
+      statDeltas: buildMergeStatDeltas(state.loadout, synced.loadout, result.mergedItem.stats),
+      bonusAffixLabel: result.rolledAffix ? formatAffixSummary(result.rolledAffix) : null,
+      timestamp: Date.now(),
+    };
+
     set({
-      ...deriveAndSyncCombat(result.grid, state.companions, state.combat, state.dailyConfig?.mutator),
+      ...synced,
+      ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
+      lastMergeEffect: mergeEffect,
       runStats: {
         ...state.runStats,
         highestRarity: maxRarity(state.runStats.highestRarity, result.mergedItem.rarity),
@@ -1100,14 +1348,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
           state.runStats.legendariesForged + (result.mergedItem.rarity === 'legendary' ? 1 : 0),
       },
       nextIdSeq: state.nextIdSeq + 1,
-      toastMessage: buildMergeToast(
-        result.mergedItem.name,
-        result.mergedItem.rarity,
-        result.rolledAffix,
-      ),
+      toastMessage: featCheck.featToast
+        ? `${buildMergeToast(result.mergedItem.name, result.mergedItem.rarity, result.rolledAffix)} • ${featCheck.featToast}`
+        : buildMergeToast(result.mergedItem.name, result.mergedItem.rarity, result.rolledAffix),
     });
     sfx.playMergeChime(result.mergedItem.rarity);
-    vibrateDefendSuccess();
+    vibrateMergeSuccess();
     persistBetweenWavesIfClear(get, set);
     return true;
   },
@@ -1119,7 +1365,53 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     const nextGrid = moveItem(state.grid, instanceId, toRow, toCol, newRotation);
-    set(deriveAndSyncCombat(nextGrid, state.companions, state.combat));
+    const synced = deriveAndSyncCombat(
+      nextGrid,
+      state.companions,
+      state.combat,
+      state.dailyConfig?.mutator,
+      state.selectedClassId,
+    );
+    const featCheck = applyFeatCheck(state.meta, {
+      activeSynergyCount: synced.loadout.activeSynergies.length,
+    });
+    set({
+      ...synced,
+      ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
+      ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
+    });
+    sfx.playGridSnap();
+    vibrateLight();
+    persistBetweenWavesIfClear(get, set);
+    return true;
+  },
+
+  swapGridItem: (sourceId, toRow, toCol, newRotation) => {
+    const state = get();
+    if (!canSwapGridItem(state.grid, sourceId, toRow, toCol, newRotation)) {
+      return false;
+    }
+
+    const sourceName = state.grid.items[sourceId]?.name ?? 'Item';
+    const result = swapGridItems(state.grid, sourceId, toRow, toCol, newRotation);
+    const displacedName = state.grid.items[result.displacedId]?.name ?? 'Item';
+
+    const synced = deriveAndSyncCombat(
+      result.grid,
+      state.companions,
+      state.combat,
+      state.dailyConfig?.mutator,
+      state.selectedClassId,
+    );
+    const featCheck = applyFeatCheck(state.meta, {
+      activeSynergyCount: synced.loadout.activeSynergies.length,
+    });
+
+    set({
+      ...synced,
+      ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
+      toastMessage: featCheck.featToast ?? `Swapped ${sourceName} ⇄ ${displacedName}`,
+    });
     sfx.playGridSnap();
     vibrateLight();
     persistBetweenWavesIfClear(get, set);
@@ -1141,9 +1433,36 @@ export const useGameStore = create<GameStore>((set, get) => ({
       newInstanceId: mergedId,
     });
 
+    const synced = deriveAndSyncCombat(
+      result.grid,
+      state.companions,
+      state.combat,
+      state.dailyConfig?.mutator,
+      state.selectedClassId,
+    );
+    const featCheck = applyFeatCheck(state.meta, {
+      activeSynergyCount: synced.loadout.activeSynergies.length,
+      hasLegendaryItem: result.mergedItem.rarity === 'legendary',
+    });
+
+    const oriented = rotateShapeByDegrees(result.mergedItem.shape, result.mergedItem.rotation);
+    const [anchorDr, anchorDc] = oriented[0] ?? [0, 0];
+    const mergeEffect: MergeEffectEvent = {
+      id: `mfx_${state.nextIdSeq}_${Date.now()}`,
+      itemInstanceId: result.mergedItem.instanceId,
+      row: result.mergedItem.row + anchorDr,
+      col: result.mergedItem.col + anchorDc,
+      rarity: result.mergedItem.rarity,
+      statDeltas: buildMergeStatDeltas(state.loadout, synced.loadout, result.mergedItem.stats),
+      bonusAffixLabel: result.rolledAffix ? formatAffixSummary(result.rolledAffix) : null,
+      timestamp: Date.now(),
+    };
+
     set({
-      ...deriveAndSyncCombat(result.grid, state.companions, state.combat, state.dailyConfig?.mutator),
+      ...synced,
+      ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
+      lastMergeEffect: mergeEffect,
       runStats: {
         ...state.runStats,
         highestRarity: maxRarity(state.runStats.highestRarity, result.mergedItem.rarity),
@@ -1151,14 +1470,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
           state.runStats.legendariesForged + (result.mergedItem.rarity === 'legendary' ? 1 : 0),
       },
       nextIdSeq: state.nextIdSeq + 1,
-      toastMessage: buildMergeToast(
-        result.mergedItem.name,
-        result.mergedItem.rarity,
-        result.rolledAffix,
-      ),
+      toastMessage: featCheck.featToast
+        ? `${buildMergeToast(result.mergedItem.name, result.mergedItem.rarity, result.rolledAffix)} • ${featCheck.featToast}`
+        : buildMergeToast(result.mergedItem.name, result.mergedItem.rarity, result.rolledAffix),
     });
     sfx.playMergeChime(result.mergedItem.rarity);
-    vibrateDefendSuccess();
+    vibrateMergeSuccess();
     persistBetweenWavesIfClear(get, set);
     return true;
   },
@@ -1252,7 +1569,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const placedIds = new Set<string>();
     let placedCount = 0;
 
-    for (const item of state.lootTray) {
+    // Smart auto-pack: place larger / awkward polyomino shapes before 1x1 gap fillers
+    const orderedTray = [...state.lootTray].sort((a, b) => b.shape.length - a.shape.length);
+
+    for (const item of orderedTray) {
       const fit = findFirstFit(workingGrid, item.shape);
       if (fit) {
         workingGrid = placeItem(workingGrid, item, fit.row, fit.col, fit.rotation);
@@ -1291,6 +1611,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   salvageItem: (source, instanceId) => {
     const state = get();
     const ascScrapMult = getAscensionModifiers(state.ascensionLevel).scrapRewardMultiplier;
+    const biomeScrapMult = BIOMES_BY_ID[state.biomeId]?.lootBias.scrapMultiplier ?? 1;
+    const totalScrapMult = ascScrapMult * biomeScrapMult;
     const clearSelection =
       state.selectedItem?.source === source && state.selectedItem.instanceId === instanceId
         ? null
@@ -1299,10 +1621,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (source === 'grid') {
       const existing = state.grid.items[instanceId];
       if (!existing) return 0;
-      const gain = Math.round(getSalvageValue(existing) * ascScrapMult);
+      const gain = Math.round(getSalvageValue(existing, state.selectedClassId) * totalScrapMult);
       const nextGrid = removeItem(state.grid, instanceId);
       set({
-        ...deriveAndSyncCombat(nextGrid, state.companions, state.combat),
+        ...deriveAndSyncCombat(
+          nextGrid,
+          state.companions,
+          state.combat,
+          state.dailyConfig?.mutator,
+          state.selectedClassId,
+        ),
         scrap: state.scrap + gain,
         selectedItem: clearSelection,
         toastMessage: `Salvaged ${existing.name} (+${gain} Scrap)`,
@@ -1315,7 +1643,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const trayItem = state.lootTray.find((entry) => entry.instanceId === instanceId);
     if (!trayItem) return 0;
-    const gain = Math.round(getSalvageValue(trayItem) * ascScrapMult);
+    const gain = Math.round(getSalvageValue(trayItem, state.selectedClassId) * totalScrapMult);
     const nextTrayRotations = { ...state.trayRotations };
     delete nextTrayRotations[instanceId];
 
@@ -1349,7 +1677,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return null;
     }
 
+    const nextMeta = recordDiscoveredItems(state.meta, [res.item.definitionId]);
+    if (nextMeta !== state.meta) saveMetaProfile(nextMeta);
     set({
+      meta: nextMeta,
       scrap: res.scrap,
       tinkerDiscountActive: false,
       lootTray: [...state.lootTray, res.item],
@@ -1513,6 +1844,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         bonusRelicCount: state.dailyConfig?.mutator.bonusRelicsPerWave ?? 0,
         guaranteedMinRarity: state.ascensionLevel > 0 ? 'epic' : 'rare',
         rarityBoost: ascMods.rarityBoost,
+        lootBias: BIOMES_BY_ID[state.biomeId]?.lootBias,
       });
       const nextTray = [...state.lootTray, ...bossReward.items];
       const nextTrayRotations: Record<string, Rotation> = { ...state.trayRotations };
@@ -1533,7 +1865,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
         state.biomeId,
         state.ascensionLevel,
         finalRunStats,
+        state.selectedClassId,
       );
+      nextMeta = recordDiscoveredItems(
+        nextMeta,
+        bossReward.items.map((item) => item.definitionId),
+      );
+      nextMeta = recordRunHistoryEntry(nextMeta, {
+        id: `run_${Date.now()}_w${res.state.waveNumber}`,
+        dateIso: new Date().toISOString(),
+        mode: state.isDailyRun ? 'daily' : state.isEndlessMode ? 'endless' : 'standard',
+        biomeId: state.biomeId,
+        classId: state.selectedClassId,
+        ascensionLevel: state.ascensionLevel,
+        waveReached: res.state.waveNumber,
+        victory: true,
+        perfectParries: finalRunStats.perfectParries,
+        perfectDodges: finalRunStats.perfectDodges,
+        highestRarity: finalRunStats.highestRarity,
+      });
       if (state.isDailyRun && state.dailyConfig) {
         nextMeta = recordDailyHistoryEntry(nextMeta, {
           dateKey: state.dailyConfig.dateKey,
@@ -1547,6 +1897,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
           highestRarity: finalRunStats.highestRarity,
         });
       }
+      const victoryFeatCheck = applyFeatCheck(nextMeta, {
+        biomeId: state.biomeId,
+        ascensionLevel: state.ascensionLevel,
+        victory: true,
+        waveReached: res.state.waveNumber,
+        runStats: finalRunStats,
+        activeSynergyCount: state.loadout.activeSynergies.length,
+      });
+      nextMeta = victoryFeatCheck.meta;
       saveMetaProfile(nextMeta);
       clearSavedRun();
 
@@ -1565,7 +1924,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         isBagOpen: false,
         isCombatPaused: true,
         nextIdSeq: state.nextIdSeq + bossReward.items.length,
-        toastMessage: `Boss Defeated! +1 Ascension Key & ${bossReward.items.length} Boss Drops!`,
+        toastMessage:
+          victoryFeatCheck.featToast ??
+          `Boss Defeated! +1 Ascension Key & ${bossReward.items.length} Boss Drops!`,
       });
     } else if (
       prevStatus !== 'wave_clear' &&
@@ -1592,6 +1953,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? 'epic'
           : activeRoad?.bonusClearMinRarity,
         rarityBoost: ascMods.rarityBoost,
+        lootBias: BIOMES_BY_ID[state.biomeId]?.lootBias,
       });
       const nextTray = [...state.lootTray, ...rewardBundle.items];
       const nextTrayRotations: Record<string, Rotation> = { ...state.trayRotations };
@@ -1617,21 +1979,35 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const nextScrap = state.scrap + roadBonusScrap;
       const nextRoadChoices = generateRoadChoices(res.state.waveNumber + 1, state.biomeId, roadRng);
 
-      let nextMeta = state.meta;
-      if (res.state.waveNumber >= 6 && res.state.waveNumber > state.meta.lifetimeStats.highestEndlessWave) {
+      let nextMeta = recordDiscoveredItems(
+        state.meta,
+        rewardBundle.items.map((item) => item.definitionId),
+      );
+      if (res.state.waveNumber >= 6 && res.state.waveNumber > nextMeta.lifetimeStats.highestEndlessWave) {
         nextMeta = {
-          ...state.meta,
+          ...nextMeta,
           lifetimeStats: {
-            ...state.meta.lifetimeStats,
+            ...nextMeta.lifetimeStats,
             highestEndlessWave: res.state.waveNumber,
           },
         };
+      }
+      const waveFeatCheck = applyFeatCheck(nextMeta, {
+        biomeId: state.biomeId,
+        ascensionLevel: state.ascensionLevel,
+        waveReached: res.state.waveNumber,
+        runStats: nextRunStats,
+        activeSynergyCount: state.loadout.activeSynergies.length,
+      });
+      nextMeta = waveFeatCheck.meta;
+      if (nextMeta !== state.meta) {
         saveMetaProfile(nextMeta);
       }
 
       const snapshot: SavedRunSnapshot = {
         version: RUN_SNAPSHOT_VERSION,
         biomeId: state.biomeId,
+        selectedClassId: state.selectedClassId,
         ascensionLevel: state.ascensionLevel,
         waveNumber: res.state.waveNumber,
         grid: state.grid,
@@ -1672,10 +2048,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
         isBagOpen: true,
         isCombatPaused: true,
         nextIdSeq: nextSeq,
-        toastMessage: `Wave ${res.state.waveNumber} Cleared! +${rewardBundle.items.length} Items Dropped${scrapSuffix}${boxSuffix}`,
+        toastMessage:
+          waveFeatCheck.featToast ??
+          `Wave ${res.state.waveNumber} Cleared! +${rewardBundle.items.length} Items Dropped${scrapSuffix}${boxSuffix}`,
       });
     } else {
+      let nextMeta = state.meta;
+      if (res.state.enemy?.definitionId) {
+        nextMeta = recordDiscoveredEnemy(nextMeta, res.state.enemy.definitionId);
+        if (nextMeta !== state.meta) {
+          saveMetaProfile(nextMeta);
+        }
+      }
       set({
+        ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
         combat: res.state,
         runStats: updatedStats,
       });
@@ -1766,7 +2152,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       state.dailyConfig?.mutator,
     );
     const nextCombat = createCombatState(state.loadout, state.companions, targetWave, enemies);
+    let nextMeta = state.meta;
+    if (nextCombat.enemy?.definitionId) {
+      nextMeta = recordDiscoveredEnemy(nextMeta, nextCombat.enemy.definitionId);
+      if (nextMeta !== state.meta) {
+        saveMetaProfile(nextMeta);
+      }
+    }
+
     set({
+      ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
       combat: nextCombat,
       isBagOpen: false,
       isManualPaused: false,
@@ -1804,7 +2199,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? `Wave ${targetWave} — Blood Pact (75% HP)!`
           : `Advancing to Wave ${targetWave}!`;
 
+    let nextMeta = state.meta;
+    if (nextCombat.enemy?.definitionId) {
+      nextMeta = recordDiscoveredEnemy(nextMeta, nextCombat.enemy.definitionId);
+      if (nextMeta !== state.meta) {
+        saveMetaProfile(nextMeta);
+      }
+    }
+
     set({
+      ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
       combat: nextCombat,
       isBagOpen: false,
       isManualPaused: false,
@@ -1845,7 +2249,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
   spawnTestEnemy: () => {
     const state = get();
     const nextCombat = spawnCombatEnemy(state.combat, undefined, 0.35);
+    let nextMeta = state.meta;
+    if (nextCombat.enemy?.definitionId) {
+      nextMeta = recordDiscoveredEnemy(nextMeta, nextCombat.enemy.definitionId);
+      if (nextMeta !== state.meta) {
+        saveMetaProfile(nextMeta);
+      }
+    }
+
     set({
+      ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
       combat: nextCombat,
       isBagOpen: false,
       isManualPaused: false,

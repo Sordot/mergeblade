@@ -10,10 +10,17 @@ import {
   BURN_DURATION_SEC,
   CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER,
   CLEAN_DODGE_POST_COOLDOWN_SEC,
+  COMBO_MASTERY_PUNISH_BONUS_SEC,
+  COMBO_MASTERY_SPECIAL_CHARGE,
+  COMBO_MASTERY_ULTIMATE_CHARGE,
   COMPANION_ATTACK_MAX_DISTANCE,
   COMPANION_PUNISH_DAMAGE_MULTIPLIER,
+  COUNTER_SHATTER_STAGGER_SEC,
+  COUNTER_STANCE_DAMAGE_DEALT_RATIO,
+  COUNTER_STANCE_REFLECT_RATIO,
   DEFEND_COMPANION_PARRY_SHIELD_BASE,
   DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
+  ENDLESS_BOSS_MIN_TELEGRAPH_MULT,
   GUARD_CRUSH_STAGGER_SEC,
   HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
   INTER_SPAWN_DELAY_SEC,
@@ -29,6 +36,7 @@ import {
   WAVE_DURATION_SEC,
   WAVE_OUTRO_DURATION_SEC,
   WAVE_SPAWN_CUTOFF_LEAD_SEC,
+  computeBossTelegraphMultiplier,
   computePlayerLoadout,
   createCombatState,
   createCompanionFromTemplate,
@@ -1056,17 +1064,20 @@ describe('Pure Combat Simulation Engine', () => {
     const policyC = runWave1BotProbe('greedy_late_swinger');
     const policyD = runWave1BotProbe('read_and_react');
 
-    // Policy A: Greedy Mash takes heavy unblocked hits
+    // Policy A: Pure Greedy Mash now dies on Wave 1 (lethal skill-first rebalance)
     expect(policyA.walkingPct).toBeLessThan(30);
     expect(policyA.unblockedHits).toBeGreaterThanOrEqual(6);
-    expect(policyA.endHp).toBeLessThan(policyA.maxHp * 0.75);
+    expect(policyA.finalStatus).toBe('defeated');
+    expect(policyA.endHp).toBe(0);
 
-    // Policy B: Early Guard Turtle blocks block_only but gets Guard Crushed on dodge_only
+    // Policy B: Early Guard Turtle blocks block_only but gets heavily punished by Guard Crushes
     expect(policyB.normalBlocks).toBeGreaterThan(0);
     expect(policyB.guardCrushes).toBeGreaterThan(0);
+    expect(policyB.endHp).toBeLessThan(policyB.maxHp * 0.35);
 
-    // Policy C: Greedy Late Swinger incurs commit-rejected defends inside the 0.16s swing lock
+    // Policy C: Greedy Late Swinger incurs commit-rejected defends inside the 0.16s swing lock and dies
     expect(policyC.commitRejectedDefends).toBeGreaterThan(0);
+    expect(policyC.finalStatus).toBe('defeated');
 
     // Policy D: Read & React avoids Guard Crushes, lands Parries + Punish hits + Dodges, and dominates on HP
     expect(policyD.finalStatus).toBe('wave_clear');
@@ -1485,5 +1496,270 @@ describe('Pure Combat Simulation Engine', () => {
     const killWave10 = triggerPlayerAttack(endlessState, () => 0.99);
     const afterOutro = advanceCombat(killWave10.state, WAVE_OUTRO_DURATION_SEC + 0.05, 0.05);
     expect(afterOutro.state.status).toBe('wave_clear');
+  });
+
+  it('executes 2-hit enemy combo chains, awards Combo Mastery bonus on defending both hits, and cancels combo on Special stagger', () => {
+    const comboEnemy: EnemyDefinition = {
+      id: 'combo_tester',
+      name: 'Twin Striker',
+      archetype: 'stalker',
+      maxHp: 500,
+      attackDamage: 12,
+      approachDurationSec: 0.5,
+      firstIdleSec: 0.1,
+      betweenMoveIdleSec: 0.4,
+      openerMoveId: 'hit_1',
+      moves: [
+        {
+          id: 'hit_1',
+          name: 'First Slash',
+          defenseType: 'block_only',
+          telegraphSec: 0.5,
+          damageMultiplier: 1.0,
+          recoverySec: 0.5,
+          followUpMoveId: 'hit_2',
+          followUpDelaySec: 0.4,
+          weight: 2,
+        },
+        {
+          id: 'hit_2',
+          name: 'Second Sweep',
+          defenseType: 'dodge_only',
+          telegraphSec: 0.5,
+          damageMultiplier: 1.2,
+          recoverySec: 0.5,
+          isComboFollowUpOnly: true,
+          weight: 1,
+        },
+      ],
+    };
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [comboEnemy]);
+    state = spawnCombatEnemy(state, comboEnemy, 0);
+
+    // Hit 1 telegraph starts with comboStep === 1
+    state = advanceUntilPhase(state, 'telegraph').state;
+    expect(state.enemy?.comboStep).toBe(1);
+    expect(state.enemy?.activeMove?.id).toBe('hit_1');
+
+    // Parry Hit 1 cleanly
+    state = advanceCombat(state, state.enemy!.phaseDurationSec - 0.1, 0.01).state;
+    const hit1Res = advanceCombat(pressPlayerDefend(state).state, 0.14, 0.01);
+    expect(hit1Res.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+    expect(hit1Res.state.player.defenseStreak).toBe(1);
+    expect(hit1Res.state.enemy?.pendingComboMoveId).toBe('hit_2');
+
+    // Release guard before Hit 2 so we can fresh-tap Dodge
+    state = releasePlayerDefend(hit1Res.state).state;
+    state = advanceUntilPhase(state, 'telegraph').state;
+    expect(state.enemy?.comboStep).toBe(2);
+    expect(state.enemy?.activeMove?.id).toBe('hit_2');
+
+    const chargeBeforeHit2 = state.player.specialCharge;
+    const punishBeforeHit2 = state.player.punishWindowRemainingSec;
+
+    // Dodge Hit 2 cleanly -> triggers combo_defended mastery bonus!
+    state = advanceCombat(state, state.enemy!.phaseDurationSec - 0.08, 0.01).state;
+    const hit2Res = advanceCombat(pressPlayerDefend(state).state, 0.12, 0.01);
+    const masteryEvent = hit2Res.events.find((e) => e.type === 'combo_defended');
+    expect(masteryEvent).toBeDefined();
+    expect(hit2Res.state.player.defenseStreak).toBe(2);
+    expect(hit2Res.state.player.specialCharge).toBeGreaterThanOrEqual(
+      Math.min(100, chargeBeforeHit2 + 25 + COMBO_MASTERY_SPECIAL_CHARGE),
+    );
+    expect(hit2Res.state.player.punishWindowRemainingSec).toBeGreaterThan(
+      Math.max(0, punishBeforeHit2 - 0.55) + COMBO_MASTERY_PUNISH_BONUS_SEC - 0.1,
+    );
+    if (masteryEvent?.type === 'combo_defended') {
+      expect(masteryEvent.specialChargeGain).toBe(COMBO_MASTERY_SPECIAL_CHARGE);
+      expect(masteryEvent.ultimateChargeGain).toBe(COMBO_MASTERY_ULTIMATE_CHARGE);
+      expect(masteryEvent.punishBonusSec).toBe(COMBO_MASTERY_PUNISH_BONUS_SEC);
+    }
+
+    // Special stagger during follow-up gap cancels pending combo cleanly
+    let cancelState = createCombatState(loadout, createCompanionSystem([]), 1, [comboEnemy]);
+    cancelState = spawnCombatEnemy(cancelState, comboEnemy, 0);
+    cancelState = advanceUntilPhase(cancelState, 'telegraph').state;
+    cancelState = advanceCombat(cancelState, cancelState.enemy!.phaseDurationSec + 0.05, 0.01).state;
+    expect(cancelState.enemy?.pendingComboMoveId).toBe('hit_2');
+    cancelState = {
+      ...cancelState,
+      player: { ...cancelState.player, specialCharge: 100 },
+    };
+    const staggered = triggerPlayerSpecial(cancelState, () => 0.9);
+    expect(staggered.state.enemy?.pendingComboMoveId).toBeNull();
+    expect(staggered.state.enemy?.comboStep).toBe(0);
+  });
+
+  it('pauses approach to fire mid-approach ranged shots and resumes closing to melee afterward', () => {
+    const rangedEnemy: EnemyDefinition = {
+      id: 'slinger_test',
+      name: 'Bone Slinger',
+      archetype: 'bandit',
+      maxHp: 200,
+      attackDamage: 14,
+      approachDurationSec: 1.0,
+      firstIdleSec: 0.2,
+      betweenMoveIdleSec: 0.3,
+      approachShot: {
+        triggerDistance: 0.55,
+        move: {
+          id: 'bone_arrow',
+          name: 'Bone Arrow',
+          defenseType: 'block_only',
+          telegraphSec: 0.6,
+          damageMultiplier: 0.9,
+          recoverySec: 0.3,
+          weight: 1,
+        },
+      },
+      moves: [
+        {
+          id: 'dagger_poke',
+          name: 'Dagger Poke',
+          defenseType: 'dodge_only',
+          telegraphSec: 0.6,
+          damageMultiplier: 1.0,
+          recoverySec: 0.4,
+          weight: 1,
+        },
+      ],
+    };
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const state = createCombatState(loadout, createCompanionSystem([]), 1, [rangedEnemy]);
+    expect(state.enemy?.distance).toBe(1.0);
+
+    // Advance until approachShot fires near distance 0.55
+    const approachRes = advanceUntilPhase(state, 'telegraph', 240);
+    expect(approachRes.state.enemy?.isFiringApproachShot).toBe(true);
+    expect(approachRes.state.enemy?.distance).toBeGreaterThan(0.4);
+    expect(
+      approachRes.events.some(
+        (e) => e.type === 'enemy_telegraph_start' && e.isApproachShot === true,
+      ),
+    ).toBe(true);
+
+    // Parry the mid-approach shot -> enemy resumes approaching down to distance === 0
+    const shotState = advanceCombat(
+      approachRes.state,
+      approachRes.state.enemy!.phaseDurationSec - 0.08,
+      0.01,
+    ).state;
+    const parriedShot = advanceCombat(pressPlayerDefend(shotState).state, 0.12, 0.01);
+    expect(parriedShot.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+    expect(parriedShot.state.enemy?.phase).toBe('approaching');
+    expect(parriedShot.state.enemy?.isFiringApproachShot).toBe(false);
+
+    // Continues closing to melee
+    const arrived = advanceCombat(parriedShot.state, 0.7, 0.02).state;
+    expect(arrived.enemy?.distance).toBe(0);
+  });
+
+  it('punishes basic Attacks into Counter-Stance with 35% reflect & 25% damage, resets defenseStreak, and lets Special shatter it', () => {
+    const counterEnemy: EnemyDefinition = {
+      id: 'sentinel_test',
+      name: 'Magma Sentinel',
+      archetype: 'brute',
+      maxHp: 400,
+      attackDamage: 20,
+      approachDurationSec: 0.8,
+      firstIdleSec: 0.1,
+      betweenMoveIdleSec: 0.3,
+      moves: [
+        {
+          id: 'brace_slam',
+          name: 'Brace Slam',
+          defenseType: 'block_only',
+          telegraphSec: 0.5,
+          damageMultiplier: 1.0,
+          recoverySec: 0.4,
+          counterStanceSec: 1.1,
+          weight: 1,
+        },
+      ],
+    };
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [counterEnemy]);
+    state = spawnCombatEnemy(state, counterEnemy, 0);
+    state = advanceUntilPhase(state, 'telegraph').state;
+    state = advanceCombat(state, state.enemy!.phaseDurationSec - 0.08, 0.01).state;
+    const afterBlock = advanceCombat(pressPlayerDefend(state).state, 0.12, 0.01);
+    expect(afterBlock.state.player.defenseStreak).toBe(1);
+    expect(afterBlock.state.enemy?.counterStanceRemainingSec).toBeGreaterThan(0.9);
+
+    // Release defend and swing basic Attack into Counter-Stance -> reflected!
+    const readyToSwing = releasePlayerDefend(afterBlock.state).state;
+    const hpBefore = readyToSwing.player.hp;
+    const enemyHpBefore = readyToSwing.enemy!.hp;
+    const reflected = triggerPlayerAttack(readyToSwing, () => 0.99);
+    const refEvent = reflected.events.find((e) => e.type === 'counter_reflected');
+    expect(refEvent).toBeDefined();
+    if (refEvent?.type === 'counter_reflected') {
+      expect(refEvent.reflectedDamage).toBe(Math.round(20 * COUNTER_STANCE_REFLECT_RATIO));
+      const expectedPreCounterDmg =
+        readyToSwing.player.punishWindowRemainingSec > 0
+          ? Math.round(loadout.totalAttackDamage * loadout.punishDamageMultiplier)
+          : loadout.totalAttackDamage;
+      expect(refEvent.reducedDamageDealt).toBe(
+        Math.max(1, Math.round(expectedPreCounterDmg * COUNTER_STANCE_DAMAGE_DEALT_RATIO)),
+      );
+    }
+    expect(reflected.state.player.hp).toBeLessThan(hpBefore);
+    expect(reflected.state.player.defenseStreak).toBe(0);
+    expect(reflected.state.enemy!.hp).toBeGreaterThan(enemyHpBefore - loadout.totalAttackDamage);
+
+    // Special shatters Counter-Stance cleanly for full damage + stagger
+    const chargedForShatter: CombatState = {
+      ...reflected.state,
+      player: {
+        ...reflected.state.player,
+        specialCharge: 100,
+        attackCooldownRemainingSec: 0,
+      },
+    };
+    const shattered = triggerPlayerSpecial(chargedForShatter, () => 0.99);
+    expect(shattered.events.some((e) => e.type === 'counter_shattered')).toBe(true);
+    expect(shattered.state.enemy?.counterStanceRemainingSec).toBe(0);
+    expect(shattered.state.enemy?.phase).toBe('staggered');
+    expect(shattered.state.enemy?.phaseDurationSec).toBeGreaterThanOrEqual(
+      COUNTER_SHATTER_STAGGER_SEC,
+    );
+  });
+
+  it('scales Endless Boss telegraph haste safely down to >= 0.78x floor and triggers dual Armored Poise refreshes at 66% and 33% HP', () => {
+    expect(computeBossTelegraphMultiplier(5, true, false)).toBe(1.0);
+    expect(computeBossTelegraphMultiplier(5, true, true)).toBe(0.88);
+    expect(computeBossTelegraphMultiplier(10, true, true)).toBe(0.84);
+    expect(computeBossTelegraphMultiplier(15, true, true)).toBe(0.8);
+    // Floor strictly >= 0.78x even at Wave 50!
+    expect(computeBossTelegraphMultiplier(50, true, true)).toBe(ENDLESS_BOSS_MIN_TELEGRAPH_MULT);
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const boss = { ...ENEMIES_BY_ID.iron_warlord, maxHp: 1000 };
+    let state = createCombatState(loadout, createCompanionSystem([]), 10, [boss]);
+    state = spawnCombatEnemy(state, boss, 0);
+    expect(state.enemy?.armorIntact).toBe(false);
+
+    // Drop HP across 66% threshold -> first Endless Poise refresh
+    state = {
+      ...state,
+      enemy: { ...state.enemy!, hp: 662 },
+    };
+    state = triggerPlayerAttack(state, () => 0.99).state;
+    expect(state.enemy?.armorIntact).toBe(true);
+    expect(state.enemy?.endlessPoiseRefreshesDone).toBe(1);
+
+    // Crack poise via Special, then drop across 33% threshold -> second Endless Poise refresh
+    state = {
+      ...state,
+      player: { ...state.player, specialCharge: 100, attackCooldownRemainingSec: 0 },
+      enemy: { ...state.enemy!, hp: 345, enrageGuardRemainingSec: 0 },
+    };
+    state = triggerPlayerSpecial(state, () => 0.99).state;
+    expect(state.enemy?.armorIntact).toBe(true);
+    expect(state.enemy?.endlessPoiseRefreshesDone).toBe(2);
   });
 });

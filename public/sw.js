@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mergeblade-offline-v2';
+const CACHE_NAME = 'mergeblade-offline-v4';
 
 const PRECACHE_URLS = [
   '/',
@@ -18,16 +18,32 @@ const PRECACHE_URLS = [
   '/assets/enemies/behemoth_boss.png',
   '/assets/enemies/boar.json',
   '/assets/enemies/boar.png',
+  '/assets/enemies/bone_slinger.json',
+  '/assets/enemies/bone_slinger.png',
   '/assets/enemies/brute.json',
   '/assets/enemies/brute.png',
+  '/assets/enemies/frost_revenant.json',
+  '/assets/enemies/frost_revenant.png',
+  '/assets/enemies/glacier_sovereign_boss.json',
+  '/assets/enemies/glacier_sovereign_boss.png',
+  '/assets/enemies/magma_sentinel.json',
+  '/assets/enemies/magma_sentinel.png',
+  '/assets/enemies/mire_hydra_boss.json',
+  '/assets/enemies/mire_hydra_boss.png',
+  '/assets/enemies/plague_alchemist.json',
+  '/assets/enemies/plague_alchemist.png',
   '/assets/enemies/shieldbearer.json',
   '/assets/enemies/shieldbearer.png',
   '/assets/enemies/stalker.json',
   '/assets/enemies/stalker.png',
+  '/assets/enemies/valkyrie_lancer.json',
+  '/assets/enemies/valkyrie_lancer.png',
   '/assets/enemies/warden_boss.json',
   '/assets/enemies/warden_boss.png',
   '/assets/enemies/warlord_boss.json',
   '/assets/enemies/warlord_boss.png',
+  '/assets/env/chest_closed.png',
+  '/assets/env/chest_open.png',
   '/assets/items/axe.png',
   '/assets/items/bastion_relic.png',
   '/assets/items/blood_relic.png',
@@ -76,7 +92,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first with cached app shell fallback for offline launches
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -92,7 +107,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static sprites, icons, manifest & hashed Vite chunks: cache-first with network cache-fill
   if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       caches.match(request).then((cached) => {

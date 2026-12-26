@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   createDefaultMetaProfile,
   purchaseCampUpgrade,
+  recordDiscoveredEnemy,
+  recordDiscoveredItems,
+  recordRunHistoryEntry,
 } from '../../engine';
 import { createInitialGameState, useGameStore } from '../gameStore';
 import {
@@ -238,5 +241,59 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
     expect(useGameStore.getState().meta.ascensionKeys).toBe(0);
     expect(useGameStore.getState().meta.unlockedBiomeIds).toEqual(['twilight_road']);
     expect(useGameStore.getState().screen).toBe('title');
+  });
+
+  it('hydrates legacy v1 MetaProfile without Codex/History fields and round-trips discoveries + 10-run cap', () => {
+    const storage = createMemoryStorage();
+    // Simulate a legacy v1 save missing new Bundle 3 arrays
+    const legacyRaw = {
+      version: 1,
+      ascensionKeys: 3,
+      unlockedBiomeIds: ['twilight_road', 'ashen_wastes'],
+      highestAscensionByBiome: { twilight_road: 0, ashen_wastes: -1, iron_citadel: -1 },
+      campUpgrades: { starting_scrap: 1, extra_loot_choice: 0, companion_capacity: 0, forge_discount: 0 },
+      hasSeenTutorial: true,
+      lifetimeStats: {
+        runsCompleted: 1,
+        totalKills: 30,
+        perfectParries: 10,
+        perfectDodges: 8,
+        legendariesForged: 0,
+        highestEndlessWave: 0,
+      },
+      dailyHistory: {},
+    };
+    storage.setItem(META_STORAGE_KEY, JSON.stringify(legacyRaw));
+    const hydrated = loadMetaProfile(storage);
+    expect(hydrated.ascensionKeys).toBe(3);
+    // Legacy save with ashen_wastes automatically unlocks preceding blighted_mire in 5-biome sequence
+    expect(hydrated.unlockedBiomeIds).toEqual(['twilight_road', 'blighted_mire', 'ashen_wastes']);
+    expect(hydrated.unlockedClassIds).toContain('runesmith'); // twilight_road cleared -> auto-unlocked!
+    expect(hydrated.discoveredItemIds).toEqual([]);
+    expect(hydrated.discoveredEnemyIds).toEqual([]);
+    expect(hydrated.runHistory).toEqual([]);
+
+    // Round-trip discoveries & capped run history
+    let enriched = recordDiscoveredItems(hydrated, ['iron_sword', 'storm_sigil']);
+    enriched = recordDiscoveredEnemy(enriched, 'iron_warlord');
+    enriched = recordRunHistoryEntry(enriched, {
+      id: 'hist_1',
+      dateIso: '2026-12-25T10:00:00.000Z',
+      mode: 'endless',
+      biomeId: 'twilight_road',
+      classId: 'skirmisher',
+      ascensionLevel: 1,
+      waveReached: 10,
+      victory: false,
+      perfectParries: 15,
+      perfectDodges: 14,
+      highestRarity: 'legendary',
+    });
+    expect(saveMetaProfile(enriched, storage)).toBe(true);
+    const reloaded = loadMetaProfile(storage);
+    expect(reloaded.discoveredItemIds).toEqual(['iron_sword', 'storm_sigil']);
+    expect(reloaded.discoveredEnemyIds).toEqual(['iron_warlord']);
+    expect(reloaded.runHistory).toHaveLength(1);
+    expect(reloaded.runHistory[0].mode).toBe('endless');
   });
 });

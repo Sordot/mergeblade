@@ -1,0 +1,221 @@
+/* ==========================================================================
+   Mergeblade Design Tokens — Purplish-Black Obsidian & Shining Gold Veins
+   ========================================================================== */
+
+:root {
+  /* Core Purplish-Black Obsidian Surfaces */
+  --obs-void: #08050e;
+  --obs-stone: #110b1c;
+  --obs-card: #1a112b;
+  --obs-card-hi: #221638;
+  --obs-bevel: #2a1d44;
+  --obs-socket: #0c0814;
+  --obs-rim-glow: rgba(147, 94, 232, 0.22);
+
+  /* Shining Gold Veins (Primary Accent) */
+  --gold-core: #f5c84c;
+  --gold-gleam: #ffe793;
+  --gold-shadow: #a6741b;
+  --gold-deep: #5e3c09;
+  --gold-halo: rgba(245, 200, 76, 0.28);
+  --gold-line: rgba(245, 200, 76, 0.34);
+  --gold-line-strong: rgba(255, 231, 147, 0.72);
+
+  /* Semantic Surface Aliases (consumed across modules & themes) */
+  --bg-desktop: var(--obs-void);
+  --bg-shell: #0b0714;
+  --bg-panel: var(--obs-stone);
+  --bg-panel-elevated: var(--obs-card);
+  --bg-slot: var(--obs-socket);
+  --bg-slot-border: rgba(147, 94, 232, 0.2);
+  --border-subtle: rgba(245, 200, 76, 0.24);
+  --border-strong: rgba(255, 231, 147, 0.56);
+  --border-obsidian: rgba(147, 94, 232, 0.28);
+
+  /* Inline SVG Data-URI Gold-Vein Fracture Motifs (Zero-Bloat, Razor Sharp) */
+  --vein-fracture-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 120' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23a6741b' stop-opacity='0.22'/%3E%3Cstop offset='48%25' stop-color='%23ffe793' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='%23f5c84c' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-6 26 L38 38 L76 22 L124 44 L178 29 L232 48 L286 30 L326 42' stroke='url(%23g)' stroke-width='1.15'/%3E%3Cpath d='M76 22 L92 54 L132 76 L156 122' stroke='url(%23g)' stroke-width='0.85' opacity='0.72'/%3E%3Cpath d='M232 48 L214 82 L248 118' stroke='url(%23g)' stroke-width='0.85' opacity='0.65'/%3E%3Cpath d='M124 44 L136 10 L166 -4' stroke='url(%23g)' stroke-width='0.75' opacity='0.6'/%3E%3C/svg%3E");
+  --vein-divider-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 10' preserveAspectRatio='none' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='d' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23a6741b' stop-opacity='0'/%3E%3Cstop offset='25%25' stop-color='%23f5c84c' stop-opacity='0.65'/%3E%3Cstop offset='50%25' stop-color='%23ffe793' stop-opacity='0.95'/%3E%3Cstop offset='75%25' stop-color='%23f5c84c' stop-opacity='0.65'/%3E%3Cstop offset='100%25' stop-color='%23a6741b' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 5 L140 5 L154 2 L168 7 L186 5 L200 1 L214 5 L232 7 L246 2 L260 5 L400 5' stroke='url(%23d)' stroke-width='1.2'/%3E%3C/svg%3E");
+
+  /* Text Hierarchy */
+  --text-primary: #f6f2ff;
+  --text-secondary: #b4a7cc;
+  --text-muted: #7b6c96;
+  --text-obsidian-dark: #160c02;
+
+  /* Rarity Palette (High-Contrast Against Purplish-Black Obsidian) */
+  --rarity-common-fill: #2c2840;
+  --rarity-common-bg: rgba(44, 40, 64, 0.92);
+  --rarity-common-border: #9a94b8;
+  --rarity-common-text: #ebe7f8;
+
+  --rarity-uncommon-fill: #0b5a44;
+  --rarity-uncommon-bg: rgba(11, 90, 68, 0.92);
+  --rarity-uncommon-border: #34d399;
+  --rarity-uncommon-text: #bbf7d0;
+
+  --rarity-rare-fill: #1c3a7a;
+  --rarity-rare-bg: rgba(28, 58, 122, 0.94);
+  --rarity-rare-border: #60a5fa;
+  --rarity-rare-text: #dbeafe;
+
+  --rarity-epic-fill: #541c82;
+  --rarity-epic-bg: rgba(84, 28, 130, 0.94);
+  --rarity-epic-border: #c084fc;
+  --rarity-epic-text: #f3e8ff;
+
+  --rarity-legendary-fill: #6e3b09;
+  --rarity-legendary-bg: rgba(110, 59, 9, 0.96);
+  --rarity-legendary-border: #f5c84c;
+  --rarity-legendary-text: #fff4c9;
+
+  /* Combat Telegraph Colors (Preserved High Contrast) */
+  --telegraph-block: #38bdf8;
+  --telegraph-block-gold: #ffe793;
+  --telegraph-dodge: #fb7185;
+  --telegraph-dodge-deep: #be123c;
+
+  /* Placement Feedback Colors */
+  --ghost-valid-bg: rgba(34, 197, 94, 0.34);
+  --ghost-valid-border: #4ade80;
+  --ghost-invalid-bg: rgba(239, 68, 68, 0.38);
+  --ghost-invalid-border: #f87171;
+  --ghost-merge-bg: rgba(245, 200, 76, 0.44);
+  --ghost-merge-border: #ffe793;
+
+  /* Companion Role Colors */
+  --role-attack: #fb7185;
+  --role-defend: #60a5fa;
+  --role-heal: #34d399;
+
+  /* Spacing, Radii & Typography */
+  --radius-sm: 6px;
+  --radius-md: 11px;
+  --radius-lg: 16px;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* ==========================================================================
+   Unlockable Alternate Cosmetic Themes (Zero Power Creep, Backwards-Compatible IDs)
+   ========================================================================== */
+
+/* Default ('twilight_slate' saved ID) = Obsidian & Gold — uses :root tokens directly */
+
+/* Unlocked at 2 Feats: Gilded Forge (Warm Molten-Gold & Ember Obsidian) */
+[data-theme='gilded_forge'] {
+  --obs-void: #0d0705;
+  --obs-stone: #19100b;
+  --obs-card: #241710;
+  --obs-card-hi: #2f1f14;
+  --obs-bevel: #3f2818;
+  --obs-socket: #120b07;
+  --obs-rim-glow: rgba(245, 158, 11, 0.28);
+  --gold-core: #fbbf24;
+  --gold-gleam: #fef08a;
+  --gold-shadow: #b45309;
+  --gold-halo: rgba(251, 191, 36, 0.34);
+  --gold-line: rgba(251, 191, 36, 0.42);
+  --gold-line-strong: rgba(254, 240, 138, 0.8);
+  --bg-shell: #120b07;
+  --bg-slot-border: rgba(245, 158, 11, 0.24);
+  --border-subtle: rgba(251, 191, 36, 0.34);
+  --border-strong: rgba(254, 240, 138, 0.68);
+  --border-obsidian: rgba(217, 119, 6, 0.34);
+  --text-secondary: #ccb294;
+  --text-muted: #8f7459;
+}
+
+/* Unlocked at 5 Feats: Abyssal Crown ('obsidian_citadel' saved ID — Royal Violet & Crimson-Gold) */
+[data-theme='obsidian_citadel'] {
+  --obs-void: #07030c;
+  --obs-stone: #12081c;
+  --obs-card: #1d0e2e;
+  --obs-card-hi: #27133e;
+  --obs-bevel: #3a1a52;
+  --obs-socket: #0b0512;
+  --obs-rim-glow: rgba(244, 63, 94, 0.26);
+  --gold-core: #f59e42;
+  --gold-gleam: #ffd89b;
+  --gold-shadow: #9f1239;
+  --gold-halo: rgba(244, 63, 94, 0.32);
+  --gold-line: rgba(244, 63, 94, 0.42);
+  --gold-line-strong: rgba(255, 216, 155, 0.78);
+  --bg-shell: #0a0411;
+  --bg-slot-border: rgba(244, 63, 94, 0.24);
+  --border-subtle: rgba(244, 63, 94, 0.36);
+  --border-strong: rgba(255, 216, 155, 0.68);
+  --border-obsidian: rgba(168, 85, 247, 0.36);
+  --text-secondary: #c9a7cc;
+  --text-muted: #8b6994;
+}
+
+/* ==========================================================================
+   Base Document Resets & Adaptive Viewport Shell
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-desktop);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app-viewport {
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  background: var(--bg-shell);
+  overflow: hidden;
+}
+
+.app-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-shell);
+  overflow: hidden;
+}
+
+.stage-shell {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Global Reduced Motion Degradation (User Setting + OS Preference) */
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obsidian-sheen::after,
+  .rarity--epic::after,
+  .rarity--legendary::after,
+  .title-logo-gleam {
+    animation: none !important;
+  }
+}

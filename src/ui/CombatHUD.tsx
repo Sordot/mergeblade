@@ -25,6 +25,7 @@ export function CombatHUD() {
     punishMultiplier,
     defendHeld,
     defendOnCooldown,
+    defenseStreak,
     isAttackCommitted,
     attackHeld,
     telegraphType,
@@ -57,6 +58,7 @@ export function CombatHUD() {
         punishMultiplier: loadout.punishDamageMultiplier,
         defendHeld: player.defendHeld,
         defendOnCooldown: player.defendCooldownRemainingSec > 0 && !player.defendHeld,
+        defenseStreak: player.defenseStreak,
         isAttackCommitted: player.attackCommitRemainingSec > 0,
         attackHeld: player.attackHeld,
         telegraphType: enemy?.phase === 'telegraph' ? enemy.currentDefenseType : null,
@@ -113,11 +115,29 @@ export function CombatHUD() {
     defendSubLabel = 'RECOVER';
   }
 
+  const specialChargeDeg = Math.round(Math.min(100, specialCharge) * 3.6);
+  const ultimateChargeDeg = Math.round(Math.min(100, ultimateCharge) * 3.6);
+  const attackCdDeg = Math.round(attackCdRatio * 360);
+
   return (
     <footer className="combat-hud-overlay" aria-label="Combat thumb clusters">
       <div className="combat-hud-inner">
-        {/* Bottom-Left: Dedicated Left-Thumb Defense Anchor */}
+        {/* Bottom-Left: Dedicated Left-Thumb Defense Anchor + Live Defense Streak Badge */}
         <div className="hud-defense-zone" role="group" aria-label="Defense control">
+          {defenseStreak >= 2 && status === 'fighting' && (
+            <div
+              key={defenseStreak}
+              className={`defense-streak-badge ${
+                defenseStreak >= 5 ? 'defense-streak-badge--high' : ''
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              {defenseStreak >= 5
+                ? `✦ ${defenseStreak}× UNTOUCHABLE!`
+                : `🛡 ${defenseStreak}× STREAK!`}
+            </div>
+          )}
           <button
             type="button"
             className={[
@@ -190,6 +210,15 @@ export function CombatHUD() {
                 style={{ height: `${Math.min(100, specialCharge)}%` }}
                 aria-hidden="true"
               />
+              {!specialReady && specialCharge > 0 && (
+                <span
+                  className="thumb-btn-radial-sweep"
+                  style={{
+                    background: `conic-gradient(rgba(96, 165, 250, 0.36) ${specialChargeDeg}deg, transparent ${specialChargeDeg}deg)`,
+                  }}
+                  aria-hidden="true"
+                />
+              )}
               <kbd className="keycap-badge keycap-badge--sm">
                 {formatKeybindLabel(keybinds.special)}
               </kbd>
@@ -212,6 +241,15 @@ export function CombatHUD() {
                 style={{ height: `${Math.min(100, ultimateCharge)}%` }}
                 aria-hidden="true"
               />
+              {!ultimateReady && ultimateCharge > 0 && (
+                <span
+                  className="thumb-btn-radial-sweep"
+                  style={{
+                    background: `conic-gradient(rgba(245, 200, 76, 0.42) ${ultimateChargeDeg}deg, transparent ${ultimateChargeDeg}deg)`,
+                  }}
+                  aria-hidden="true"
+                />
+              )}
               <kbd className="keycap-badge keycap-badge--sm">
                 {formatKeybindLabel(keybinds.ultimate)}
               </kbd>
@@ -240,11 +278,15 @@ export function CombatHUD() {
             onPointerCancel={() => setAttackHeld(false)}
             onPointerLeave={() => setAttackHeld(false)}
           >
-            <span
-              className="thumb-btn-sweep"
-              style={{ transform: `scaleY(${attackCdRatio})` }}
-              aria-hidden="true"
-            />
+            {attackCdRatio > 0 && (
+              <span
+                className="thumb-btn-radial-sweep"
+                style={{
+                  background: `conic-gradient(rgba(8, 5, 14, 0.72) ${attackCdDeg}deg, transparent ${attackCdDeg}deg)`,
+                }}
+                aria-hidden="true"
+              />
+            )}
             <kbd className="keycap-badge">{formatKeybindLabel(keybinds.attack)}</kbd>
             <span className="thumb-btn-title">ATTACK</span>
             <span className="thumb-btn-sub">

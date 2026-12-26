@@ -1,22 +1,39 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
+import { spriteAtlas } from '../assets/sprites';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
+import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../data/classes';
+import { COMPANIONS_BY_ID, ITEMS_BY_ID } from '../data/items';
 import {
+  MASTERY_FEATS,
   formatDateKey,
-  getAscensionModifiers,
   getDailyChallengeConfig,
   getMaxUnlockedAscension,
+  isHeroClassUnlocked,
   type BiomeId,
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { AudioToggleButton } from './AudioToggleButton';
-import { CampModal } from './CampModal';
+import type { CodexTab } from './CodexModal';
+import { TitleBackdropCanvas } from './TitleBackdropCanvas';
+import { WorldMap } from './WorldMap';
+
+const LazyCampModal = lazy(() =>
+  import('./CampModal').then((m) => ({ default: m.CampModal })),
+);
+const LazyCodexModal = lazy(() =>
+  import('./CodexModal').then((m) => ({ default: m.CodexModal })),
+);
 
 export function TitleScreen() {
   const meta = useGameStore((state) => state.meta);
   const savedRun = useGameStore((state) => state.savedRun);
+  const selectedClassId = useGameStore((state) => state.selectedClassId);
   const devModeEnabled = useGameStore((state) => state.devModeEnabled);
+  const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
   const startBiomeRun = useGameStore((state) => state.startBiomeRun);
   const startDailyRun = useGameStore((state) => state.startDailyRun);
+  const setSelectedClass = useGameStore((state) => state.setSelectedClass);
+  const unlockHeroClass = useGameStore((state) => state.unlockHeroClass);
   const resumeSavedRun = useGameStore((state) => state.resumeSavedRun);
   const setDevMode = useGameStore((state) => state.setDevMode);
   const openSettings = useGameStore((state) => state.openSettings);
@@ -29,16 +46,24 @@ export function TitleScreen() {
   const [selectedBiomeId, setSelectedBiomeId] = useState<BiomeId>('twilight_road');
   const [ascensionByBiome, setAscensionByBiome] = useState<Record<BiomeId, number>>({
     twilight_road: 0,
+    blighted_mire: 0,
     ashen_wastes: 0,
+    frostspire_keep: 0,
     iron_citadel: 0,
   });
   const [campOpen, setCampOpen] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);
+  const [codexInitialTab, setCodexInitialTab] = useState<CodexTab>('gear');
 
-  const unlockedSet = new Set(meta.unlockedBiomeIds);
+  const openCodexTo = (tab: CodexTab) => {
+    setCodexInitialTab(tab);
+    setCodexOpen(true);
+  };
+
   const activeBiome = BIOMES_BY_ID[selectedBiomeId] ?? BIOMES[0];
+  const activeClass = HERO_CLASSES_BY_ID[selectedClassId] ?? HERO_CLASSES[0];
   const maxAscForSelected = getMaxUnlockedAscension(meta, selectedBiomeId);
   const currentAscension = Math.min(maxAscForSelected, ascensionByBiome[selectedBiomeId] ?? 0);
-  const ascMods = getAscensionModifiers(currentAscension);
 
   const adjustAscension = (biomeId: BiomeId, delta: number) => {
     const maxAsc = getMaxUnlockedAscension(meta, biomeId);
@@ -52,23 +77,36 @@ export function TitleScreen() {
 
   return (
     <section className="title-screen" aria-label="Mergeblade Title and Road Select">
+      <TitleBackdropCanvas reducedMotion={reducedMotion} />
+
       <div className="title-screen-inner">
-        <header className="title-top-bar">
-          <div className="title-brand-wrap">
-            <span className="title-emblem" aria-hidden="true">
-              ⚔️
+        {/* Sleek Floating Obsidian Utility Bar */}
+        <nav className="title-utility-bar" aria-label="Expedition utilities">
+          <div className="title-utility-left">
+            <span className="ascension-key-pill" aria-label="Ascension Keys">
+              🗝 {meta.ascensionKeys} Key{meta.ascensionKeys === 1 ? '' : 's'}
             </span>
-            <div>
-              <h1 className="title-logo">MERGEBLADE</h1>
-              <p className="title-tagline">First-Person Road Combat • 7x7 Polyomino Backpack</p>
-            </div>
+            <button
+              type="button"
+              className="title-feats-pill"
+              onClick={() => openCodexTo('feats')}
+            >
+              🏆 Feats {meta.unlockedFeatIds.length}/{MASTERY_FEATS.length}
+            </button>
+            <button
+              type="button"
+              className="title-utility-btn"
+              onClick={() => openCodexTo('gear')}
+            >
+              📖 Codex
+            </button>
           </div>
 
-          <div className="title-top-controls">
+          <div className="title-utility-right">
             <AudioToggleButton />
             <button
               type="button"
-              className="title-settings-btn"
+              className="title-utility-btn"
               onClick={() => openSettings(true)}
               aria-label="Open Settings"
             >
@@ -82,6 +120,28 @@ export function TitleScreen() {
               />
               <span>Dev Tools</span>
             </label>
+          </div>
+        </nav>
+
+        {/* Veined Obsidian Hero Crest */}
+        <header className="title-hero-crest">
+          <div className="title-brand-wrap">
+            <span className="title-emblem" aria-hidden="true">
+              ⚔️
+            </span>
+            <div>
+              <h1 className="title-logo">MERGEBLADE</h1>
+              <p className="title-tagline">First-Person Road Combat • 7x7 Polyomino Backpack</p>
+            </div>
+          </div>
+
+          <div className="title-crest-stats">
+            <span className="title-runs-pill">Clears: {meta.lifetimeStats.runsCompleted}</span>
+            {meta.lifetimeStats.highestEndlessWave >= 6 && (
+              <span className="title-runs-pill">
+                ∞ Best: W{meta.lifetimeStats.highestEndlessWave}
+              </span>
+            )}
           </div>
         </header>
 
@@ -128,50 +188,41 @@ export function TitleScreen() {
           <button
             type="button"
             className="daily-play-btn"
-            onClick={() => startDailyRun(todayKey)}
+            onClick={() => startDailyRun(todayKey, activeClass.id)}
           >
             {dailyRecord?.cleared ? 'Replay Daily ↻' : 'Play Daily Road ▸'}
           </button>
         </div>
 
-        <div className="road-selector-section">
+        <div className="class-selector-section" role="region" aria-label="Select Hero Class">
           <div className="road-selector-header">
-            <h2 className="road-section-title">Select Biome Road</h2>
-            <div className="title-meta-pills">
-              <span className="ascension-key-pill">
-                🗝 {meta.ascensionKeys} Key{meta.ascensionKeys === 1 ? '' : 's'}
-              </span>
-              <span className="title-runs-pill">
-                Clears: {meta.lifetimeStats.runsCompleted}
-              </span>
-              {meta.lifetimeStats.highestEndlessWave >= 6 && (
-                <span className="title-runs-pill">
-                  ∞ Best: W{meta.lifetimeStats.highestEndlessWave}
-                </span>
-              )}
-            </div>
+            <h2 className="road-section-title">Select Hero Class</h2>
+            <span className="class-active-summary">
+              Active: <strong>{activeClass.name}</strong> ({activeClass.passive.name})
+            </span>
           </div>
 
-          <div className="biome-cards-grid">
-            {BIOMES.map((biome) => {
-              const unlocked = unlockedSet.has(biome.id);
-              const isSelected = selectedBiomeId === biome.id;
-              const maxAsc = getMaxUnlockedAscension(meta, biome.id);
-              const chosenAsc = Math.min(maxAsc, ascensionByBiome[biome.id] ?? 0);
-              const highestCleared = meta.highestAscensionByBiome[biome.id] ?? -1;
-              const unlockName = biome.unlockRequiresBiomeId
-                ? BIOMES_BY_ID[biome.unlockRequiresBiomeId]?.name
-                : null;
+          <div className="class-cards-grid">
+            {HERO_CLASSES.map((heroClass) => {
+              const unlocked = isHeroClassUnlocked(meta, heroClass.id);
+              const isSelected = activeClass.id === heroClass.id;
+              const weaponDef = ITEMS_BY_ID[heroClass.starterWeaponId];
+              const relicDef = ITEMS_BY_ID[heroClass.starterRelicId];
+              const compDef = COMPANIONS_BY_ID[heroClass.starterCompanionId];
+              const weaponIcon = weaponDef ? spriteAtlas.getItemIconUrl(weaponDef.archetype) : null;
+              const relicIcon = relicDef ? spriteAtlas.getItemIconUrl(relicDef.archetype) : null;
+              const compIcon = compDef ? spriteAtlas.getCompanionIconUrl(compDef.id) : null;
+              const clearedWithClass = meta.clearedClassIds.includes(heroClass.id);
 
               return (
                 <div
-                  key={biome.id}
-                  className={`biome-card ${isSelected ? 'biome-card--selected' : ''} ${
-                    !unlocked ? 'biome-card--locked' : ''
+                  key={heroClass.id}
+                  className={`class-card ${isSelected ? 'class-card--selected' : ''} ${
+                    !unlocked ? 'class-card--locked' : ''
                   }`}
-                  style={{ borderTopColor: biome.palette.accentColor }}
+                  style={{ borderTopColor: heroClass.accentColor }}
                   onClick={() => {
-                    if (unlocked) setSelectedBiomeId(biome.id);
+                    if (unlocked) setSelectedClass(heroClass.id);
                   }}
                   role="button"
                   tabIndex={unlocked ? 0 : -1}
@@ -180,56 +231,63 @@ export function TitleScreen() {
                   onKeyDown={(e) => {
                     if (unlocked && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault();
-                      setSelectedBiomeId(biome.id);
+                      setSelectedClass(heroClass.id);
                     }
                   }}
                 >
-                  <div className="biome-card-top">
-                    <h3 className="biome-card-name">{biome.name}</h3>
+                  <div className="class-card-top">
+                    <div>
+                      <h3 className="class-card-name">{heroClass.name}</h3>
+                      <span className="class-card-role">{heroClass.role}</span>
+                    </div>
                     {!unlocked ? (
                       <span className="biome-lock-badge">🔒 Locked</span>
-                    ) : highestCleared >= 0 ? (
-                      <span className="biome-clear-badge">Cleared A{highestCleared}</span>
-                    ) : (
-                      <span className="biome-open-badge">5 Waves + Boss</span>
+                    ) : clearedWithClass ? (
+                      <span className="biome-clear-badge">★ Cleared</span>
+                    ) : isSelected ? (
+                      <span className="class-selected-badge">Active</span>
+                    ) : null}
+                  </div>
+
+                  <div className="class-kit-icons" aria-label="Starting kit">
+                    {weaponIcon && weaponDef && (
+                      <span className="class-kit-chip" title={weaponDef.name}>
+                        <img src={weaponIcon} alt={weaponDef.name} className="class-kit-sprite" />
+                        <span>{weaponDef.name}</span>
+                      </span>
+                    )}
+                    {relicIcon && relicDef && (
+                      <span className="class-kit-chip" title={relicDef.name}>
+                        <img src={relicIcon} alt={relicDef.name} className="class-kit-sprite" />
+                        <span>{relicDef.name}</span>
+                      </span>
+                    )}
+                    {compIcon && compDef && (
+                      <span className="class-kit-chip" title={compDef.name}>
+                        <img src={compIcon} alt={compDef.name} className="class-kit-sprite" />
+                        <span>{compDef.name}</span>
+                      </span>
                     )}
                   </div>
 
-                  <p className="biome-card-sub">{biome.subtitle}</p>
+                  <p className="class-passive-line">
+                    <strong>{heroClass.passive.name}:</strong> {heroClass.passive.description}
+                  </p>
 
-                  {!unlocked ? (
-                    <p className="biome-unlock-req">
-                      Clear {unlockName ?? 'previous road'} to unlock
-                    </p>
-                  ) : (
+                  {!unlocked && (
                     <div
-                      className="ascension-stepper"
+                      className="class-unlock-row"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span className="ascension-stepper-label">
-                        Ascension {chosenAsc}
-                        {maxAsc > 0 ? ` / ${maxAsc}` : ''}
-                      </span>
-                      <div className="ascension-stepper-btns">
-                        <button
-                          type="button"
-                          className="stepper-btn"
-                          disabled={chosenAsc <= 0}
-                          onClick={() => adjustAscension(biome.id, -1)}
-                          aria-label={`Decrease ${biome.name} Ascension`}
-                        >
-                          −
-                        </button>
-                        <button
-                          type="button"
-                          className="stepper-btn"
-                          disabled={chosenAsc >= maxAsc}
-                          onClick={() => adjustAscension(biome.id, 1)}
-                          aria-label={`Increase ${biome.name} Ascension`}
-                        >
-                          +
-                        </button>
-                      </div>
+                      <span className="biome-unlock-req">Clear Twilight Road or:</span>
+                      <button
+                        type="button"
+                        className="class-unlock-btn"
+                        disabled={meta.ascensionKeys < (heroClass.unlockKeyCost ?? 1)}
+                        onClick={() => unlockHeroClass(heroClass.id)}
+                      >
+                        Unlock ({heroClass.unlockKeyCost ?? 1} 🗝)
+                      </button>
                     </div>
                   )}
                 </div>
@@ -238,15 +296,24 @@ export function TitleScreen() {
           </div>
         </div>
 
-        {currentAscension > 0 && (
-          <div className="ascension-preview-bar">
-            <span>
-              Ascension {currentAscension} Modifiers: Enemy HP ×{ascMods.enemyHpMultiplier} • ATK ×
-              {ascMods.enemyDamageMultiplier} • Loot Rarity +{Math.round(ascMods.rarityBoost * 100)}
-              % • Scrap ×{ascMods.scrapRewardMultiplier}
-            </span>
+        <div className="road-selector-section">
+          <div className="road-selector-header">
+            <h2 className="road-section-title">Select Biome Road</h2>
+            <div className="title-meta-pills">
+              <span className="title-runs-pill">
+                Unlocked: {meta.unlockedBiomeIds.length}/{BIOMES.length} Roads
+              </span>
+            </div>
           </div>
-        )}
+
+          <WorldMap
+            meta={meta}
+            selectedBiomeId={selectedBiomeId}
+            ascensionByBiome={ascensionByBiome}
+            onSelectBiome={setSelectedBiomeId}
+            onAdjustAscension={adjustAscension}
+          />
+        </div>
 
         <footer className="title-cta-footer">
           <button
@@ -259,16 +326,37 @@ export function TitleScreen() {
 
           <button
             type="button"
-            className="title-start-btn"
-            onClick={() => startBiomeRun(activeBiome.id, currentAscension)}
+            className="title-codex-btn"
+            onClick={() => openCodexTo('gear')}
           >
-            Start {activeBiome.name}
+            📖 Codex
+          </button>
+
+          <button
+            type="button"
+            className="title-start-btn"
+            onClick={() => startBiomeRun(activeBiome.id, currentAscension, activeClass.id)}
+          >
+            Start {activeBiome.name} as {activeClass.name}
             {currentAscension > 0 ? ` (A${currentAscension})` : ''} ▸
           </button>
         </footer>
       </div>
 
-      <CampModal open={campOpen} onClose={() => setCampOpen(false)} />
+      {campOpen && (
+        <Suspense fallback={null}>
+          <LazyCampModal open={campOpen} onClose={() => setCampOpen(false)} />
+        </Suspense>
+      )}
+      {codexOpen && (
+        <Suspense fallback={null}>
+          <LazyCodexModal
+            open={codexOpen}
+            initialTab={codexInitialTab}
+            onClose={() => setCodexOpen(false)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

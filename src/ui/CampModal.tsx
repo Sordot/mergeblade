@@ -23,7 +23,7 @@ export function CampModal({ open, onClose }: CampModalProps) {
       <div className="camp-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="camp-modal-header">
           <div>
-            <h2 className="camp-modal-title">Camp Upgrades</h2>
+            <h2 className="camp-modal-title">⛺ Camp Upgrades</h2>
             <p className="camp-modal-sub">
               Spend Ascension Keys earned from Road Bosses for permanent perks.
             </p>
@@ -43,6 +43,8 @@ export function CampModal({ open, onClose }: CampModalProps) {
           </div>
         </div>
 
+        <div className="obsidian-divider" aria-hidden="true" />
+
         <div className="camp-upgrade-list">
           {CAMP_UPGRADE_DEFINITIONS.map((upgrade) => {
             const level = meta.campUpgrades[upgrade.id] ?? 0;
@@ -60,6 +62,14 @@ export function CampModal({ open, onClose }: CampModalProps) {
                     <span className="camp-level-pill">
                       Lv.{level}/{upgrade.maxLevel}
                     </span>
+                    <div className="camp-pips-row" aria-hidden="true">
+                      {Array.from({ length: upgrade.maxLevel }, (_, idx) => (
+                        <span
+                          key={idx}
+                          className={`camp-pip ${idx < level ? 'camp-pip--filled' : ''}`}
+                        />
+                      ))}
+                    </div>
                   </div>
                   <p className="camp-upgrade-desc">{upgrade.description}</p>
                   <div className="camp-upgrade-effects">
@@ -74,7 +84,7 @@ export function CampModal({ open, onClose }: CampModalProps) {
                   disabled={isMaxed || !canAfford}
                   onClick={() => buyCampUpgrade(upgrade.id)}
                 >
-                  {isMaxed ? 'MAXED' : `🗝 ${cost} Buy`}
+                  {isMaxed ? '✓ MAXED' : `🗝 ${cost} Buy`}
                 </button>
               </div>
             );

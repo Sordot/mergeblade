@@ -1,0 +1,480 @@
+/* ==========================================================================
+   Obsidian & Gold Primitives — Buttons, Veined Panels, Foil Shimmer, Tabs
+   ========================================================================== */
+
+@keyframes goldSweep {
+  0%,
+  72% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.62;
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes foilShimmer {
+  0%,
+  65% {
+    transform: translateX(-130%) skewX(-24deg);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(210%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes obsidianPulseGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 12px var(--gold-halo);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(255, 231, 147, 0.48);
+  }
+}
+
+/* Gold-Veined Divider */
+.obsidian-divider {
+  width: 100%;
+  height: 10px;
+  background-image: var(--vein-divider-svg);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+/* Gold-Beveled Primary CTA Surface (Shared Styling) */
+.title-start-btn,
+.drawer-start-wave-btn,
+.desktop-wave-cta-btn,
+.chest-collect-btn,
+.wave-result-btn--primary,
+.resume-run-btn {
+  position: relative;
+  overflow: hidden;
+  appearance: none;
+  border: 1.5px solid var(--gold-gleam);
+  background: linear-gradient(180deg, #ffe382 0%, #f5c84c 36%, #c68d21 82%, #9a6914 100%);
+  color: var(--text-obsidian-dark);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 0 rgba(94, 60, 9, 0.65),
+    0 6px 20px rgba(0, 0, 0, 0.55),
+    0 0 16px var(--gold-halo);
+  transition: transform 90ms ease, filter 120ms ease, box-shadow 140ms ease;
+}
+
+.title-start-btn::after,
+.drawer-start-wave-btn::after,
+.desktop-wave-cta-btn::after,
+.chest-collect-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 46%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 250, 224, 0.55) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: goldSweep 4.8s ease-in-out infinite;
+}
+
+.title-start-btn:hover:not(:disabled),
+.drawer-start-wave-btn:hover:not(:disabled),
+.desktop-wave-cta-btn:hover:not(:disabled),
+.chest-collect-btn:hover:not(:disabled),
+.wave-result-btn--primary:hover:not(:disabled),
+.resume-run-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -2px 0 rgba(94, 60, 9, 0.65),
+    0 8px 24px rgba(0, 0, 0, 0.62),
+    0 0 24px rgba(245, 200, 76, 0.44);
+}
+
+.title-start-btn:active:not(:disabled),
+.drawer-start-wave-btn:active:not(:disabled),
+.desktop-wave-cta-btn:active:not(:disabled),
+.chest-collect-btn:active:not(:disabled),
+.wave-result-btn--primary:active:not(:disabled),
+.resume-run-btn:active:not(:disabled) {
+  transform: translateY(2px);
+}
+
+/* Tactile Pill-Segmented Tab Controls */
+.drawer-tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--obs-socket);
+  border: 1px solid var(--border-obsidian);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.drawer-tab-btn {
+  flex: 1 1 0;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.drawer-tab-btn:hover:not(.drawer-tab-btn--active) {
+  color: var(--text-primary);
+  background: rgba(42, 29, 68, 0.45);
+}
+
+.drawer-tab-btn--active {
+  border-color: var(--gold-line-strong);
+  background: linear-gradient(180deg, rgba(166, 116, 27, 0.46) 0%, rgba(42, 29, 68, 0.85) 100%);
+  color: var(--gold-gleam);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 147, 0.35),
+    0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Shared Rarity Surfaces + Epic/Legendary Diagonal Foil Shimmer */
+.rarity--common {
+  background: var(--rarity-common-bg);
+  border-color: var(--rarity-common-border);
+  color: var(--rarity-common-text);
+}
+
+.rarity--uncommon {
+  background: var(--rarity-uncommon-bg);
+  border-color: var(--rarity-uncommon-border);
+  color: var(--rarity-uncommon-text);
+}
+
+.rarity--rare {
+  background: var(--rarity-rare-bg);
+  border-color: var(--rarity-rare-border);
+  color: var(--rarity-rare-text);
+}
+
+.rarity--epic {
+  background: var(--rarity-epic-bg);
+  border-color: var(--rarity-epic-border);
+  color: var(--rarity-epic-text);
+}
+
+.rarity--legendary {
+  background: var(--rarity-legendary-bg);
+  border-color: var(--rarity-legendary-border);
+  color: var(--rarity-legendary-text);
+  box-shadow: inset 0 0 12px rgba(245, 200, 76, 0.34);
+}
+
+.tray-item-card.rarity--epic,
+.tray-item-card.rarity--legendary,
+.chest-item-tile.rarity--epic,
+.chest-item-tile.rarity--legendary {
+  position: relative;
+  overflow: hidden;
+}
+
+.tray-item-card.rarity--epic::after,
+.chest-item-tile.rarity--epic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(216, 180, 254, 0.48) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: foilShimmer 4.2s ease-in-out infinite;
+}
+
+.tray-item-card.rarity--legendary::after,
+.chest-item-tile.rarity--legendary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 231, 147, 0.65) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: foilShimmer 3.4s ease-in-out infinite;
+}
+
+.rarity-tag {
+  font-size: 9px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+/* ===========================
+   Toast Banner (Obsidian & Gold)
+   =========================== */
+.toast-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 20px), 440px);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(26, 17, 43, 0.97) 0%, rgba(13, 8, 22, 0.98) 100%);
+  border: 1.5px solid var(--gold-line-strong);
+  color: var(--gold-gleam);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.68),
+    0 0 18px var(--gold-halo);
+  pointer-events: auto;
+}
+
+.toast-dismiss {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.toast-dismiss:hover {
+  color: var(--gold-gleam);
+}
+
+/* ===========================
+   Desktop-only Keycap Badges (Gold-Rimmed Obsidian)
+   =========================== */
+.keycap-badge {
+  display: none;
+  position: relative;
+  z-index: 3;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(8, 5, 14, 0.86);
+  border: 1px solid var(--gold-line);
+  color: var(--gold-gleam);
+  box-shadow: 0 1px 0 rgba(166, 116, 27, 0.55);
+  margin-bottom: 1px;
+}
+
+.keycap-badge--sm {
+  font-size: 8px;
+  padding: 1.5px 4px;
+}
+
+.keycap-badge--inline {
+  margin-bottom: 0;
+  font-size: 9.5px;
+}
+
+@media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
+  .keycap-badge {
+    display: inline-flex;
+  }
+}
+
+/* ===========================
+   Sandbox Toolbar (Dev Only — Obsidian Styled)
+   =========================== */
+.sandbox-toolbar {
+  position: relative;
+  z-index: 40;
+  flex: 0 0 auto;
+  background: rgba(13, 8, 22, 0.96);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 5px max(8px, env(safe-area-inset-left, 8px));
+  backdrop-filter: blur(8px);
+}
+
+.sandbox-toolbar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.sandbox-toolbar-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-core);
+}
+
+.sandbox-collapse-btn {
+  border: 1px solid var(--border-subtle);
+  background: var(--obs-card);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.sandbox-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 5px auto 0;
+  max-width: 1180px;
+}
+
+.sandbox-btn {
+  appearance: none;
+  flex: 1 1 auto;
+  border: 1px solid var(--border-obsidian);
+  background: linear-gradient(180deg, var(--obs-card-hi) 0%, var(--obs-stone) 100%);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 5px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  transition: transform 90ms ease, border-color 120ms ease;
+}
+
+.sandbox-btn:active {
+  transform: translateY(1px);
+}
+
+.sandbox-btn:hover:not(:disabled) {
+  border-color: var(--gold-line-strong);
+}
+
+.sandbox-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sandbox-btn--accent {
+  border-color: var(--gold-line-strong);
+  background: linear-gradient(180deg, #4b310b 0%, #261708 100%);
+  color: var(--gold-gleam);
+}
+
+.sandbox-btn--combat {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: linear-gradient(180deg, #16294a 0%, #0d1930 100%);
+  color: #bae6fd;
+}
+
+.sandbox-btn--danger {
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fca5a5;
+}
+
+/* Shared Audio & Utility Pills */
+.audio-toggle-btn,
+.hud-settings-btn,
+.hud-menu-btn,
+.title-utility-btn {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(26, 17, 43, 0.92) 0%, rgba(14, 9, 24, 0.95) 100%);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, transform 90ms ease, box-shadow 120ms ease;
+}
+
+.audio-toggle-btn:hover,
+.hud-settings-btn:hover,
+.hud-menu-btn:hover,
+.title-utility-btn:hover {
+  border-color: var(--gold-line-strong);
+  color: var(--gold-gleam);
+  box-shadow: 0 0 12px var(--gold-halo);
+}
+
+.audio-toggle-btn:active,
+.hud-settings-btn:active,
+.hud-menu-btn:active,
+.title-utility-btn:active {
+  transform: translateY(1px);
+}
+
+.audio-toggle-btn--muted {
+  color: var(--text-muted);
+  border-color: var(--border-obsidian);
+}
+
+.audio-toggle-vol {
+  letter-spacing: 0.04em;
+}
+
+.ascension-key-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(166, 116, 27, 0.48) 0%, rgba(68, 43, 9, 0.65) 100%);
+  border: 1px solid var(--gold-line-strong);
+  color: var(--gold-gleam);
+  font-size: 11px;
+  font-weight: 900;
+  box-shadow: 0 0 12px var(--gold-halo);
+}

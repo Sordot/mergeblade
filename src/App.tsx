@@ -1,22 +1,30 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { spriteAtlas } from './assets/sprites';
 import { playCombatHaptics } from './audio/haptics';
 import { sfx } from './audio/sfx';
+import { isUiThemeUnlocked } from './engine';
 import { subscribeCombatEvents, useGameStore } from './store/gameStore';
 import { BackpackDrawer } from './ui/BackpackDrawer';
 import { ChestRevealOverlay } from './ui/ChestRevealOverlay';
 import { CombatViewport } from './ui/CombatViewport';
 import { RunSummaryModal } from './ui/RunSummaryModal';
 import { SandboxToolbar } from './ui/SandboxToolbar';
-import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
-import './ui/styles.css';
+
+const LazySettingsModal = lazy(() =>
+  import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
 
 export function App() {
   const screen = useGameStore((state) => state.screen);
+  const isSettingsOpen = useGameStore((state) => state.isSettingsOpen);
   const devModeEnabled = useGameStore((state) => state.devModeEnabled);
   const toastMessage = useGameStore((state) => state.toastMessage);
   const clearToast = useGameStore((state) => state.clearToast);
+  const meta = useGameStore((state) => state.meta);
+  const uiTheme = useGameStore((state) => state.settings.uiTheme);
+  const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
+  const effectiveTheme = isUiThemeUnlocked(meta, uiTheme) ? uiTheme : 'twilight_slate';
 
   useEffect(() => {
     void spriteAtlas.preloadAll();
@@ -48,7 +56,11 @@ export function App() {
   }, [toastMessage, clearToast]);
 
   return (
-    <div className="app-viewport">
+    <div
+      className="app-viewport"
+      data-theme={effectiveTheme}
+      data-reduced-motion={reducedMotion ? 'true' : 'false'}
+    >
       <main className="app-shell">
         {devModeEnabled && screen === 'playing' && <SandboxToolbar />}
 
@@ -77,7 +89,12 @@ export function App() {
               <RunSummaryModal />
             </>
           )}
-          <SettingsModal />
+
+          {isSettingsOpen && (
+            <Suspense fallback={null}>
+              <LazySettingsModal />
+            </Suspense>
+          )}
         </div>
       </main>
     </div>

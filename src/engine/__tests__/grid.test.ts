@@ -5,6 +5,7 @@ import {
   SHAPES,
   canMoveItem,
   canPlaceItem,
+  canSwapGridItem,
   createEmptyGrid,
   createItemInstance,
   findFirstFit,
@@ -12,12 +13,14 @@ import {
   getOccupiedCellCount,
   getOrthogonallyAdjacentItems,
   getShapeDimensions,
+  getSwapPlan,
   moveItem,
   normalizeShape,
   placeItem,
   removeItem,
   rotateShape,
   rotateShapeByDegrees,
+  swapGridItems,
 } from '../index';
 
 describe('Shapes & Rotation', () => {
@@ -416,5 +419,50 @@ describe('Auto-Place (findFirstFit)', () => {
       }
     }
     expect(findFirstFit(sqGrid, SHAPES['2x2'])).toEqual({ row: 4, col: 5, rotation: 0 });
+  });
+});
+
+describe('Single-Target Grid Swap (Slice 2.6)', () => {
+  it('swaps two occupied items cleanly into each other’s slots and relocates larger shapes via fallback fit', () => {
+    let grid = createEmptyGrid();
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd_1');
+    const axe = createItemInstance(ITEMS_BY_ID.woodcutter_axe, 'common', 'axe_1');
+    grid = placeItem(grid, sword, 0, 0, 0);
+    grid = placeItem(grid, axe, 0, 2, 0);
+
+    expect(canSwapGridItem(grid, 'swd_1', 0, 2, 0)).toBe(true);
+    const swapped = swapGridItems(grid, 'swd_1', 0, 2, 0);
+    expect(swapped.displacedId).toBe('axe_1');
+    expect(swapped.grid.items.swd_1).toMatchObject({ row: 0, col: 2, rotation: 0 });
+    expect(swapped.grid.items.axe_1).toMatchObject({ row: 0, col: 0, rotation: 0 });
+    // Original grid remains immutable
+    expect(grid.items.swd_1.col).toBe(0);
+    expect(grid.items.axe_1.col).toBe(2);
+
+    // Dragging a 1x1 stone onto a 2x2 Titan Core relocates Titan Core cleanly via findFirstFit
+    let mixed = createEmptyGrid();
+    mixed = placeItem(mixed, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'gem_1'), 0, 0, 0);
+    mixed = placeItem(mixed, createItemInstance(ITEMS_BY_ID.titan_core, 'rare', 'titan_1'), 2, 2, 0);
+    expect(canSwapGridItem(mixed, 'gem_1', 2, 2, 0)).toBe(true);
+    const mixedSwap = swapGridItems(mixed, 'gem_1', 2, 2, 0);
+    expect(mixedSwap.grid.items.gem_1).toMatchObject({ row: 2, col: 2 });
+    expect(mixedSwap.grid.items.titan_1).toBeDefined();
+    expect(getOccupiedCellCount(mixedSwap.grid)).toBe(5);
+  });
+
+  it('rejects swaps overlapping 0 or 2+ items or full grids without mutating GridState', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd_1'), 0, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'g1'), 2, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'g2'), 3, 0, 0);
+
+    const snapshot = structuredClone(grid);
+    // Overlaps 2 items (g1 and g2) -> rejected
+    expect(getSwapPlan(grid, 'swd_1', 2, 0, 0)).toBeNull();
+    expect(canSwapGridItem(grid, 'swd_1', 2, 0, 0)).toBe(false);
+    expect(() => swapGridItems(grid, 'swd_1', 2, 0, 0)).toThrow();
+    // Overlaps 0 items (empty target) -> rejected (use moveItem instead)
+    expect(canSwapGridItem(grid, 'swd_1', 5, 5, 0)).toBe(false);
+    expect(grid).toEqual(snapshot);
   });
 });

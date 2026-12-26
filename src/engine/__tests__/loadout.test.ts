@@ -18,6 +18,8 @@ import {
   mergeItems,
   moveItem,
   placeItem,
+  previewLoadoutDelta,
+  previewPlacementSynergies,
 } from '../index';
 
 function createSequenceRng(values: number[]): () => number {
@@ -326,5 +328,93 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(fullLoadout.statusProfile.chillChance).toBeGreaterThan(0);
     expect(fullLoadout.statusProfile.shockChance).toBeGreaterThan(0);
     expect(fullLoadout.blockWindowBonusSec).toBeLessThanOrEqual(MAX_BLOCK_WINDOW_BONUS_SEC);
+  });
+
+  it('previews prospective synergy links before dropping from tray, moving on grid, or swapping', () => {
+    let grid = createEmptyGrid();
+    const storm = createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'storm_1');
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_1');
+    // Place Storm Sigil T at (0, 2): occupies (0,2),(0,3),(0,4),(1,3)
+    grid = placeItem(grid, storm, 0, 2, 0);
+
+    // Tray preview: Sword at (0, 1) touches Storm Sigil -> 1 synergy link
+    const trayLinks = previewPlacementSynergies(grid, sword, 0, 1, 0);
+    expect(trayLinks).toHaveLength(1);
+    expect(trayLinks[0]).toMatchObject({ sourceId: 'storm_1', targetId: 'sword_1' });
+
+    // Tray preview far away at (4, 4) -> 0 links
+    expect(previewPlacementSynergies(grid, sword, 4, 4, 0)).toHaveLength(0);
+
+    // Moving an already-placed item ignores self-overlap and previews new neighbors accurately
+    const withSwordFar = placeItem(grid, sword, 4, 4, 0);
+    const moveLinks = previewPlacementSynergies(withSwordFar, withSwordFar.items.sword_1, 0, 1, 0);
+    expect(moveLinks).toHaveLength(1);
+    expect(moveLinks[0].sourceId).toBe('storm_1');
+  });
+
+  it('computes exact immutable stat deltas via previewLoadoutDelta for placement, swap, and merge', () => {
+    let grid = createEmptyGrid();
+    const storm = createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'storm_1');
+    const swordA = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_a');
+    const swordB = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_b');
+    const chest = createItemInstance(ITEMS_BY_ID.iron_chestplate, 'common', 'chest_1');
+
+    // Storm Sigil T at (0, 2): (0,2),(0,3),(0,4),(1,3); Chestplate far away at (4, 0)
+    grid = placeItem(grid, storm, 0, 2, 0);
+    grid = placeItem(grid, chest, 4, 0, 0);
+    const snapshotBefore = JSON.stringify(grid);
+
+    // 1. Placement from tray next to Storm Sigil -> increases ATK, Crit (+6% synergy), and synergyCount
+    const placeDelta = previewLoadoutDelta(
+      grid,
+      { kind: 'place', item: swordA, row: 0, col: 1, rotation: 0 },
+      'vanguard',
+    );
+    expect(placeDelta).not.toBeNull();
+    expect(placeDelta!.attackDamage).toBeGreaterThan(0);
+    expect(placeDelta!.critChance).toBeCloseTo(
+      (swordA.stats.critChance ?? 0) + STORM_RELIC_CRIT_PER_WEAPON,
+      3,
+    );
+    expect(placeDelta!.synergyCount).toBe(1);
+    // Strict immutability check
+    expect(JSON.stringify(grid)).toBe(snapshotBefore);
+
+    // Invalid out-of-bounds placement returns null cleanly
+    expect(
+      previewLoadoutDelta(grid, { kind: 'place', item: swordA, row: 6, col: 6, rotation: 0 }),
+    ).toBeNull();
+
+    // 2. Swap preview: place swordA far away at (4, 5), swap chestplate into swordA's slot or swordA into chestplate's slot
+    // Better yet: place chest at (0, 1) next to storm (no synergy), swordA at (4, 0); swapping swordA -> (0, 1) activates Storm synergy!
+    let swapGrid = createEmptyGrid();
+    swapGrid = placeItem(swapGrid, storm, 0, 2, 0);
+    swapGrid = placeItem(swapGrid, chest, 0, 1, 0);
+    swapGrid = placeItem(swapGrid, swordA, 4, 0, 0);
+    const swapSnapshot = JSON.stringify(swapGrid);
+
+    const swapDelta = previewLoadoutDelta(swapGrid, {
+      kind: 'swap',
+      itemId: 'sword_a',
+      row: 0,
+      col: 1,
+      rotation: 0,
+    });
+    expect(swapDelta).not.toBeNull();
+    expect(swapDelta!.synergyCount).toBe(1);
+    expect(swapDelta!.critChance).toBeCloseTo(STORM_RELIC_CRIT_PER_WEAPON, 3);
+    expect(JSON.stringify(swapGrid)).toBe(swapSnapshot);
+
+    // 3. Merge preview (tray swordB into placed swordA -> common -> uncommon ATK jump)
+    const mergeSnapshot = JSON.stringify(swapGrid);
+    const mergeDelta = previewLoadoutDelta(swapGrid, {
+      kind: 'merge',
+      sourceItem: swordB,
+      targetId: 'sword_a',
+    });
+    expect(mergeDelta).not.toBeNull();
+    expect(mergeDelta!.attackDamage).toBeGreaterThan(0);
+    expect(mergeDelta!.after.weaponRarity).toBe('uncommon');
+    expect(JSON.stringify(swapGrid)).toBe(mergeSnapshot);
   });
 });

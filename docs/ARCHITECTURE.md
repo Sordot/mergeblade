@@ -6,32 +6,37 @@ Mergeblade enforces a strict unidirectional architecture keeping the simulation 
 
 ```text
 public/
-├── manifest.webmanifest  # Installable PWA manifest (standalone, dark theme, 192px & 512px maskable icons)
-├── sw.js                 # Production Service Worker precaching app shell + all 43 sprite/icon assets
-└── assets/               # 43 Aseprite pixel-art PNG/JSON assets (enemies, weapons, items, companions, icons)
+├── manifest.webmanifest  # Installable PWA manifest (standalone, obsidian #0b0712 theme, 192px & 512px maskable icons)
+├── sw.js                 # Production Service Worker (mergeblade-offline-v4) precaching app shell + all 59 sprite/icon assets
+└── assets/               # 59 Aseprite pixel-art PNG/JSON assets (15 enemies/bosses, 2 obsidian chests, weapons, items, companions, icons)
 src/
 ├── engine/      # 100% pure TypeScript simulation (ZERO DOM, React, Canvas, Audio, LocalStorage, or Zustand imports)
 │   ├── types.ts       # Shared domain models (GridState, EnemyMove, EnemyStatusState, RoadChoice, DailyChallengeConfig, MetaProfile, CombatEvent)
 │   ├── shapes.ts      # Polyomino definitions (1x1, 1x2, L, T, hook, Z, 2x2) and 90° clockwise rotation math
 │   ├── items.ts       # Item stat rarity scaling (scaleStats) and instance factory (createItemInstance)
-│   ├── grid.ts        # 7x7 placement, movement, findFirstFit, and orthogonal adjacency lookup
+│   ├── grid.ts        # 7x7 placement, movement, findFirstFit, single-target swap, and orthogonal adjacency lookup
 │   ├── merge.ts       # Same-archetype/same-rarity merging and Epic+/Legendary core & elemental status affix rolls
-│   ├── loadout.ts     # Spatial build aggregator: synergies, 2-piece Set Bonuses, status profile, weapon weights, hard caps
+│   ├── loadout.ts     # Spatial build aggregator: synergies, 2-piece Set Bonuses, status profile, weapon weights, hard caps, pure previewLoadoutDelta
 │   ├── companion.ts   # Passive attack/defend/heal companion timers, duplicate fusion (Lv 1–3), and gacha rolls
-│   ├── combat.ts      # 5-helper combat state machine, armored poise, Boss Phase 2 enrage & hit cap, status ticks, companion synergies
-│   ├── rewards.ts     # Deterministic wave-clear & Boss reward generator with Ascension/Camp/Road/Daily modifiers
+│   ├── combat.ts      # 5-helper combat state machine, armored poise, combos, approach shots, counter-stance, defenseStreak, Boss Phase 2 enrage
+│   ├── rewards.ts     # Deterministic wave-clear & Boss reward generator with Biome loot bias, Ascension, Camp, Road & Daily modifiers
 │   ├── forge.ts       # Pure Scrap salvage values, targeted crafting, Epic+ affix rerolls, Companion Boxes
 │   ├── roadEvents.ts  # Deterministic between-waves Road Forks & Shrines (Waves 2–4 & Endless non-boss waves)
 │   ├── daily.ts       # Mulberry32 seeded PRNG, Daily Road config + 4 mutators, spoiler-free share string formatter
-│   └── meta.ts        # Permanent MetaProfile, Ascension Keys, 4 Camp Upgrades, Ascension scaling, Daily & Endless records
-├── data/        # Static catalogs (items.ts, enemies.ts, biomes.ts with Endless Wave 6+ scaling)
-├── assets/      # Typed SpriteAtlas manifest & async preloader (nearest-neighbor pixel sprites + procedural fallbacks)
-├── audio/       # Zero-dependency procedural Web Audio synthesizer (sfx.ts) & toggleable mobile haptics (haptics.ts)
-├── store/       # Zustand bridge (gameStore.ts), versioned localStorage persistence & Save Export/Import (persistence.ts), pub/sub VFX bus
-├── renderer/    # Imperative Canvas 2D renderer (combatCanvas.ts): biome weather, 0.35x parallax, status micro-particles, slash trails, hit-flash, high-contrast telegraphs, zero shadowBlur
-└── ui/          # React 19 views (TitleScreen, CampModal, SettingsModal, RunSummaryModal, CombatViewport, CombatHUD, CompanionBar, BackpackDrawer, RoadForkBar, ChestRevealOverlay, gated SandboxToolbar)
+│   ├── feats.ts       # 8 zero-power-creep Mastery Feats & unlockable cosmetic UI theme milestones (Obsidian & Gold default)
+│   └── meta.ts        # Permanent MetaProfile, Ascension Keys, Camp Upgrades, Class unlocks, Codex discoveries, 10-run history
+├── data/        # Static catalogs (items.ts, enemies.ts, biomes.ts with 5 Biomes & Endless Wave 6+ scaling, classes.ts)
+├── assets/      # Typed SpriteAtlas manifest & async preloader (nearest-neighbor pixel sprites + env chests + procedural fallbacks)
+├── audio/       # Zero-dependency procedural Web Audio synthesizer (sfx.ts: combat + chest rattle/burst + forge chords) & mobile haptics (haptics.ts)
+├── store/       # Zustand bridge (gameStore.ts + lastMergeEffect), versioned localStorage persistence & Save Export/Import (persistence.ts), pub/sub VFX bus
+├── renderer/    # Imperative Canvas 2D renderer (combatCanvas.ts): 5-biome roadside props, weather, 0.35x parallax, camera lunge/sway/recoil, enemy HP ghost bar, slash trails, hit-flash, high-contrast telegraphs, zero shadowBlur
+└── ui/          # React 19 views + modular Obsidian & Gold design system (`src/ui/styles/{tokens,primitives,title,combat,backpack,modals}.css`)
+                 # TitleScreen (+ ambient TitleBackdropCanvas + WorldMap), lazy-split modals (CodexModal, CampModal, SettingsModal),
+                 # RunSummaryModal (+ rolling counters & 7x7 Mini-Map), CombatViewport/CombatHUD (+ gold HP ghost bars, defenseStreak badge, radial conic sweeps),
+                 # BackpackDrawer/BackpackGrid (+ RouteStrip, molten-gold SVG synergy beams, Stat-Delta Preview Pills, Merge Celebration VFX),
+                 # 3-stage ChestRevealOverlay, RoadForkBar, gated SandboxToolbar
 scripts/
-└── probe.ts     # Standalone 60fps balance probe (Wave 1 4-policy regression + `--full` 3-Biome Boss suite)
+└── probe.ts     # Standalone 60fps balance probe (Wave 1 4-policy + `--full` 5-Biome Bosses, 3-Class Wave 1 & Endless Wave 10/15 Boss suite)
 ```
 
 ### Core Invariants
@@ -63,8 +68,11 @@ scripts/
 | `dodge_only` — Guard Crush | `> dodge window` | Holding Guard early shatters stance: `100%` damage, `defendHeld = false`, `0.35s` stagger lockout (`guard_crushed`). |
 | Armor Poise (`isArmored`) | `0.6x` normal ATK | Shieldbearers & Obsidian Warden take 40% less basic attack damage until cracked by Perfect Parry, Special, Ultimate, or **2 Warhammer hits** (`armor_cracked`). |
 | Shield Cap | `50%` Max HP | Caps `player.shield` across Ultimates and Defend companions to prevent infinite turtle-shield farming. |
-| Road Boss Durability | No 25s cutoff | Tuned for 10–25s merged duels: `Iron Warlord` (9,400 HP), `Cinder Behemoth` (10,200 HP), `Obsidian Warden` (12,200 HP Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` 50% Enrage Guard roar, refreshed Armored Poise on armored bosses, `0.88x` telegraph speed, signature move). |
-| Endless Ascension Mode | Wave `6+` | Optional continuation after Wave 5 `run_victory`. Scales enemies smoothly by `1.12^(wave - 5)`, rotates all enemies + between-waves Road Forks, and spawns a scaled Road Boss every 5th wave (`10`, `15`, `20`...) with Epic rewards + `+40` Scrap. |
+| Road Boss Durability | No 25s cutoff | 5 Biome Road Bosses (`Iron Warlord` 9,400 HP, `Mire Hydra` 11,800 HP, `Cinder Behemoth` 11,800 HP, `Glacier Sovereign` 10,600 HP Armored, `Obsidian Warden` 13,800 HP Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` 50% Enrage Guard roar, refreshed Armored Poise, `0.88x` telegraph speed, signature move). |
+| 2-Hit Combo Chains | `followUpDelaySec` `0.40–0.44s` | Chained moves skip idle into `COMBO 2/2`. Defending both hits grants **Combo Mastery** (`+15` Special, `+10` Ultimate, `+0.5s` Punish Window, `combo_defended`). Special/Ultimate stagger cancels pending follow-ups. |
+| Mid-Approach Ranged Shots | `triggerDistance: 0.55` | Enemies with `approachShot` (e.g., *Bone Slinger*) pause mid-road to fire a telegraphed `INCOMING SHOT` before closing to melee. |
+| Counter-Stance | `counterStanceSec: 1.0–1.1s` | Basic Attacks into an active Counter-Stance (*Magma Sentinel*, *Glacier Sovereign*) deal `25%` damage, reflect `35%` enemy base ATK (`counter_reflected`), and reset `defenseStreak = 0`. Special/Ultimate shatters Counter-Stance (`counter_shattered`) + `0.5s` stagger. |
+| Endless Ascension Mode | Wave `6+` | Scales standard foes by `1.12^(wave - 5)` and Bosses by `1.24^(wave - 5)`. Endless Bosses (`Wave 10+`) gain stacking Enrage Haste (strictly floored at `>= 0.78x` telegraph duration), shorter recovery gaps, and dual Armored Poise refreshes at `66%` and `33%` HP. |
 
 ### Elemental Status Effects (`src/engine/combat.ts`)
 - **Burn (`flame_relic` / `burnChance`):** Stacks up to `5`, ticks every `0.50s` (`0.40s` with `2× Flame`), decays after `3.5s`.
@@ -100,13 +108,23 @@ scripts/
 - **Road Forks (`src/engine/roadEvents.ts`):** Offered before Waves 2, 3, 4 and Endless non-boss waves (`Standard Road`, `Elite Ambush`, `Blood Shrine`, `Wandering Tinker`).
 - **Scrap Forge (`src/engine/forge.ts`):** Salvage (`10/25/60/140/320` Scrap scaled by Ascension), Forge Weapon/Armor/Relic (`35`), Reroll Epic+ Affix (`45`), Buy Companion Box (`80`).
 
+### Hero Classes (`src/data/classes.ts`), Backpack UX, Codex & Mastery Feats
+- **Playable Hero Classes:**
+  - **Vanguard (Unlocked):** `Iron Sword` + `Bastion Idol` + `Ember Fox`; *Iron Guard* (`+10%` Max HP, `+30ms` Perfect Parry window respecting the `150ms` cap).
+  - **Skirmisher (Unlocked):** `Rogue Dagger` + `Storm Sigil` + `Thunder Hawk`; *Shadowstep* (`+8%` base Crit Chance, `+20%` Special charge on Perfect Dodge).
+  - **Runesmith (Twilight Road clear or 1 Key):** `Iron Warhammer` + `Ember Stone` + `Moss Sprite`; *Master Crafter* (`+25` starting Scrap, `+15%` salvage Scrap).
+- **Obsidian & Gold Modular Design System (`src/ui/styles/`):** Split cleanly into six deterministic stylesheets (`tokens.css`, `primitives.css`, `title.css`, `combat.css`, `backpack.css`, `modals.css`) built on purplish-black obsidian surfaces (`#08050e`–`#2a1d44`) and shining gold veins (`#a6741b`–`#ffe793`) using razor-sharp inline SVG data-URI fracture motifs. All foil shimmers, gold sweeps, chest/merge animations, and camera motion degrade cleanly under `[data-reduced-motion='true']`.
+- **Backpack UX (`src/engine/grid.ts`, `src/engine/loadout.ts`, `src/ui/BackpackGrid.tsx`):** `previewPlacementSynergies` and pure `previewLoadoutDelta` drive molten-gold SVG synergy beams, `+N SYN` badges, and live header Stat-Delta Preview Pills (`ATK 42→58`) before dropping; `getSwapPlan` / `swapGridItems` performs 1-for-1 swaps (`⇄`); merges fire a non-blocking gold-vein celebration (`lastMergeEffect`) with shockwave ring, radial sparks, pop-in bounce, and `TIER UP` callout.
+- **Codex, Run History & Mastery Feats (`src/engine/feats.ts`, `src/ui/CodexModal.tsx`):** Auto-records `discoveredItemIds`, `discoveredEnemyIds`, and the 10 most recent runs (`runHistory`) in `mergeblade_meta_v1`. Eight zero-power-creep **Mastery Feats** unlock alternate cosmetic themes (**Obsidian & Gold** default, **Gilded Forge** at 2 Feats, **Abyssal Crown** at 5 Feats — preserving backwards-compatible saved theme IDs).
+- **Build Snapshot & Lazy Modal Splitting (`src/App.tsx`, `src/ui/TitleScreen.tsx`, `src/ui/RunSummaryModal.tsx`):** Secondary non-combat modals (`CodexModal`, `CampModal`, `SettingsModal`) are dynamically code-split via `React.lazy` + `<Suspense>` to keep the main production JS chunk below Vite's 500 kB threshold. `RunSummaryModal` features 550ms ease-out rolling stat counters (instant under Reduced Motion) and a gold-veined 7×7 grid mini-map.
+
 ### Persistence, Accessibility & PWA Offline Caching
 - **`localStorage` Keys (`src/store/persistence.ts`):**
-  - `mergeblade_meta_v1`: Permanent `MetaProfile` (Ascension Keys, unlocked Biomes, Camp Upgrades, `dailyHistory`, `highestEndlessWave`, `hasSeenTutorial`).
+  - `mergeblade_meta_v1`: Permanent `MetaProfile` (Ascension Keys, unlocked Biomes with 5-biome backwards-compatible cascade, Camp Upgrades, `dailyHistory`, `highestEndlessWave`, `hasSeenTutorial`).
   - `mergeblade_run_v1`: Between-waves Resume Run snapshot (grid, tray, companions, Scrap, Road Forks, Endless/Daily state).
-  - `mergeblade_settings_v1`: `UserSettings` (`reducedMotion`, `highContrastTelegraphs`, `hapticsEnabled`, `sfxVolume`, `muted`, custom `keybinds`) plus schema-validated Save Export/Import JSON.
-- **Accessibility:** Reduced Motion cuts shake/flash intensity and ambient weather density; High-Contrast Telegraphs adds geometric shapes (`■ HOLD` / `▲ TAP`), `1.35x` thicker rings, and text status pills (`BRN`/`CHL`/`BLD`/`SHK`); custom desktop keybinds dynamically update all HUD keycap badges.
-- **PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx`):** Registered in production builds only (`import.meta.env.PROD`). Precaches app shell + all 43 sprites/icons in `public/assets/` using cache-first for `/assets/` and network-first with cached fallback for navigations.
+  - `mergeblade_settings_v1`: `UserSettings` (`reducedMotion`, `highContrastTelegraphs`, `hapticsEnabled`, `sfxVolume`, `muted`, `uiTheme`, custom `keybinds`) plus schema-validated Save Export/Import JSON.
+- **Accessibility:** Reduced Motion disables/snaps gold sweeps, foil shimmers, chest/merge VFX, camera motion, rolling counters, and weather density; High-Contrast Telegraphs adds geometric shapes (`■ HOLD` / `▲ TAP`), `1.35x` thicker rings, and text status pills (`BRN`/`CHL`/`BLD`/`SHK`); custom desktop keybinds dynamically update all HUD keycap badges.
+- **PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx`):** Obsidian `#0b0712` theme/background colors; Service Worker (`mergeblade-offline-v4`) registered in production builds only (`import.meta.env.PROD`). Precaches app shell + all 59 sprites/icons in `public/assets/` (62 URLs total) using cache-first for `/assets/` and network-first with cached fallback for navigations.
 
 ---
 
@@ -118,6 +136,6 @@ scripts/
 # Wave 1 4-Policy benchmark
 node -e "const esbuild = require('esbuild'); const out = esbuild.buildSync({ entryPoints: ['scripts/probe.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }); eval(out.outputFiles[0].text);"
 
-# Full Wave 1 + 3-Biome x Ascension 0/2 Boss Suite (--full)
+# Full Wave 1 + 5-Biome x Ascension 0/2 Bosses + 3-Class + Endless Suite (--full)
 node -e "process.argv.push('--full'); const esbuild = require('esbuild'); const out = esbuild.buildSync({ entryPoints: ['scripts/probe.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }); eval(out.outputFiles[0].text);"
 ```

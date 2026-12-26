@@ -27,6 +27,17 @@ export const BOSS_ENRAGE_TELEGRAPH_MULTIPLIER = 0.88;
 export const BOSS_ENRAGE_GUARD_DURATION_SEC = 0.5;
 export const BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER = 0.5;
 export const BOSS_MAX_SINGLE_HIT_HP_RATIO = 0.045;
+export const ENDLESS_BOSS_MIN_TELEGRAPH_MULT = 0.78;
+export const ENDLESS_BOSS_POISE_THRESHOLDS: readonly number[] = [0.66, 0.33];
+
+export const COMBO_MASTERY_SPECIAL_CHARGE = 15;
+export const COMBO_MASTERY_ULTIMATE_CHARGE = 10;
+export const COMBO_MASTERY_PUNISH_BONUS_SEC = 0.5;
+export const DEFAULT_COMBO_FOLLOWUP_DELAY_SEC = 0.42;
+
+export const COUNTER_STANCE_REFLECT_RATIO = 0.35;
+export const COUNTER_STANCE_DAMAGE_DEALT_RATIO = 0.25;
+export const COUNTER_SHATTER_STAGGER_SEC = 0.5;
 
 export const BURN_MAX_STACKS = 5;
 export const BURN_DURATION_SEC = 3.5;
@@ -102,6 +113,28 @@ function cloneMove(move: EnemyMove): EnemyMove {
   return { ...move };
 }
 
+/**
+ * Computes effective telegraph speed multiplier for Bosses (including Endless Boss
+ * haste scaling at Wave 10+, strictly floored at `ENDLESS_BOSS_MIN_TELEGRAPH_MULT = 0.78`).
+ */
+export function computeBossTelegraphMultiplier(
+  waveNumber: number,
+  isBoss: boolean,
+  isEnraged: boolean,
+): number {
+  if (!isBoss) return 1.0;
+  const endlessTier = waveNumber >= 10 ? Math.floor((waveNumber - 5) / 5) : 0;
+  const base = isEnraged ? BOSS_ENRAGE_TELEGRAPH_MULTIPLIER : 1.0;
+  const scaled = roundTime(base - endlessTier * 0.04);
+  return Math.max(ENDLESS_BOSS_MIN_TELEGRAPH_MULT, scaled);
+}
+
+function computeBossRecoveryMultiplier(waveNumber: number, isBoss: boolean): number {
+  if (!isBoss || waveNumber < 10) return 1.0;
+  const endlessTier = Math.floor((waveNumber - 5) / 5);
+  return Math.max(0.72, roundTime(1 - endlessTier * 0.08));
+}
+
 function clearHeldInputsInPlace(player: PlayerCombatRuntime): void {
   player.attackHeld = false;
   player.defendHeld = false;
@@ -159,12 +192,26 @@ function instantiateEnemy(
     firstIdleSec: Math.max(0, definition.firstIdleSec),
     betweenMoveIdleSec: Math.max(0, definition.betweenMoveIdleSec),
     openerMoveId: definition.openerMoveId,
+    approachShot: definition.approachShot
+      ? {
+          triggerDistance: definition.approachShot.triggerDistance,
+          move: cloneMove(definition.approachShot.move),
+        }
+      : undefined,
+    approachShotFired: inMelee,
+    isFiringApproachShot: false,
     isBoss: Boolean(definition.isBoss),
     isEnraged: false,
     startsArmored: Boolean(definition.isArmored),
     armorIntact: Boolean(definition.isArmored),
     enrageGuardRemainingSec: 0,
     warhammerArmorHits: 0,
+    endlessPoiseRefreshesDone: 0,
+    pendingComboMoveId: null,
+    pendingComboDelayRemainingSec: 0,
+    comboStep: 0,
+    comboFirstHitDefended: false,
+    counterStanceRemainingSec: 0,
     moves: definition.moves.map(cloneMove),
     distance: inMelee ? 0 : clampedDistance,
     phase: inMelee ? 'idle' : 'approaching',
@@ -190,7 +237,9 @@ function pickNextEnemyDefinition(
 }
 
 function selectNextEnemyMove(enemy: ActiveEnemy, rng: RngFn): EnemyMove {
-  const availableMoves = enemy.moves.filter((move) => !move.enragedOnly || enemy.isEnraged);
+  const availableMoves = enemy.moves.filter(
+    (move) => (!move.enragedOnly || enemy.isEnraged) && !move.isComboFollowUpOnly,
+  );
   const moves = availableMoves.length > 0 ? availableMoves : enemy.moves;
   if (moves.length === 0) {
     throw new Error(`ActiveEnemy "${enemy.definitionId}" has no moves configured.`);
@@ -235,6 +284,12 @@ function cloneCombatState(state: CombatState): CombatState {
     enemy: state.enemy
       ? {
           ...state.enemy,
+          approachShot: state.enemy.approachShot
+            ? {
+                triggerDistance: state.enemy.approachShot.triggerDistance,
+                move: cloneMove(state.enemy.approachShot.move),
+              }
+            : undefined,
           moves: state.enemy.moves.map(cloneMove),
           activeMove: state.enemy.activeMove ? cloneMove(state.enemy.activeMove) : null,
           statuses: { ...state.enemy.statuses },
@@ -353,6 +408,22 @@ function damageEnemyInPlace(
       enemyInstanceId: target.instanceId,
       enemyName: target.name,
     });
+  }
+
+  // Endless Boss escalation (Wave 10+): two Armored Poise refresh thresholds at 66% and 33% HP
+  if (
+    target.isBoss &&
+    state.waveNumber >= 10 &&
+    target.hp > 0 &&
+    target.endlessPoiseRefreshesDone < ENDLESS_BOSS_POISE_THRESHOLDS.length
+  ) {
+    const nextThreshold = ENDLESS_BOSS_POISE_THRESHOLDS[target.endlessPoiseRefreshesDone];
+    if (target.hp <= target.maxHp * nextThreshold) {
+      target.endlessPoiseRefreshesDone += 1;
+      target.armorIntact = true;
+      target.warhammerArmorHits = 0;
+      target.enrageGuardRemainingSec = Math.max(target.enrageGuardRemainingSec, 0.35);
+    }
   }
 
   if (target.hp <= 0) {
@@ -627,6 +698,49 @@ function executePrimaryAttackInPlace(
     damage = Math.round(damage * state.loadout.punishDamageMultiplier);
   }
 
+  // Counter-Stance punishment: hitting an enemy braced in Counter-Stance with basic Attack
+  // deals only 25% damage and reflects 35% of the enemy's base ATK back onto the player.
+  if (state.enemy.counterStanceRemainingSec > TIME_EPSILON) {
+    const reducedDamage = Math.max(1, Math.round(damage * COUNTER_STANCE_DAMAGE_DEALT_RATIO));
+    const reflectedRaw = Math.max(
+      1,
+      Math.round(state.enemy.attackDamage * COUNTER_STANCE_REFLECT_RATIO),
+    );
+    const reflectRes = applyDamageToPlayerInPlace(
+      state.player,
+      reflectedRaw,
+      state.loadout.armorMitigation,
+    );
+    state.player.defenseStreak = 0;
+
+    events.push({
+      type: 'player_attack',
+      kind: 'basic',
+      hit: true,
+      damage: reducedDamage,
+      crit: false,
+      weaponArchetype: state.loadout.weaponArchetype,
+    });
+    events.push({
+      type: 'counter_reflected',
+      enemyInstanceId: state.enemy.instanceId,
+      enemyName: state.enemy.name,
+      reflectedDamage: reflectRes.mitigatedDamage,
+      shieldAbsorbed: reflectRes.shieldAbsorbed,
+      hpDamage: reflectRes.hpDamage,
+      reducedDamageDealt: reducedDamage,
+    });
+
+    damageEnemyInPlace(state, events, reducedDamage, false, 'attack', false);
+
+    if (state.player.hp <= 0) {
+      clearHeldInputsInPlace(state.player);
+      state.status = 'defeated';
+      events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+    }
+    return true;
+  }
+
   state.player.specialCharge = clampCharge(state.player.specialCharge + (isCrit ? 24 : 18));
   state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + (isCrit ? 14 : 10));
 
@@ -827,9 +941,11 @@ function resolveEnemyStrike(
   const scaledRawDamage = Math.max(1, Math.round(enemy.attackDamage * move.damageMultiplier));
 
   let enemyRecoveryBonusSec = 0;
+  let strikeDefended = false;
 
   if (move.defenseType === 'block_only') {
     if (defendHeldBeforeTick) {
+      strikeDefended = true;
       const perfectParryWindowSec = computePerfectParryWindowSec(state);
       const isPerfectParry = impactHoldAgeSec <= perfectParryWindowSec + TIME_EPSILON;
 
@@ -956,6 +1072,7 @@ function resolveEnemyStrike(
       roundTime(DODGE_WINDOW_SEC + state.loadout.dodgeWindowBonusSec),
     );
     if (defendHeldBeforeTick && impactHoldAgeSec <= effectiveDodgeWindowSec + TIME_EPSILON) {
+      strikeDefended = true;
       // Tight Dodge (0.20s window; <= 0.10s is Perfect Dodge)
       const isPerfectDodge = impactHoldAgeSec <= PERFECT_DODGE_WINDOW_SEC + TIME_EPSILON;
 
@@ -967,9 +1084,13 @@ function resolveEnemyStrike(
         ? 0
         : CLEAN_DODGE_POST_COOLDOWN_SEC;
 
-      state.player.specialCharge = clampCharge(
-        state.player.specialCharge + (isPerfectDodge ? 25 : 15),
-      );
+      const baseSpecialGain = isPerfectDodge ? 25 : 15;
+      const dodgeSpecialGain = isPerfectDodge
+        ? Math.round(
+            baseSpecialGain * (1 + (state.loadout.perfectDodgeSpecialChargeBonusRatio ?? 0)),
+          )
+        : baseSpecialGain;
+      state.player.specialCharge = clampCharge(state.player.specialCharge + dodgeSpecialGain);
       state.player.ultimateCharge = clampCharge(
         state.player.ultimateCharge + (isPerfectDodge ? 15 : 10),
       );
@@ -1046,29 +1167,187 @@ function resolveEnemyStrike(
     }
   }
 
+  // Update defense streak & evaluate 2-hit Combo Mastery bonus
+  if (state.status === 'fighting') {
+    state.player.defenseStreak = strikeDefended ? state.player.defenseStreak + 1 : 0;
+  } else {
+    state.player.defenseStreak = 0;
+  }
+
+  if (enemy.comboStep === 1) {
+    enemy.comboFirstHitDefended = strikeDefended;
+  } else if (
+    enemy.comboStep === 2 &&
+    enemy.comboFirstHitDefended &&
+    strikeDefended &&
+    state.status === 'fighting'
+  ) {
+    state.player.specialCharge = clampCharge(
+      state.player.specialCharge + COMBO_MASTERY_SPECIAL_CHARGE,
+    );
+    state.player.ultimateCharge = clampCharge(
+      state.player.ultimateCharge + COMBO_MASTERY_ULTIMATE_CHARGE,
+    );
+    state.player.punishWindowRemainingSec = roundTime(
+      Math.max(state.player.punishWindowRemainingSec, 0) + COMBO_MASTERY_PUNISH_BONUS_SEC,
+    );
+    events.push({
+      type: 'combo_defended',
+      enemyInstanceId: enemy.instanceId,
+      enemyName: enemy.name,
+      specialChargeGain: COMBO_MASTERY_SPECIAL_CHARGE,
+      ultimateChargeGain: COMBO_MASTERY_ULTIMATE_CHARGE,
+      punishBonusSec: COMBO_MASTERY_PUNISH_BONUS_SEC,
+    });
+  }
+
   // Bleed procs whenever the enemy finishes a strike
   if (state.status === 'fighting' && state.enemy && state.enemy.instanceId === enemy.instanceId) {
     triggerBleedProcInPlace(state, events);
   }
 
-  // Advance surviving enemy into move-specific recovery (+ Perfect Parry stagger & Chill slow if applicable)
+  // Advance surviving enemy: mid-approach return, combo chain delay, Counter-Stance, or normal recovery
   if (state.status === 'fighting' && state.enemy && state.enemy.instanceId === enemy.instanceId) {
+    const active = state.enemy;
+    active.feintRemainingSec = 0;
+    active.feintTriggered = false;
+
+    if (active.isFiringApproachShot) {
+      active.isFiringApproachShot = false;
+      active.activeMove = null;
+      active.comboStep = 0;
+      active.comboFirstHitDefended = false;
+      if (active.distance > TIME_EPSILON) {
+        active.phase = 'approaching';
+        active.phaseElapsedSec = 0;
+        active.phaseDurationSec = 0;
+      } else {
+        active.phase = 'idle';
+        active.phaseElapsedSec = 0;
+        active.phaseDurationSec = active.firstIdleSec;
+      }
+      return;
+    }
+
+    const followUpMove =
+      move.followUpMoveId && active.comboStep === 1
+        ? active.moves.find((candidate) => candidate.id === move.followUpMoveId)
+        : undefined;
+
+    if (followUpMove) {
+      const delaySec = Math.max(0.15, move.followUpDelaySec ?? DEFAULT_COMBO_FOLLOWUP_DELAY_SEC);
+      active.attackIndex += 1;
+      active.pendingComboMoveId = followUpMove.id;
+      active.pendingComboDelayRemainingSec = delaySec;
+      active.phase = 'recover';
+      active.phaseElapsedSec = 0;
+      active.phaseDurationSec = delaySec;
+      return;
+    }
+
     const chillMult =
-      state.enemy.statuses.chillRemainingSec > TIME_EPSILON ? CHILL_RECOVERY_SLOW_MULTIPLIER : 1.0;
-    state.enemy.attackIndex += 1;
-    state.enemy.phase = 'recover';
-    state.enemy.phaseElapsedSec = 0;
-    state.enemy.phaseDurationSec = roundTime(
-      move.recoverySec * chillMult + enemyRecoveryBonusSec,
+      active.statuses.chillRemainingSec > TIME_EPSILON ? CHILL_RECOVERY_SLOW_MULTIPLIER : 1.0;
+    const bossRecMult = computeBossRecoveryMultiplier(state.waveNumber, active.isBoss);
+    active.attackIndex += 1;
+    active.comboStep = 0;
+    active.comboFirstHitDefended = false;
+    active.pendingComboMoveId = null;
+    active.pendingComboDelayRemainingSec = 0;
+    active.phase = 'recover';
+    active.phaseElapsedSec = 0;
+    const baseRecovery = roundTime(
+      move.recoverySec * bossRecMult * chillMult + enemyRecoveryBonusSec,
     );
-    state.enemy.feintRemainingSec = 0;
-    state.enemy.feintTriggered = false;
+    if (move.counterStanceSec && move.counterStanceSec > TIME_EPSILON) {
+      active.counterStanceRemainingSec = move.counterStanceSec;
+      active.phaseDurationSec = Math.max(baseRecovery, move.counterStanceSec);
+    } else {
+      active.phaseDurationSec = baseRecovery;
+    }
+  }
+}
+
+function startEnemyTelegraphInPlace(
+  state: CombatState,
+  enemy: ActiveEnemy,
+  chosenMove: EnemyMove,
+  events: CombatEvent[],
+  options: { isApproachShot?: boolean; comboStep?: 0 | 1 | 2 } = {},
+): void {
+  const chillTelegraphMult =
+    !enemy.isBoss && enemy.statuses.chillRemainingSec > TIME_EPSILON
+      ? CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER
+      : 1.0;
+  const bossTelegraphMult = computeBossTelegraphMultiplier(
+    state.waveNumber,
+    enemy.isBoss,
+    enemy.isEnraged,
+  );
+  const effectiveTelegraphSec = roundTime(
+    chosenMove.telegraphSec * bossTelegraphMult * chillTelegraphMult,
+  );
+
+  const hasValidFollowUp =
+    !options.isApproachShot &&
+    options.comboStep !== 2 &&
+    Boolean(
+      chosenMove.followUpMoveId &&
+        enemy.moves.some((candidate) => candidate.id === chosenMove.followUpMoveId),
+    );
+  const resolvedComboStep: 0 | 1 | 2 =
+    options.comboStep === 2 ? 2 : hasValidFollowUp ? 1 : 0;
+
+  enemy.activeMove = cloneMove(chosenMove);
+  enemy.currentDefenseType = chosenMove.defenseType;
+  enemy.phase = 'telegraph';
+  enemy.phaseElapsedSec = 0;
+  enemy.phaseDurationSec = effectiveTelegraphSec;
+  enemy.feintRemainingSec = 0;
+  enemy.feintTriggered = false;
+  enemy.counterStanceRemainingSec = 0;
+  enemy.comboStep = resolvedComboStep;
+  if (resolvedComboStep !== 2) {
+    enemy.comboFirstHitDefended = false;
+  }
+
+  if (!options.isApproachShot && resolvedComboStep !== 2) {
+    if (enemy.lastMoveId === chosenMove.id) {
+      enemy.consecutiveSameMoveCount += 1;
+    } else {
+      enemy.lastMoveId = chosenMove.id;
+      enemy.consecutiveSameMoveCount = 1;
+    }
+  }
+
+  events.push({
+    type: 'enemy_telegraph_start',
+    enemyInstanceId: enemy.instanceId,
+    enemyName: enemy.name,
+    moveId: chosenMove.id,
+    moveName: chosenMove.name,
+    defenseType: chosenMove.defenseType,
+    telegraphSec: effectiveTelegraphSec,
+    durationSec: effectiveTelegraphSec,
+    ...(options.isApproachShot ? { isApproachShot: true } : {}),
+    ...(resolvedComboStep === 1 || resolvedComboStep === 2
+      ? { comboStep: resolvedComboStep }
+      : {}),
+  });
+
+  // Reactive defend companions trigger automatically on telegraph start
+  if (state.companions.companions.length > 0) {
+    const telegraphRes = triggerCompanionTelegraph(state.companions);
+    state.companions = telegraphRes.state;
+    if (telegraphRes.actions.length > 0) {
+      applyCompanionActionsInPlace(state, events, telegraphRes.actions);
+    }
   }
 }
 
 /**
- * Phase Helper 4: Advances enemy approach, arrival idle, deterministic multi-move telegraph
- * with optional mid-telegraph feint pause, strike resolution, and recovery/stagger.
+ * Phase Helper 4: Advances enemy approach (including optional mid-approach ranged shots),
+ * arrival idle, deterministic multi-move telegraph + feint pause, 2-hit combos,
+ * Counter-Stance timers, strike resolution, and recovery/stagger.
  */
 function advanceEnemy(
   state: CombatState,
@@ -1084,6 +1363,9 @@ function advanceEnemy(
   if (enemy.enrageGuardRemainingSec > TIME_EPSILON) {
     enemy.enrageGuardRemainingSec = Math.max(0, roundTime(enemy.enrageGuardRemainingSec - dt));
   }
+  if (enemy.counterStanceRemainingSec > TIME_EPSILON) {
+    enemy.counterStanceRemainingSec = Math.max(0, roundTime(enemy.counterStanceRemainingSec - dt));
+  }
 
   switch (enemy.phase) {
     case 'approaching': {
@@ -1091,6 +1373,21 @@ function advanceEnemy(
       const stepDist = approachSpeed * dt;
       enemy.distance = Math.max(0, roundTime(enemy.distance - stepDist));
       state.roadScrollDistance = roundTime(state.roadScrollDistance + stepDist);
+
+      // Mid-approach ranged shot trigger (pauses approach cleanly while telegraphing shot)
+      if (
+        enemy.approachShot &&
+        !enemy.approachShotFired &&
+        enemy.distance <= enemy.approachShot.triggerDistance + TIME_EPSILON
+      ) {
+        enemy.approachShotFired = true;
+        enemy.isFiringApproachShot = true;
+        enemy.distance = Math.max(0.08, Math.min(enemy.distance, enemy.approachShot.triggerDistance));
+        startEnemyTelegraphInPlace(state, enemy, enemy.approachShot.move, events, {
+          isApproachShot: true,
+        });
+        break;
+      }
 
       if (enemy.distance <= TIME_EPSILON) {
         enemy.distance = 0;
@@ -1105,48 +1402,7 @@ function advanceEnemy(
       enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
       if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
         const chosenMove = cloneMove(selectNextEnemyMove(enemy, rng));
-        const chillTelegraphMult =
-          !enemy.isBoss && enemy.statuses.chillRemainingSec > TIME_EPSILON
-            ? CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER
-            : 1.0;
-        const enragedMult = enemy.isEnraged ? BOSS_ENRAGE_TELEGRAPH_MULTIPLIER : 1.0;
-        const effectiveTelegraphSec = roundTime(
-          chosenMove.telegraphSec * enragedMult * chillTelegraphMult,
-        );
-        enemy.activeMove = chosenMove;
-        enemy.currentDefenseType = chosenMove.defenseType;
-        enemy.phase = 'telegraph';
-        enemy.phaseElapsedSec = 0;
-        enemy.phaseDurationSec = effectiveTelegraphSec;
-        enemy.feintRemainingSec = 0;
-        enemy.feintTriggered = false;
-
-        if (enemy.lastMoveId === chosenMove.id) {
-          enemy.consecutiveSameMoveCount += 1;
-        } else {
-          enemy.lastMoveId = chosenMove.id;
-          enemy.consecutiveSameMoveCount = 1;
-        }
-
-        events.push({
-          type: 'enemy_telegraph_start',
-          enemyInstanceId: enemy.instanceId,
-          enemyName: enemy.name,
-          moveId: chosenMove.id,
-          moveName: chosenMove.name,
-          defenseType: chosenMove.defenseType,
-          telegraphSec: effectiveTelegraphSec,
-          durationSec: effectiveTelegraphSec,
-        });
-
-        // Reactive defend companions trigger automatically on telegraph start
-        if (state.companions.companions.length > 0) {
-          const telegraphRes = triggerCompanionTelegraph(state.companions);
-          state.companions = telegraphRes.state;
-          if (telegraphRes.actions.length > 0) {
-            applyCompanionActionsInPlace(state, events, telegraphRes.actions);
-          }
-        }
+        startEnemyTelegraphInPlace(state, enemy, chosenMove, events);
       }
       break;
     }
@@ -1218,15 +1474,36 @@ function advanceEnemy(
     case 'recover':
     case 'staggered': {
       enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
+      if (enemy.phase === 'recover' && enemy.pendingComboMoveId) {
+        enemy.pendingComboDelayRemainingSec = Math.max(
+          0,
+          roundTime(enemy.pendingComboDelayRemainingSec - dt),
+        );
+      }
       if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
+        if (enemy.phase === 'recover' && enemy.pendingComboMoveId) {
+          const followUp = enemy.moves.find((m) => m.id === enemy.pendingComboMoveId);
+          enemy.pendingComboMoveId = null;
+          enemy.pendingComboDelayRemainingSec = 0;
+          if (followUp) {
+            startEnemyTelegraphInPlace(state, enemy, followUp, events, { comboStep: 2 });
+            break;
+          }
+        }
+
         const chillMult =
           enemy.statuses.chillRemainingSec > TIME_EPSILON ? CHILL_RECOVERY_SLOW_MULTIPLIER : 1.0;
+        const bossRecMult = computeBossRecoveryMultiplier(state.waveNumber, enemy.isBoss);
         enemy.phase = 'idle';
         enemy.phaseElapsedSec = 0;
-        enemy.phaseDurationSec = roundTime(enemy.betweenMoveIdleSec * chillMult);
+        enemy.phaseDurationSec = roundTime(enemy.betweenMoveIdleSec * bossRecMult * chillMult);
         enemy.activeMove = null;
         enemy.feintRemainingSec = 0;
         enemy.feintTriggered = false;
+        enemy.comboStep = 0;
+        enemy.comboFirstHitDefended = false;
+        enemy.pendingComboMoveId = null;
+        enemy.pendingComboDelayRemainingSec = 0;
       }
       break;
     }
@@ -1364,6 +1641,7 @@ export function createCombatState(
       companionBlockBuffRemainingSec: 0,
       specialCharge: 0,
       ultimateCharge: 0,
+      defenseStreak: 0,
     },
     enemy: instantiateEnemy(firstDef, 1, 1.0),
     enemyQueue: resolvedQueue,
@@ -1719,6 +1997,16 @@ export function triggerPlayerSpecial(
   });
 
   const targetId = next.enemy!.instanceId;
+  const shatteredCounter = next.enemy!.counterStanceRemainingSec > TIME_EPSILON;
+  if (shatteredCounter) {
+    next.enemy!.counterStanceRemainingSec = 0;
+    events.push({
+      type: 'counter_shattered',
+      enemyInstanceId: next.enemy!.instanceId,
+      enemyName: next.enemy!.name,
+      by: 'special',
+    });
+  }
   damageEnemyInPlace(next, events, damage, isCrit, 'special', isPunish);
   if (next.enemy && next.enemy.instanceId === targetId) {
     triggerBleedProcInPlace(next, events);
@@ -1727,17 +2015,25 @@ export function triggerPlayerSpecial(
 
   // Stagger surviving enemy (Bosses resist Special telegraph interruption so Phase 2 stays threatening)
   if (next.enemy && next.enemy.instanceId === targetId) {
-    if (!next.enemy.isBoss) {
+    if (!next.enemy.isBoss || shatteredCounter) {
       next.enemy.phase = 'staggered';
       next.enemy.phaseElapsedSec = 0;
-      next.enemy.phaseDurationSec = SPECIAL_STAGGER_SEC;
+      next.enemy.phaseDurationSec = Math.max(SPECIAL_STAGGER_SEC, COUNTER_SHATTER_STAGGER_SEC);
       next.enemy.activeMove = null;
       next.enemy.feintRemainingSec = 0;
       next.enemy.feintTriggered = false;
+      next.enemy.pendingComboMoveId = null;
+      next.enemy.pendingComboDelayRemainingSec = 0;
+      next.enemy.comboStep = 0;
+      next.enemy.comboFirstHitDefended = false;
     } else if (next.enemy.phase !== 'telegraph') {
       next.enemy.phase = 'staggered';
       next.enemy.phaseElapsedSec = 0;
       next.enemy.phaseDurationSec = roundTime(SPECIAL_STAGGER_SEC * 0.45);
+      next.enemy.pendingComboMoveId = null;
+      next.enemy.pendingComboDelayRemainingSec = 0;
+      next.enemy.comboStep = 0;
+      next.enemy.comboFirstHitDefended = false;
     }
   }
 
@@ -1801,6 +2097,16 @@ export function triggerPlayerUltimate(
   });
 
   const targetId = next.enemy!.instanceId;
+  const shatteredCounter = next.enemy!.counterStanceRemainingSec > TIME_EPSILON;
+  if (shatteredCounter) {
+    next.enemy!.counterStanceRemainingSec = 0;
+    events.push({
+      type: 'counter_shattered',
+      enemyInstanceId: next.enemy!.instanceId,
+      enemyName: next.enemy!.name,
+      by: 'ultimate',
+    });
+  }
   damageEnemyInPlace(next, events, damage, isCrit, 'ultimate', isPunish);
   if (next.enemy && next.enemy.instanceId === targetId) {
     triggerBleedProcInPlace(next, events);
@@ -1809,15 +2115,19 @@ export function triggerPlayerUltimate(
 
   // Full telegraph/feint interrupt + heavy stagger (Bosses suffer half stagger duration)
   if (next.enemy && next.enemy.instanceId === targetId) {
-    if (!next.enemy.isBoss || !next.enemy.isEnraged) {
+    if (!next.enemy.isBoss || !next.enemy.isEnraged || shatteredCounter) {
       next.enemy.phase = 'staggered';
       next.enemy.phaseElapsedSec = 0;
       next.enemy.phaseDurationSec = next.enemy.isBoss
-        ? roundTime(ULTIMATE_STAGGER_SEC * 0.5)
+        ? Math.max(COUNTER_SHATTER_STAGGER_SEC, roundTime(ULTIMATE_STAGGER_SEC * 0.5))
         : ULTIMATE_STAGGER_SEC;
       next.enemy.activeMove = null;
       next.enemy.feintRemainingSec = 0;
       next.enemy.feintTriggered = false;
+      next.enemy.pendingComboMoveId = null;
+      next.enemy.pendingComboDelayRemainingSec = 0;
+      next.enemy.comboStep = 0;
+      next.enemy.comboFirstHitDefended = false;
     }
   }
 

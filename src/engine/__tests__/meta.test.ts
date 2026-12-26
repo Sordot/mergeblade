@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BASE_MAX_COMPANIONS,
+  MAX_RUN_HISTORY,
   META_PROFILE_VERSION,
   createDefaultMetaProfile,
   getAscensionModifiers,
@@ -8,7 +9,10 @@ import {
   getCampUpgradeCost,
   getMaxUnlockedAscension,
   purchaseCampUpgrade,
+  recordDiscoveredEnemy,
+  recordDiscoveredItems,
   recordPartialRunStats,
+  recordRunHistoryEntry,
   recordRunVictory,
 } from '../meta';
 
@@ -107,10 +111,10 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
       legendariesForged: 1,
     };
 
-    // Clearing Twilight Road A0 unlocks Ashen Wastes and Twilight Road A1
+    // Clearing Twilight Road A0 unlocks Blighted Mire (Biome 2) and Twilight Road A1
     profile = recordRunVictory(profile, 'twilight_road', 0, runSummary);
     expect(profile.ascensionKeys).toBe(1);
-    expect(profile.unlockedBiomeIds).toEqual(['twilight_road', 'ashen_wastes']);
+    expect(profile.unlockedBiomeIds).toEqual(['twilight_road', 'blighted_mire']);
     expect(getMaxUnlockedAscension(profile, 'twilight_road')).toBe(1);
     expect(profile.lifetimeStats).toEqual({
       runsCompleted: 1,
@@ -121,10 +125,25 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
       highestEndlessWave: 0,
     });
 
-    // Clearing Ashen Wastes A0 unlocks Iron Citadel
+    // Clearing Blighted Mire -> Ashen Wastes -> Frostspire Keep -> Iron Citadel sequentially
+    profile = recordRunVictory(profile, 'blighted_mire', 0, runSummary);
+    expect(profile.unlockedBiomeIds).toEqual(['twilight_road', 'blighted_mire', 'ashen_wastes']);
     profile = recordRunVictory(profile, 'ashen_wastes', 0, runSummary);
-    expect(profile.ascensionKeys).toBe(2);
-    expect(profile.unlockedBiomeIds).toEqual(['twilight_road', 'ashen_wastes', 'iron_citadel']);
+    expect(profile.unlockedBiomeIds).toEqual([
+      'twilight_road',
+      'blighted_mire',
+      'ashen_wastes',
+      'frostspire_keep',
+    ]);
+    profile = recordRunVictory(profile, 'frostspire_keep', 0, runSummary);
+    expect(profile.ascensionKeys).toBe(4);
+    expect(profile.unlockedBiomeIds).toEqual([
+      'twilight_road',
+      'blighted_mire',
+      'ashen_wastes',
+      'frostspire_keep',
+      'iron_citadel',
+    ]);
 
     // Partial abandoned run updates kills/parries and highestEndlessWave without incrementing keys
     const afterPartial = recordPartialRunStats(
@@ -138,9 +157,44 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
       },
       11,
     );
-    expect(afterPartial.ascensionKeys).toBe(2);
-    expect(afterPartial.lifetimeStats.runsCompleted).toBe(2);
-    expect(afterPartial.lifetimeStats.totalKills).toBe(61);
+    expect(afterPartial.ascensionKeys).toBe(4);
+    expect(afterPartial.lifetimeStats.runsCompleted).toBe(4);
+    expect(afterPartial.lifetimeStats.totalKills).toBe(117);
     expect(afterPartial.lifetimeStats.highestEndlessWave).toBe(11);
+  });
+
+  it('deduplicates Codex item/enemy discoveries and caps Run History to the 10 most recent runs', () => {
+    let profile = createDefaultMetaProfile();
+
+    // Item discovery deduplication + reference stability
+    profile = recordDiscoveredItems(profile, ['iron_sword', 'bastion_idol', 'iron_sword']);
+    expect(profile.discoveredItemIds).toEqual(['iron_sword', 'bastion_idol']);
+    const sameRef = recordDiscoveredItems(profile, ['iron_sword']);
+    expect(sameRef).toBe(profile);
+
+    // Enemy discovery deduplication
+    profile = recordDiscoveredEnemy(profile, 'road_bandit');
+    expect(profile.discoveredEnemyIds).toEqual(['road_bandit']);
+    expect(recordDiscoveredEnemy(profile, 'road_bandit')).toBe(profile);
+
+    // Push 13 runs -> capped strictly at MAX_RUN_HISTORY (10) newest-first
+    for (let i = 1; i <= 13; i++) {
+      profile = recordRunHistoryEntry(profile, {
+        id: `run_${i}`,
+        dateIso: `2026-12-${String(i).padStart(2, '0')}T12:00:00.000Z`,
+        mode: i % 3 === 0 ? 'daily' : 'standard',
+        biomeId: 'twilight_road',
+        classId: 'vanguard',
+        ascensionLevel: 0,
+        waveReached: 5,
+        victory: true,
+        perfectParries: i,
+        perfectDodges: i,
+        highestRarity: 'epic',
+      });
+    }
+    expect(profile.runHistory).toHaveLength(MAX_RUN_HISTORY);
+    expect(profile.runHistory[0].id).toBe('run_13');
+    expect(profile.runHistory[9].id).toBe('run_4');
   });
 });

@@ -1,4 +1,5 @@
 import { BIOMES, getBiomeWaveEnemies } from '../src/data/biomes';
+import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../src/data/classes';
 import { getWaveEnemyDefinitions } from '../src/data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID, STARTER_COMPANIONS } from '../src/data/items';
 import {
@@ -33,6 +34,7 @@ import {
   type BiomeId,
   type CombatState,
   type GridState,
+  type HeroClassId,
   type ItemInstance,
   type RngFn,
 } from '../src/engine';
@@ -487,6 +489,7 @@ export function runFullBiomeProbe(
 
         const imminentStrike =
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+        const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
 
         if (imminentStrike && readWillSucceed) {
           if (state.player.attackHeld) {
@@ -507,7 +510,7 @@ export function runFullBiomeProbe(
             state = r.state;
             recordRunEvents(r.events);
           }
-          // Fire Ultimate or Special when charged & enemy in melee
+          // Fire Ultimate or Special when charged & enemy in melee (shatters Counter-Stance too!)
           if (
             enemy &&
             enemy.distance <= 0 &&
@@ -524,7 +527,14 @@ export function runFullBiomeProbe(
               recordRunEvents(r.events);
             }
           }
-          if (!state.player.attackHeld) {
+          // Hold basic attack fire while enemy holds reflective Counter-Stance
+          if (enemyCountering) {
+            if (state.player.attackHeld) {
+              const r = setPlayerAttackHeld(state, false, rng);
+              state = r.state;
+              recordRunEvents(r.events);
+            }
+          } else if (!state.player.attackHeld) {
             const r = setPlayerAttackHeld(state, true, rng);
             state = r.state;
             recordRunEvents(r.events);
@@ -570,8 +580,9 @@ export function runFullBiomeProbe(
       bonusItemCount: chosenRoad?.bonusClearItems ?? 0,
       guaranteedMinRarity: chosenRoad?.bonusClearMinRarity,
       rarityBoost: ascMods.rarityBoost,
+      lootBias: biome.lootBias,
     });
-    scrap += chosenRoad?.bonusClearScrap ?? 0;
+    scrap += Math.round((chosenRoad?.bonusClearScrap ?? 0) * (biome.lootBias.scrapMultiplier ?? 1));
 
     if (mode === 'merge_and_react') {
       const opt = optimizeGridBetweenWaves(grid, rewardBundle.items, scrap, wave, rng, seqRef);
@@ -615,6 +626,339 @@ export function runFullBiomeProbe(
   };
 }
 
+export interface ClassWave1ProbeResult {
+  classId: HeroClassId;
+  className: string;
+  policy: 'greedy_mash' | 'read_and_react';
+  kills: number;
+  perfectParries: number;
+  dodges: number;
+  punishHits: number;
+  specialsUsed: number;
+  startingScrap: number;
+  endHp: number;
+  maxHp: number;
+  finalStatus: CombatState['status'];
+}
+
+export interface EndlessMilestoneResult {
+  wave: number;
+  bossName: string;
+  bossMaxHp: number;
+  bossDurationSec: number;
+  bossEnraged: boolean;
+  result: 'cleared' | 'defeated' | 'timeout';
+  playerEndHp: number;
+  playerMaxHp: number;
+  finalAtk: number;
+  merges: number;
+  synergies: number;
+  finiteStatsOk: boolean;
+}
+
+export function runClassWave1Probe(
+  classId: HeroClassId,
+  policy: 'greedy_mash' | 'read_and_react',
+  seed: number = 42069,
+): ClassWave1ProbeResult {
+  const classDef = HERO_CLASSES_BY_ID[classId];
+  let grid = createEmptyGrid();
+  grid = placeItem(
+    grid,
+    createItemInstance(ITEMS_BY_ID[classDef.starterWeaponId], 'common', 'starter_w1'),
+    0,
+    0,
+    0,
+  );
+  grid = placeItem(
+    grid,
+    createItemInstance(ITEMS_BY_ID[classDef.starterRelicId], 'common', 'starter_r1'),
+    classId === 'vanguard' ? 1 : 0,
+    classId === 'vanguard' ? 2 : 1,
+    0,
+  );
+
+  const loadout = computePlayerLoadout(grid, classId);
+  const companions = createCompanionSystem([
+    createCompanionFromTemplate(
+      COMPANIONS_BY_ID[classDef.starterCompanionId],
+      'common',
+      'starter_c1',
+      1,
+    ),
+  ]);
+
+  const rng = createDeterministicRng(seed);
+  const dt = 1 / 60;
+  let state = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
+
+  let perfectParries = 0;
+  let dodges = 0;
+  let punishHits = 0;
+  let specialsUsed = 0;
+
+  if (policy === 'greedy_mash') {
+    state = setPlayerAttackHeld(state, true, rng).state;
+  }
+
+  for (let frame = 0; frame < 60 * 45; frame++) {
+    if (state.status === 'wave_clear' || state.status === 'defeated') break;
+
+    if (state.status === 'fighting' && policy === 'read_and_react') {
+      const enemy = state.enemy;
+      const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
+      const remainingSec = inTelegraph
+        ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
+        : 999;
+      const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+
+      if (imminentStrike) {
+        if (state.player.attackHeld) {
+          state = setPlayerAttackHeld(state, false, rng).state;
+        }
+        const triggerAt = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.08;
+        if (!state.player.defendHeld && remainingSec <= triggerAt) {
+          state = pressPlayerDefend(state).state;
+        }
+      } else {
+        if (state.player.defendHeld) {
+          state = releasePlayerDefend(state).state;
+        }
+        if (enemy && enemy.distance <= 0 && state.player.specialCharge >= 100) {
+          const sp = triggerPlayerSpecial(state, rng);
+          state = sp.state;
+          if (sp.events.some((e) => e.type === 'player_attack' && e.kind === 'special' && e.hit)) {
+            specialsUsed += 1;
+          }
+        }
+        if (!state.player.attackHeld) {
+          state = setPlayerAttackHeld(state, true, rng).state;
+        }
+      }
+    }
+
+    const res = tickCombat(state, dt, rng);
+    state = res.state;
+    for (const ev of res.events) {
+      if (ev.type === 'player_blocked' && ev.perfect) perfectParries += 1;
+      else if (ev.type === 'player_dodged') dodges += 1;
+      else if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
+    }
+  }
+
+  return {
+    classId,
+    className: classDef.name,
+    policy,
+    kills: state.enemiesDefeated,
+    perfectParries,
+    dodges,
+    punishHits,
+    specialsUsed,
+    startingScrap: classDef.passive.startingScrapBonus,
+    endHp: state.player.hp,
+    maxHp: state.player.maxHp,
+    finalStatus: state.status,
+  };
+}
+
+export function runThreeClassWave1Suite(): ClassWave1ProbeResult[] {
+  const results: ClassWave1ProbeResult[] = [];
+  for (const heroClass of HERO_CLASSES) {
+    results.push(runClassWave1Probe(heroClass.id, 'greedy_mash'));
+    results.push(runClassWave1Probe(heroClass.id, 'read_and_react'));
+  }
+  return results;
+}
+
+export function runEndlessWave15Probe(
+  classId: HeroClassId = 'vanguard',
+  seed: number = 77701,
+): { highestWaveCleared: number; milestones: EndlessMilestoneResult[] } {
+  const rng = createDeterministicRng(seed);
+  const seqRef = { value: 1 };
+  const classDef = HERO_CLASSES_BY_ID[classId];
+
+  let grid = createEmptyGrid();
+  grid = placeItem(
+    grid,
+    createItemInstance(ITEMS_BY_ID[classDef.starterWeaponId], 'common', 'endless_w1'),
+    0,
+    0,
+    0,
+  );
+  grid = placeItem(
+    grid,
+    createItemInstance(ITEMS_BY_ID[classDef.starterRelicId], 'common', 'endless_r1'),
+    classId === 'vanguard' ? 1 : 0,
+    classId === 'vanguard' ? 2 : 1,
+    0,
+  );
+  let companions = createCompanionSystem([
+    createCompanionFromTemplate(
+      COMPANIONS_BY_ID[classDef.starterCompanionId],
+      'common',
+      'endless_c1',
+      1,
+    ),
+  ]);
+  let scrap = classDef.passive.startingScrapBonus;
+  let merges = 0;
+  let highestWaveCleared = 0;
+  const milestones: EndlessMilestoneResult[] = [];
+  const dt = 1 / 60;
+
+  for (let wave = 1; wave <= 15; wave++) {
+    const loadout = computePlayerLoadout(grid, classId);
+    const isBoss = wave % 5 === 0;
+    const roadChoices =
+      !isBoss && wave >= 2 ? generateRoadChoices(wave, 'twilight_road', rng) : [];
+    const chosenRoad =
+      roadChoices.find((c) => c.kind === 'elite_ambush') ?? roadChoices[0] ?? null;
+
+    const baseEnemies = getBiomeWaveEnemies('twilight_road', wave, 0);
+    const scaledEnemies = applyRoadChoiceToEnemies(baseEnemies, chosenRoad);
+    let state = applyRoadChoiceToCombatState(
+      createCombatState(loadout, companions, wave, scaledEnemies),
+      chosenRoad,
+    );
+
+    const bossMaxHp = isBoss ? (scaledEnemies[0]?.maxHp ?? 0) : 0;
+    const bossName = isBoss ? (scaledEnemies[0]?.name ?? 'Boss') : '';
+    const maxFrames = isBoss ? 60 * 120 : 60 * 50;
+    let activeFrames = 0;
+    let bossEnraged = false;
+    let decidedKey = '';
+    let readSucceeds = true;
+
+    for (let frame = 0; frame < maxFrames; frame++) {
+      if (
+        state.status === 'wave_clear' ||
+        state.status === 'run_victory' ||
+        state.status === 'defeated'
+      ) {
+        break;
+      }
+
+      if (state.status === 'fighting') {
+        activeFrames += 1;
+        const enemy = state.enemy;
+        if (enemy?.isEnraged) bossEnraged = true;
+        const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
+        const remainingSec = inTelegraph
+          ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
+          : 999;
+
+        if (inTelegraph) {
+          const key = `${enemy.instanceId}_${enemy.attackIndex}`;
+          if (key !== decidedKey) {
+            decidedKey = key;
+            // Skilled Endless player read rate (90% standard, 84% enraged/feint)
+            const readRate = enemy.isEnraged || enemy.activeMove?.feintPauseSec ? 0.84 : 0.9;
+            readSucceeds = rng() < readRate;
+          }
+        }
+
+        const imminentStrike =
+          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+        const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
+
+        if (imminentStrike && readSucceeds) {
+          if (state.player.attackHeld) {
+            state = setPlayerAttackHeld(state, false, rng).state;
+          }
+          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
+          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+            state = pressPlayerDefend(state).state;
+          }
+        } else {
+          if (state.player.defendHeld) {
+            state = releasePlayerDefend(state).state;
+          }
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            !imminentStrike &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            if (state.player.ultimateCharge >= 100) {
+              state = triggerPlayerUltimate(state, rng).state;
+            } else if (state.player.specialCharge >= 100) {
+              state = triggerPlayerSpecial(state, rng).state;
+            }
+          }
+          if (enemyCountering) {
+            if (state.player.attackHeld) {
+              state = setPlayerAttackHeld(state, false, rng).state;
+            }
+          } else if (!state.player.attackHeld) {
+            state = setPlayerAttackHeld(state, true, rng).state;
+          }
+        }
+      }
+
+      const step = tickCombat(state, dt, rng);
+      state = step.state;
+      if (step.events.some((e) => e.type === 'boss_enraged')) bossEnraged = true;
+    }
+
+    const cleared = state.status === 'wave_clear' || state.status === 'run_victory';
+    const finiteStatsOk =
+      Number.isFinite(loadout.totalAttackDamage) &&
+      Number.isFinite(loadout.maxHp) &&
+      Number.isFinite(state.player.hp) &&
+      Number.isFinite(bossMaxHp) &&
+      !Number.isNaN(state.player.hp);
+
+    if (isBoss) {
+      milestones.push({
+        wave,
+        bossName,
+        bossMaxHp,
+        bossDurationSec: Number((activeFrames / 60).toFixed(1)),
+        bossEnraged,
+        result: cleared ? 'cleared' : state.status === 'defeated' ? 'defeated' : 'timeout',
+        playerEndHp: state.player.hp,
+        playerMaxHp: state.player.maxHp,
+        finalAtk: loadout.totalAttackDamage,
+        merges,
+        synergies: loadout.activeSynergies.length,
+        finiteStatsOk,
+      });
+    }
+
+    if (!cleared) {
+      break;
+    }
+
+    highestWaveCleared = wave;
+
+    const rewardBundle = generateWaveRewards(wave, rng, {
+      idPrefix: `endless_w${wave}`,
+      bonusItemCount: (chosenRoad?.bonusClearItems ?? 0) + (isBoss ? 1 : 0),
+      guaranteedMinRarity: isBoss ? 'epic' : chosenRoad?.bonusClearMinRarity,
+    });
+    scrap += (chosenRoad?.bonusClearScrap ?? 0) + (wave >= 10 && isBoss ? 40 : 0);
+
+    const opt = optimizeGridBetweenWaves(grid, rewardBundle.items, scrap, wave, rng, seqRef);
+    grid = opt.grid;
+    scrap = opt.scrap;
+    merges += opt.merges;
+
+    for (let b = 0; b < rewardBundle.companionBoxCount; b++) {
+      const pulled = rollGachaCompanion(STARTER_COMPANIONS, rng, `endless_pet_${seqRef.value++}`);
+      if (
+        companions.companions.length < 3 ||
+        companions.companions.some((c) => c.companion.id === pulled.id && c.companion.level < 3)
+      ) {
+        companions = addOrFuseCompanion(companions, pulled).state;
+      }
+    }
+  }
+
+  return { highestWaveCleared, milestones };
+}
+
 export function runFullBiomeBossSuite(): BiomeRunProbeResult[] {
   const results: BiomeRunProbeResult[] = [];
   for (const biome of BIOMES) {
@@ -631,7 +975,20 @@ const wave1Results = runAllFourPolicies();
 
 if (isFullMode) {
   const biomeResults = runFullBiomeBossSuite();
-  console.log(JSON.stringify({ wave1: wave1Results, biomes: biomeResults }, null, 2));
+  const classResults = runThreeClassWave1Suite();
+  const endlessResult = runEndlessWave15Probe();
+  console.log(
+    JSON.stringify(
+      {
+        wave1: wave1Results,
+        biomes: biomeResults,
+        classes: classResults,
+        endless: endlessResult,
+      },
+      null,
+      2,
+    ),
+  );
 } else {
   console.log(JSON.stringify(wave1Results, null, 2));
 }

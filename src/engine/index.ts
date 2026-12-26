@@ -11,3 +11,4 @@ export * from './forge';
 export * from './meta';
 export * from './roadEvents';
 export * from './daily';
+export * from './feats';

@@ -4,6 +4,7 @@ import { STARTER_COMPANIONS, STARTER_ITEMS } from '../../data/items';
 import {
   COMPANION_ICON_MANIFEST,
   ENEMY_SPRITE_MANIFEST,
+  ENV_SPRITE_MANIFEST,
   ITEM_ICON_MANIFEST,
   SpriteAtlas,
   WEAPON_SPRITE_MANIFEST,
@@ -25,6 +26,7 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       expect(url).toBe(COMPANION_ICON_MANIFEST[companion.id]);
     }
 
+    expect(ALL_ENEMIES).toHaveLength(15);
     for (const enemy of ALL_ENEMIES) {
       const entry = ENEMY_SPRITE_MANIFEST[enemy.archetype];
       expect(entry.sheetUrl).toMatch(/^\/assets\/enemies\/.*\.png$/);
@@ -33,6 +35,11 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
 
     for (const weapon of ['sword', 'axe', 'dagger', 'warhammer', 'unarmed'] as const) {
       expect(WEAPON_SPRITE_MANIFEST[weapon]).toMatch(/^\/assets\/weapons\/.*\.png$/);
+    }
+
+    for (const envId of ['chest_closed', 'chest_open'] as const) {
+      expect(atlas.getEnvSpriteUrl(envId)).toBe(ENV_SPRITE_MANIFEST[envId]);
+      expect(ENV_SPRITE_MANIFEST[envId]).toMatch(/^\/assets\/env\/.*\.png$/);
     }
   });
 

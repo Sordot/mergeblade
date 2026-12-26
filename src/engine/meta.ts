@@ -5,18 +5,26 @@ import type {
   CampUpgradeDefinition,
   CampUpgradeId,
   DailyHistoryEntry,
+  HeroClassId,
   MetaProfile,
+  RunHistoryEntry,
   RunSummaryStats,
 } from './types';
 
 export const META_PROFILE_VERSION = 1 as const;
 export const BASE_MAX_COMPANIONS = 3 as const;
+export const MAX_RUN_HISTORY = 10 as const;
 
-const BIOME_UNLOCK_ORDER: readonly BiomeId[] = [
+export const BIOME_UNLOCK_ORDER: readonly BiomeId[] = [
   'twilight_road',
+  'blighted_mire',
   'ashen_wastes',
+  'frostspire_keep',
   'iron_citadel',
 ] as const;
+
+const CLASS_ORDER: readonly HeroClassId[] = ['vanguard', 'skirmisher', 'runesmith'] as const;
+export const RUNESMITH_UNLOCK_KEY_COST = 1 as const;
 
 export const CAMP_UPGRADE_DEFINITIONS: readonly CampUpgradeDefinition[] = [
   {
@@ -65,9 +73,13 @@ export function createDefaultMetaProfile(): MetaProfile {
     version: META_PROFILE_VERSION,
     ascensionKeys: 0,
     unlockedBiomeIds: ['twilight_road'],
+    unlockedClassIds: ['vanguard', 'skirmisher'],
+    clearedClassIds: [],
     highestAscensionByBiome: {
       twilight_road: -1,
+      blighted_mire: -1,
       ashen_wastes: -1,
+      frostspire_keep: -1,
       iron_citadel: -1,
     },
     campUpgrades: {
@@ -86,6 +98,10 @@ export function createDefaultMetaProfile(): MetaProfile {
       highestEndlessWave: 0,
     },
     dailyHistory: {},
+    discoveredItemIds: [],
+    discoveredEnemyIds: [],
+    runHistory: [],
+    unlockedFeatIds: [],
   };
 }
 
@@ -148,6 +164,8 @@ export function purchaseCampUpgrade(
       ...profile,
       ascensionKeys: profile.ascensionKeys - cost,
       unlockedBiomeIds: [...profile.unlockedBiomeIds],
+      unlockedClassIds: [...profile.unlockedClassIds],
+      clearedClassIds: [...profile.clearedClassIds],
       highestAscensionByBiome: { ...profile.highestAscensionByBiome },
       campUpgrades: {
         ...profile.campUpgrades,
@@ -155,6 +173,10 @@ export function purchaseCampUpgrade(
       },
       lifetimeStats: { ...profile.lifetimeStats },
       dailyHistory: { ...profile.dailyHistory },
+      discoveredItemIds: [...profile.discoveredItemIds],
+      discoveredEnemyIds: [...profile.discoveredEnemyIds],
+      runHistory: [...profile.runHistory],
+      unlockedFeatIds: [...profile.unlockedFeatIds],
     },
   };
 }
@@ -210,11 +232,69 @@ export function getMaxUnlockedAscension(profile: MetaProfile, biomeId: BiomeId):
  * - Advances `highestAscensionByBiome[biomeId]`
  * - Accumulates lifetime run statistics
  */
+export function isHeroClassUnlocked(profile: MetaProfile, classId: HeroClassId): boolean {
+  if (classId === 'vanguard' || classId === 'skirmisher') return true;
+  if (profile.unlockedClassIds.includes(classId)) return true;
+  // Runesmith also auto-unlocks once Biome 1 (Twilight Road) is cleared
+  if (classId === 'runesmith' && (profile.highestAscensionByBiome.twilight_road ?? -1) >= 0) {
+    return true;
+  }
+  return false;
+}
+
+export type UnlockHeroClassResult =
+  | { ok: true; profile: MetaProfile; classId: HeroClassId; cost: number }
+  | {
+      ok: false;
+      profile: MetaProfile;
+      classId: HeroClassId;
+      reason: 'already_unlocked' | 'insufficient_keys';
+      cost: number;
+    };
+
+export function unlockHeroClassWithKey(
+  profile: MetaProfile,
+  classId: HeroClassId,
+): UnlockHeroClassResult {
+  const cost = classId === 'runesmith' ? RUNESMITH_UNLOCK_KEY_COST : 0;
+  if (isHeroClassUnlocked(profile, classId)) {
+    return { ok: false, profile, classId, reason: 'already_unlocked', cost: 0 };
+  }
+  if (profile.ascensionKeys < cost) {
+    return { ok: false, profile, classId, reason: 'insufficient_keys', cost };
+  }
+
+  const nextUnlocked = new Set<HeroClassId>(profile.unlockedClassIds);
+  nextUnlocked.add(classId);
+
+  return {
+    ok: true,
+    classId,
+    cost,
+    profile: {
+      ...profile,
+      ascensionKeys: profile.ascensionKeys - cost,
+      unlockedBiomeIds: [...profile.unlockedBiomeIds],
+      unlockedClassIds: CLASS_ORDER.filter((id) => nextUnlocked.has(id)),
+      clearedClassIds: [...profile.clearedClassIds],
+      highestAscensionByBiome: { ...profile.highestAscensionByBiome },
+      campUpgrades: { ...profile.campUpgrades },
+      lifetimeStats: { ...profile.lifetimeStats },
+      dailyHistory: { ...profile.dailyHistory },
+      discoveredItemIds: [...profile.discoveredItemIds],
+      discoveredEnemyIds: [...profile.discoveredEnemyIds],
+      runHistory: [...profile.runHistory],
+      unlockedFeatIds: [...profile.unlockedFeatIds],
+    },
+  };
+}
+
 export function recordRunVictory(
   profile: MetaProfile,
   biomeId: BiomeId,
   ascensionLevel: number,
   summary: RunSummaryStats,
+  heroClassId?: HeroClassId,
 ): MetaProfile {
   const safeAscension = Math.max(0, Math.floor(ascensionLevel));
   const unlockedSet = new Set<BiomeId>(profile.unlockedBiomeIds);
@@ -225,6 +305,15 @@ export function recordRunVictory(
     unlockedSet.add(BIOME_UNLOCK_ORDER[biomeIdx + 1]);
   }
 
+  const unlockedClasses = new Set<HeroClassId>(profile.unlockedClassIds);
+  if (biomeId === 'twilight_road') {
+    unlockedClasses.add('runesmith');
+  }
+  const clearedClasses = new Set<HeroClassId>(profile.clearedClassIds);
+  if (heroClassId) {
+    clearedClasses.add(heroClassId);
+  }
+
   const prevHighest = profile.highestAscensionByBiome[biomeId] ?? -1;
   const keysAwarded = Math.max(1, summary.ascensionKeysEarned);
 
@@ -232,6 +321,8 @@ export function recordRunVictory(
     ...profile,
     ascensionKeys: profile.ascensionKeys + keysAwarded,
     unlockedBiomeIds: BIOME_UNLOCK_ORDER.filter((id) => unlockedSet.has(id)),
+    unlockedClassIds: CLASS_ORDER.filter((id) => unlockedClasses.has(id)),
+    clearedClassIds: CLASS_ORDER.filter((id) => clearedClasses.has(id)),
     highestAscensionByBiome: {
       ...profile.highestAscensionByBiome,
       [biomeId]: Math.max(prevHighest, safeAscension),
@@ -249,6 +340,10 @@ export function recordRunVictory(
       ),
     },
     dailyHistory: { ...profile.dailyHistory },
+    discoveredItemIds: [...profile.discoveredItemIds],
+    discoveredEnemyIds: [...profile.discoveredEnemyIds],
+    runHistory: [...profile.runHistory],
+    unlockedFeatIds: [...profile.unlockedFeatIds],
   };
 }
 
@@ -264,6 +359,8 @@ export function recordPartialRunStats(
   return {
     ...profile,
     unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    unlockedClassIds: [...profile.unlockedClassIds],
+    clearedClassIds: [...profile.clearedClassIds],
     highestAscensionByBiome: { ...profile.highestAscensionByBiome },
     campUpgrades: { ...profile.campUpgrades },
     lifetimeStats: {
@@ -278,6 +375,10 @@ export function recordPartialRunStats(
       ),
     },
     dailyHistory: { ...profile.dailyHistory },
+    discoveredItemIds: [...profile.discoveredItemIds],
+    discoveredEnemyIds: [...profile.discoveredEnemyIds],
+    runHistory: [...profile.runHistory],
+    unlockedFeatIds: [...profile.unlockedFeatIds],
   };
 }
 
@@ -303,6 +404,8 @@ export function recordDailyHistoryEntry(
   return {
     ...profile,
     unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    unlockedClassIds: [...profile.unlockedClassIds],
+    clearedClassIds: [...profile.clearedClassIds],
     highestAscensionByBiome: { ...profile.highestAscensionByBiome },
     campUpgrades: { ...profile.campUpgrades },
     lifetimeStats: { ...profile.lifetimeStats },
@@ -310,5 +413,93 @@ export function recordDailyHistoryEntry(
       ...profile.dailyHistory,
       [entry.dateKey]: merged,
     },
+    discoveredItemIds: [...profile.discoveredItemIds],
+    discoveredEnemyIds: [...profile.discoveredEnemyIds],
+    runHistory: [...profile.runHistory],
+    unlockedFeatIds: [...profile.unlockedFeatIds],
+  };
+}
+
+/**
+ * Deduplicates and records newly seen item definition IDs into `profile.discoveredItemIds`.
+ * Returns the original `profile` reference unchanged when no new IDs are added.
+ */
+export function recordDiscoveredItems(
+  profile: MetaProfile,
+  itemDefIds: readonly string[],
+): MetaProfile {
+  const existing = new Set(profile.discoveredItemIds);
+  let added = false;
+  for (const id of itemDefIds) {
+    if (typeof id === 'string' && id.length > 0 && !existing.has(id)) {
+      existing.add(id);
+      added = true;
+    }
+  }
+  if (!added) return profile;
+
+  return {
+    ...profile,
+    unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    unlockedClassIds: [...profile.unlockedClassIds],
+    clearedClassIds: [...profile.clearedClassIds],
+    highestAscensionByBiome: { ...profile.highestAscensionByBiome },
+    campUpgrades: { ...profile.campUpgrades },
+    lifetimeStats: { ...profile.lifetimeStats },
+    dailyHistory: { ...profile.dailyHistory },
+    discoveredItemIds: Array.from(existing),
+    discoveredEnemyIds: [...profile.discoveredEnemyIds],
+    runHistory: [...profile.runHistory],
+    unlockedFeatIds: [...profile.unlockedFeatIds],
+  };
+}
+
+/**
+ * Deduplicates and records a newly encountered enemy definition ID into `profile.discoveredEnemyIds`.
+ * Returns the original `profile` reference unchanged if already recorded.
+ */
+export function recordDiscoveredEnemy(profile: MetaProfile, enemyDefId: string): MetaProfile {
+  if (!enemyDefId || profile.discoveredEnemyIds.includes(enemyDefId)) {
+    return profile;
+  }
+
+  return {
+    ...profile,
+    unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    unlockedClassIds: [...profile.unlockedClassIds],
+    clearedClassIds: [...profile.clearedClassIds],
+    highestAscensionByBiome: { ...profile.highestAscensionByBiome },
+    campUpgrades: { ...profile.campUpgrades },
+    lifetimeStats: { ...profile.lifetimeStats },
+    dailyHistory: { ...profile.dailyHistory },
+    discoveredItemIds: [...profile.discoveredItemIds],
+    discoveredEnemyIds: [...profile.discoveredEnemyIds, enemyDefId],
+    runHistory: [...profile.runHistory],
+    unlockedFeatIds: [...profile.unlockedFeatIds],
+  };
+}
+
+/**
+ * Prepends a completed or ended run to `profile.runHistory`, capping strictly
+ * at the `MAX_RUN_HISTORY` (10) most recent runs.
+ */
+export function recordRunHistoryEntry(
+  profile: MetaProfile,
+  entry: RunHistoryEntry,
+): MetaProfile {
+  const nextHistory = [entry, ...profile.runHistory].slice(0, MAX_RUN_HISTORY);
+  return {
+    ...profile,
+    unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    unlockedClassIds: [...profile.unlockedClassIds],
+    clearedClassIds: [...profile.clearedClassIds],
+    highestAscensionByBiome: { ...profile.highestAscensionByBiome },
+    campUpgrades: { ...profile.campUpgrades },
+    lifetimeStats: { ...profile.lifetimeStats },
+    dailyHistory: { ...profile.dailyHistory },
+    discoveredItemIds: [...profile.discoveredItemIds],
+    discoveredEnemyIds: [...profile.discoveredEnemyIds],
+    runHistory: nextHistory,
+    unlockedFeatIds: [...profile.unlockedFeatIds],
   };
 }

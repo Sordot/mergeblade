@@ -31,7 +31,7 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(state.isCombatPaused).toBe(false);
     expect(state.lootTray).toHaveLength(0);
     expect(state.companions.companions).toHaveLength(1);
-    expect(state.loadout).toEqual(computePlayerLoadout(state.grid));
+    expect(state.loadout).toEqual(computePlayerLoadout(state.grid, state.selectedClassId));
     expect(state.combat.status).toBe('fighting');
     expect(state.combat.loadout).toEqual(state.loadout);
   });
@@ -544,5 +544,25 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
       expect(wave2.combat.player.hp).toBe(Math.round(wave2.loadout.maxHp * 0.75));
       expect(wave2.roadChoices).toHaveLength(0);
     }
+  });
+
+  it('populates transient lastMergeEffect with rarity, anchor coords, and stat gains on merge and clears cleanly', () => {
+    const store = useGameStore.getState();
+    const sword2 = store.spawnRandomGear(createSequenceRng([0.0, 0.0]))!;
+    expect(sword2.archetype).toBe('sword');
+    expect(sword2.rarity).toBe('common');
+
+    const ok = useGameStore.getState().mergeFromTray(sword2.instanceId, 'starter_sword_1', () => 0.5);
+    expect(ok).toBe(true);
+
+    const fx = useGameStore.getState().lastMergeEffect;
+    expect(fx).not.toBeNull();
+    expect(fx!.rarity).toBe('uncommon');
+    expect(fx!.row).toBe(0);
+    expect(fx!.col).toBe(0);
+    expect(fx!.statDeltas.some((d) => d.includes('ATK'))).toBe(true);
+
+    useGameStore.getState().clearLastMergeEffect();
+    expect(useGameStore.getState().lastMergeEffect).toBeNull();
   });
 });

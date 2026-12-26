@@ -314,6 +314,145 @@ export function getOrthogonallyAdjacentItems(
   return neighbors;
 }
 
+export interface SwapPlan {
+  displacedId: string;
+  displacedPlacement: PlacementCandidate;
+}
+
+export interface SwapGridResult {
+  grid: GridState;
+  displacedId: string;
+  displacedPlacement: PlacementCandidate;
+}
+
+/**
+ * Checks whether moving `sourceId` onto `(toRow, toCol, newRotation)` overlaps
+ * **exactly one** other grid item that can be relocated cleanly into `sourceId`'s
+ * previous origin or via `findFirstFit`. Returns the resolved `SwapPlan` or `null`.
+ */
+export function getSwapPlan(
+  grid: GridState,
+  sourceId: string,
+  toRow: number,
+  toCol: number,
+  newRotation?: Rotation,
+): SwapPlan | null {
+  const source = grid.items[sourceId];
+  if (!source) return null;
+  if (!Number.isInteger(toRow) || !Number.isInteger(toCol)) return null;
+
+  const targetRotation = newRotation ?? source.rotation;
+  const oriented = rotateShapeByDegrees(source.shape, targetRotation);
+  if (oriented.length === 0) return null;
+
+  const overlappingIds = new Set<string>();
+  for (const [dr, dc] of oriented) {
+    const r = toRow + dr;
+    const c = toCol + dc;
+    if (r < 0 || r >= grid.size || c < 0 || c >= grid.size) {
+      return null;
+    }
+    const occ = grid.cells[r][c];
+    if (occ !== null && occ !== sourceId) {
+      overlappingIds.add(occ);
+    }
+  }
+
+  if (overlappingIds.size !== 1) {
+    return null;
+  }
+
+  const [displacedId] = Array.from(overlappingIds);
+  const displaced = grid.items[displacedId];
+  if (!displaced) return null;
+
+  const withoutBoth = removeItem(removeItem(grid, sourceId), displacedId);
+  if (!canPlaceItem(withoutBoth, oriented, toRow, toCol)) {
+    return null;
+  }
+  const withSourcePlaced = placeItem(withoutBoth, source, toRow, toCol, targetRotation);
+
+  // Prefer placing the displaced item directly into the source's vacated origin
+  const rotationOrder: Rotation[] = [
+    displaced.rotation,
+    ...([0, 90, 180, 270] as Rotation[]).filter((rot) => rot !== displaced.rotation),
+  ];
+  for (const rot of rotationOrder) {
+    const dispOriented = rotateShapeByDegrees(displaced.shape, rot);
+    if (canPlaceItem(withSourcePlaced, dispOriented, source.row, source.col)) {
+      return {
+        displacedId,
+        displacedPlacement: { row: source.row, col: source.col, rotation: rot },
+      };
+    }
+  }
+
+  // Fallback to first valid open fit anywhere on the grid
+  const fallbackFit = findFirstFit(withSourcePlaced, displaced.shape, rotationOrder);
+  if (!fallbackFit) {
+    return null;
+  }
+
+  return {
+    displacedId,
+    displacedPlacement: fallbackFit,
+  };
+}
+
+/**
+ * Returns true if dragging `sourceId` onto `(toRow, toCol, newRotation)` can perform
+ * a valid single-target swap with one overlapped item.
+ */
+export function canSwapGridItem(
+  grid: GridState,
+  sourceId: string,
+  toRow: number,
+  toCol: number,
+  newRotation?: Rotation,
+): boolean {
+  return getSwapPlan(grid, sourceId, toRow, toCol, newRotation) !== null;
+}
+
+/**
+ * Purely swaps `sourceId` onto `(toRow, toCol, newRotation)` while relocating the
+ * single overlapped item to the vacated origin or first valid slot.
+ * Throws cleanly without mutating `grid` if no valid single-target swap exists.
+ */
+export function swapGridItems(
+  grid: GridState,
+  sourceId: string,
+  toRow: number,
+  toCol: number,
+  newRotation?: Rotation,
+): SwapGridResult {
+  const plan = getSwapPlan(grid, sourceId, toRow, toCol, newRotation);
+  if (!plan) {
+    throw new Error(
+      `Cannot swap item "${sourceId}" onto (${toRow}, ${toCol}) with rotation ${newRotation ?? 'current'}.`,
+    );
+  }
+
+  const source = grid.items[sourceId];
+  const displaced = grid.items[plan.displacedId];
+  const targetRotation = newRotation ?? source.rotation;
+
+  const withoutBoth = removeItem(removeItem(grid, sourceId), plan.displacedId);
+  const withSource = placeItem(withoutBoth, source, toRow, toCol, targetRotation);
+  const finalGrid = placeItem(
+    withSource,
+    displaced,
+    plan.displacedPlacement.row,
+    plan.displacedPlacement.col,
+    plan.displacedPlacement.rotation,
+  );
+
+  return {
+    grid: finalGrid,
+    displacedId: plan.displacedId,
+    displacedPlacement: plan.displacedPlacement,
+  };
+}
+
 /**
  * Counts the total number of occupied cells on the grid.
  */

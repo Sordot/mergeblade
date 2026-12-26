@@ -4,6 +4,7 @@ import {
   generateWaveRewards,
   getWaveRarityOdds,
   rollWaveRewardRarity,
+  type BiomeLootBias,
 } from '../index';
 
 function createSequenceRng(values: number[]): () => number {
@@ -89,5 +90,35 @@ describe('Headless Wave-Clear Loot Reward Generator', () => {
     expect(generateWaveRewards(4, () => 0.5).companionBoxCount).toBe(1);
     expect(generateWaveRewards(5, () => 0.5).companionBoxCount).toBe(0);
     expect(generateWaveRewards(6, () => 0.5).companionBoxCount).toBe(1);
+  });
+
+  it('applies Biome lootBias category weights and Iron Citadel Epic+ upgrade bonus cleanly', () => {
+    // Compare 120 deterministic rolls with Blighted Mire (+20% Relic) vs Ashen Wastes (+20% Weapon)
+    const countCategories = (lootBias: BiomeLootBias) => {
+      let seed = 9001;
+      const rng = () => {
+        seed = (1664525 * seed + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
+      const counts = { weapon: 0, armor: 0, relic: 0, epicPlus: 0 };
+      for (let i = 0; i < 120; i++) {
+        const b = generateWaveRewards(4, rng, { lootBias });
+        for (const item of b.items) {
+          counts[item.category] += 1;
+          if (item.rarity === 'epic' || item.rarity === 'legendary') counts.epicPlus += 1;
+        }
+      }
+      return counts;
+    };
+
+    const mire = countCategories({ label: '+20% Relic', relicWeightBonus: 0.2 });
+    const ashen = countCategories({ label: '+20% Weapon', weaponWeightBonus: 0.2 });
+    const frost = countCategories({ label: '+20% Armor', armorWeightBonus: 0.2 });
+    const citadel = countCategories({ label: '+10% Epic+', epicRarityBonus: 0.1 });
+
+    expect(mire.relic).toBeGreaterThan(ashen.relic);
+    expect(ashen.weapon).toBeGreaterThan(frost.weapon);
+    expect(frost.armor).toBeGreaterThan(ashen.armor);
+    expect(citadel.epicPlus).toBeGreaterThan(mire.epicPlus);
   });
 });

@@ -1,17 +1,26 @@
 import {
+  BIOME_UNLOCK_ORDER,
   GRID_SIZE,
+  MAX_RUN_HISTORY,
   META_PROFILE_VERSION,
+  VALID_FEAT_IDS,
   createDefaultMetaProfile,
   type BiomeId,
   type CompanionSystemState,
   type DailyChallengeConfig,
   type DailyHistoryEntry,
+  type FeatId,
   type GridState,
+  type HeroClassId,
   type ItemInstance,
   type MetaProfile,
+  type Rarity,
   type RoadChoice,
   type Rotation,
+  type RunHistoryEntry,
+  type RunMode,
   type RunSummaryStats,
+  type UiThemeId,
 } from '../engine';
 
 export const META_STORAGE_KEY = 'mergeblade_meta_v1' as const;
@@ -32,6 +41,7 @@ export interface UserSettings {
   hapticsEnabled: boolean;
   sfxVolume: number;
   muted: boolean;
+  uiTheme: UiThemeId;
   keybinds: KeybindMap;
 }
 
@@ -154,6 +164,7 @@ export function createDefaultUserSettings(): UserSettings {
     hapticsEnabled: true,
     sfxVolume: 0.7,
     muted: false,
+    uiTheme: 'twilight_slate',
     keybinds: { ...DEFAULT_KEYBINDS },
   };
 }
@@ -167,6 +178,7 @@ export interface StorageLike {
 export interface SavedRunSnapshot {
   version: number;
   biomeId: BiomeId;
+  selectedClassId?: HeroClassId;
   ascensionLevel: number;
   waveNumber: number;
   grid: GridState;
@@ -186,7 +198,59 @@ export interface SavedRunSnapshot {
   savedAtIso: string;
 }
 
-const VALID_BIOME_IDS = new Set<BiomeId>(['twilight_road', 'ashen_wastes', 'iron_citadel']);
+const VALID_BIOME_IDS = new Set<BiomeId>([
+  'twilight_road',
+  'blighted_mire',
+  'ashen_wastes',
+  'frostspire_keep',
+  'iron_citadel',
+]);
+const VALID_CLASS_IDS = new Set<HeroClassId>(['vanguard', 'skirmisher', 'runesmith']);
+const VALID_RUN_MODES = new Set<RunMode>(['standard', 'daily', 'endless']);
+const VALID_RARITIES = new Set<Rarity>(['common', 'uncommon', 'rare', 'epic', 'legendary']);
+const VALID_UI_THEMES = new Set<UiThemeId>(['twilight_slate', 'gilded_forge', 'obsidian_citadel']);
+
+function parseRunHistoryEntries(raw: unknown): RunHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: RunHistoryEntry[] = [];
+  for (const item of raw) {
+    if (!isObjectRecord(item)) continue;
+    const biomeId =
+      typeof item.biomeId === 'string' && VALID_BIOME_IDS.has(item.biomeId as BiomeId)
+        ? (item.biomeId as BiomeId)
+        : 'twilight_road';
+    const classId =
+      typeof item.classId === 'string' && VALID_CLASS_IDS.has(item.classId as HeroClassId)
+        ? (item.classId as HeroClassId)
+        : 'vanguard';
+    const mode =
+      typeof item.mode === 'string' && VALID_RUN_MODES.has(item.mode as RunMode)
+        ? (item.mode as RunMode)
+        : 'standard';
+    const highestRarity =
+      typeof item.highestRarity === 'string' && VALID_RARITIES.has(item.highestRarity as Rarity)
+        ? (item.highestRarity as Rarity)
+        : 'common';
+    entries.push({
+      id: typeof item.id === 'string' && item.id ? item.id : `run_${entries.length + 1}`,
+      dateIso:
+        typeof item.dateIso === 'string' && item.dateIso
+          ? item.dateIso
+          : new Date(0).toISOString(),
+      mode,
+      biomeId,
+      classId,
+      ascensionLevel: toNonNegInt(item.ascensionLevel, 0),
+      waveReached: Math.max(1, toNonNegInt(item.waveReached, 1)),
+      victory: Boolean(item.victory),
+      perfectParries: toNonNegInt(item.perfectParries, 0),
+      perfectDodges: toNonNegInt(item.perfectDodges, 0),
+      highestRarity,
+    });
+    if (entries.length >= MAX_RUN_HISTORY) break;
+  }
+  return entries;
+}
 
 function resolveDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
@@ -224,23 +288,52 @@ export function parseMetaProfile(raw: unknown): MetaProfile | null {
         (id): id is BiomeId => typeof id === 'string' && VALID_BIOME_IDS.has(id as BiomeId),
       )
     : [];
-  if (!rawUnlocked.includes('twilight_road')) {
-    rawUnlocked.unshift('twilight_road');
+  const unlockedBiomeSet = new Set<BiomeId>(['twilight_road', ...rawUnlocked]);
+  // Backwards-compatible cascade: saves that already unlocked deeper biomes (e.g., Ashen Wastes or Iron Citadel)
+  // automatically unlock earlier biomes in the expanded 5-biome sequence.
+  let maxUnlockedIdx = 0;
+  for (let i = 0; i < BIOME_UNLOCK_ORDER.length; i++) {
+    if (unlockedBiomeSet.has(BIOME_UNLOCK_ORDER[i])) {
+      maxUnlockedIdx = i;
+    }
   }
+  for (let i = 0; i <= maxUnlockedIdx; i++) {
+    unlockedBiomeSet.add(BIOME_UNLOCK_ORDER[i]);
+  }
+
+  const rawUnlockedClasses = Array.isArray(raw.unlockedClassIds)
+    ? raw.unlockedClassIds.filter(
+        (id): id is HeroClassId => typeof id === 'string' && VALID_CLASS_IDS.has(id as HeroClassId),
+      )
+    : [];
+  const unlockedClassSet = new Set<HeroClassId>(['vanguard', 'skirmisher', ...rawUnlockedClasses]);
+  const rawClearedClasses = Array.isArray(raw.clearedClassIds)
+    ? raw.clearedClassIds.filter(
+        (id): id is HeroClassId => typeof id === 'string' && VALID_CLASS_IDS.has(id as HeroClassId),
+      )
+    : [];
 
   const rawHighest = isObjectRecord(raw.highestAscensionByBiome)
     ? raw.highestAscensionByBiome
     : {};
+  const twilightCleared = Math.max(-1, toIntOrFallback(rawHighest.twilight_road, -1)) >= 0;
+  if (twilightCleared) {
+    unlockedClassSet.add('runesmith');
+  }
   const rawUpgrades = isObjectRecord(raw.campUpgrades) ? raw.campUpgrades : {};
   const rawLifetime = isObjectRecord(raw.lifetimeStats) ? raw.lifetimeStats : {};
 
   return {
     version: META_PROFILE_VERSION,
     ascensionKeys: toNonNegInt(raw.ascensionKeys, defaults.ascensionKeys),
-    unlockedBiomeIds: Array.from(new Set(rawUnlocked)),
+    unlockedBiomeIds: BIOME_UNLOCK_ORDER.filter((id) => unlockedBiomeSet.has(id)),
+    unlockedClassIds: Array.from(unlockedClassSet),
+    clearedClassIds: Array.from(new Set(rawClearedClasses)),
     highestAscensionByBiome: {
       twilight_road: Math.max(-1, toIntOrFallback(rawHighest.twilight_road, -1)),
+      blighted_mire: Math.max(-1, toIntOrFallback(rawHighest.blighted_mire, -1)),
       ashen_wastes: Math.max(-1, toIntOrFallback(rawHighest.ashen_wastes, -1)),
+      frostspire_keep: Math.max(-1, toIntOrFallback(rawHighest.frostspire_keep, -1)),
       iron_citadel: Math.max(-1, toIntOrFallback(rawHighest.iron_citadel, -1)),
     },
     campUpgrades: {
@@ -261,6 +354,34 @@ export function parseMetaProfile(raw: unknown): MetaProfile | null {
     dailyHistory: isObjectRecord(raw.dailyHistory)
       ? (raw.dailyHistory as Record<string, DailyHistoryEntry>)
       : {},
+    discoveredItemIds: Array.isArray(raw.discoveredItemIds)
+      ? Array.from(
+          new Set(
+            raw.discoveredItemIds.filter(
+              (id): id is string => typeof id === 'string' && id.length > 0,
+            ),
+          ),
+        )
+      : [],
+    discoveredEnemyIds: Array.isArray(raw.discoveredEnemyIds)
+      ? Array.from(
+          new Set(
+            raw.discoveredEnemyIds.filter(
+              (id): id is string => typeof id === 'string' && id.length > 0,
+            ),
+          ),
+        )
+      : [],
+    runHistory: parseRunHistoryEntries(raw.runHistory),
+    unlockedFeatIds: Array.isArray(raw.unlockedFeatIds)
+      ? Array.from(
+          new Set(
+            raw.unlockedFeatIds.filter(
+              (id): id is FeatId => typeof id === 'string' && VALID_FEAT_IDS.has(id as FeatId),
+            ),
+          ),
+        )
+      : [],
   };
 }
 
@@ -321,9 +442,15 @@ export function parseSavedRunSnapshot(raw: unknown): SavedRunSnapshot | null {
       ? (rawStats.highestRarity as RunSummaryStats['highestRarity'])
       : 'common';
 
+  const selectedClassId: HeroClassId =
+    typeof raw.selectedClassId === 'string' && VALID_CLASS_IDS.has(raw.selectedClassId as HeroClassId)
+      ? (raw.selectedClassId as HeroClassId)
+      : 'vanguard';
+
   return {
     version: RUN_SNAPSHOT_VERSION,
     biomeId: raw.biomeId as BiomeId,
+    selectedClassId,
     ascensionLevel: toNonNegInt(raw.ascensionLevel, 0),
     waveNumber: Math.max(1, toNonNegInt(raw.waveNumber, 1)),
     grid: raw.grid,
@@ -429,6 +556,10 @@ export function parseUserSettings(raw: unknown): UserSettings | null {
       typeof raw.hapticsEnabled === 'boolean' ? raw.hapticsEnabled : defaults.hapticsEnabled,
     sfxVolume: clampUnitNumber(raw.sfxVolume, defaults.sfxVolume),
     muted: typeof raw.muted === 'boolean' ? raw.muted : defaults.muted,
+    uiTheme:
+      typeof raw.uiTheme === 'string' && VALID_UI_THEMES.has(raw.uiTheme as UiThemeId)
+        ? (raw.uiTheme as UiThemeId)
+        : defaults.uiTheme,
     keybinds: {
       attack: resolveBind('attack'),
       defend: resolveBind('defend'),

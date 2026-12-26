@@ -3,9 +3,11 @@ import type { CombatEvent } from '../../engine';
 import {
   playCombatHaptics,
   vibrateBossEnrage,
+  vibrateChestBurst,
   vibrateDefendSuccess,
   vibrateGuardCrush,
   vibrateLight,
+  vibrateMergeSuccess,
 } from '../haptics';
 import { sfx } from '../sfx';
 
@@ -101,11 +103,15 @@ describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
       sfx.playMergeChime('legendary');
       sfx.playSalvageClink();
       sfx.playChestPop();
+      sfx.playChestRattle();
+      sfx.playChestBurst('legendary');
       playCombatHaptics(sampleEvents);
     }).not.toThrow();
 
     expect(vibrateLight()).toBe(false);
     expect(vibrateDefendSuccess()).toBe(false);
+    expect(vibrateMergeSuccess()).toBe(false);
+    expect(vibrateChestBurst(true)).toBe(false);
     expect(vibrateGuardCrush()).toBe(false);
     expect(vibrateBossEnrage()).toBe(false);
   });

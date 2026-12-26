@@ -39,6 +39,7 @@ export function CombatViewport() {
     isBagOpen,
     showRunSummary,
     hasSeenTutorial,
+    reducedMotion,
   } = useGameStore(
     useShallow((state) => {
       const { combat } = state;
@@ -75,6 +76,7 @@ export function CombatViewport() {
         isBagOpen: state.isBagOpen,
         showRunSummary: state.showRunSummary,
         hasSeenTutorial: state.meta.hasSeenTutorial,
+        reducedMotion: state.settings.reducedMotion,
       };
     }),
   );
@@ -360,6 +362,28 @@ export function CombatViewport() {
   const hpPct = Math.min(100, Math.max(0, (playerHp / Math.max(1, playerMaxHp)) * 100));
   const shieldPct = Math.min(100, Math.max(0, (playerShield / Math.max(1, playerMaxHp)) * 100));
 
+  // Delayed shining-gold damage ghost bars (instant on heal/reset or under reducedMotion)
+  const [playerGhostPct, setPlayerGhostPct] = useState(hpPct);
+  const [bossGhostPct, setBossGhostPct] = useState(bossHpPct);
+
+  useEffect(() => {
+    if (reducedMotion || hpPct >= playerGhostPct) {
+      setPlayerGhostPct(hpPct);
+      return;
+    }
+    const timer = window.setTimeout(() => setPlayerGhostPct(hpPct), 150);
+    return () => window.clearTimeout(timer);
+  }, [hpPct, playerGhostPct, reducedMotion]);
+
+  useEffect(() => {
+    if (reducedMotion || !isBossWave || bossHpPct >= bossGhostPct) {
+      setBossGhostPct(bossHpPct);
+      return;
+    }
+    const timer = window.setTimeout(() => setBossGhostPct(bossHpPct), 150);
+    return () => window.clearTimeout(timer);
+  }, [bossHpPct, bossGhostPct, isBossWave, reducedMotion]);
+
   const showResultOverlay =
     !isBagOpen &&
     !showRunSummary &&
@@ -385,6 +409,11 @@ export function CombatViewport() {
                   BOSS FIGHT{bossEnraged ? ' • ENRAGED' : ''}
                 </span>
                 <div className="boss-hp-track">
+                  <div
+                    className="boss-hp-ghost"
+                    style={{ width: `${Math.max(bossHpPct, bossGhostPct)}%` }}
+                    aria-hidden="true"
+                  />
                   <div
                     className={`boss-hp-fill ${bossEnraged ? 'boss-hp-fill--enraged' : ''}`}
                     style={{ width: `${bossHpPct}%` }}
@@ -459,6 +488,11 @@ export function CombatViewport() {
 
             <div className="player-vitals-row">
               <div className="hp-bar-shell" aria-label="Player health and shield">
+                <div
+                  className="hp-bar-ghost"
+                  style={{ width: `${Math.max(hpPct, playerGhostPct)}%` }}
+                  aria-hidden="true"
+                />
                 <div className="hp-bar-fill" style={{ width: `${hpPct}%` }} />
                 {playerShield > 0 && (
                   <div className="shield-bar-fill" style={{ width: `${shieldPct}%` }} />

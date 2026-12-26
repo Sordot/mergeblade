@@ -74,13 +74,41 @@ export const ENEMY_SPRITE_MANIFEST: Readonly<
     sheetUrl: '/assets/enemies/stalker.png',
     dataUrl: '/assets/enemies/stalker.json',
   },
+  bone_slinger: {
+    sheetUrl: '/assets/enemies/bone_slinger.png',
+    dataUrl: '/assets/enemies/bone_slinger.json',
+  },
+  plague_alchemist: {
+    sheetUrl: '/assets/enemies/plague_alchemist.png',
+    dataUrl: '/assets/enemies/plague_alchemist.json',
+  },
+  frost_revenant: {
+    sheetUrl: '/assets/enemies/frost_revenant.png',
+    dataUrl: '/assets/enemies/frost_revenant.json',
+  },
+  magma_sentinel: {
+    sheetUrl: '/assets/enemies/magma_sentinel.png',
+    dataUrl: '/assets/enemies/magma_sentinel.json',
+  },
+  valkyrie_lancer: {
+    sheetUrl: '/assets/enemies/valkyrie_lancer.png',
+    dataUrl: '/assets/enemies/valkyrie_lancer.json',
+  },
   warlord_boss: {
     sheetUrl: '/assets/enemies/warlord_boss.png',
     dataUrl: '/assets/enemies/warlord_boss.json',
   },
+  mire_hydra_boss: {
+    sheetUrl: '/assets/enemies/mire_hydra_boss.png',
+    dataUrl: '/assets/enemies/mire_hydra_boss.json',
+  },
   behemoth_boss: {
     sheetUrl: '/assets/enemies/behemoth_boss.png',
     dataUrl: '/assets/enemies/behemoth_boss.json',
+  },
+  glacier_sovereign_boss: {
+    sheetUrl: '/assets/enemies/glacier_sovereign_boss.png',
+    dataUrl: '/assets/enemies/glacier_sovereign_boss.json',
   },
   warden_boss: {
     sheetUrl: '/assets/enemies/warden_boss.png',
@@ -120,6 +148,13 @@ export const COMPANION_ICON_MANIFEST: Readonly<Record<string, string>> = {
   crystal_tortoise: '/assets/companions/crystal_tortoise.png',
   moss_sprite: '/assets/companions/moss_sprite.png',
   sun_wisp: '/assets/companions/sun_wisp.png',
+} as const;
+
+export type EnvSpriteId = 'chest_closed' | 'chest_open';
+
+export const ENV_SPRITE_MANIFEST: Readonly<Record<EnvSpriteId, string>> = {
+  chest_closed: '/assets/env/chest_closed.png',
+  chest_open: '/assets/env/chest_open.png',
 } as const;
 
 const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
@@ -263,10 +298,11 @@ export class SpriteAtlas {
       },
     );
 
-    // Warm browser cache for UI item & companion icons in the background
+    // Warm browser cache for UI item, companion & environment icons in the background
     const iconWarmups = [
       ...Object.values(ITEM_ICON_MANIFEST),
       ...Object.values(COMPANION_ICON_MANIFEST),
+      ...Object.values(ENV_SPRITE_MANIFEST),
     ].map((url) => loadHtmlImage(url));
 
     this.preloadPromise = Promise.all([...enemyLoads, ...weaponLoads, ...iconWarmups]).then(
@@ -297,6 +333,10 @@ export class SpriteAtlas {
 
   public getCompanionIconUrl(companionId: string): string | null {
     return COMPANION_ICON_MANIFEST[companionId] ?? null;
+  }
+
+  public getEnvSpriteUrl(envId: EnvSpriteId): string | null {
+    return ENV_SPRITE_MANIFEST[envId] ?? null;
   }
 }
 

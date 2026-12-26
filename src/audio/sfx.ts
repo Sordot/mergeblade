@@ -321,6 +321,24 @@ class ProceduralSfxEngine {
     });
   }
 
+  public playComboDefended(): void {
+    this.withActiveContext((ctx, now, master) => {
+      // Bright double harmonic mastery chime
+      this.playTone(ctx, now, 0.22, 880, 880, 'sine', 0.17 * master);
+      this.playTone(ctx, now + 0.06, 0.28, 1318.5, 1318.5, 'triangle', 0.16 * master);
+      this.playTone(ctx, now + 0.11, 0.32, 1760, 1760, 'sine', 0.14 * master);
+    });
+  }
+
+  public playCounterReflected(): void {
+    this.withActiveContext((ctx, now, master) => {
+      // Sharp metallic recoil clang
+      this.playTone(ctx, now, 0.18, 620, 210, 'sawtooth', 0.22 * master);
+      this.playTone(ctx, now + 0.02, 0.2, 940, 480, 'square', 0.12 * master);
+      this.playFilteredNoise(ctx, now, 0.12, 'bandpass', 1350, 1.6, 0.18 * master);
+    });
+  }
+
   public playEnemyDefeated(): void {
     this.withActiveContext((ctx, now, master) => {
       this.playTone(ctx, now, 0.16, 150, 55, 'sine', 0.22 * master);
@@ -364,9 +382,40 @@ class ProceduralSfxEngine {
     this.withActiveContext((ctx, now, master) => {
       const semitones = RARITY_CHIME_SEMITONES[rarity] ?? 0;
       const root = 440 * Math.pow(2, semitones / 12);
-      this.playTone(ctx, now, 0.22, root, root, 'triangle', 0.15 * master);
-      this.playTone(ctx, now + 0.06, 0.28, root * 1.25, root * 1.25, 'sine', 0.14 * master);
-      this.playTone(ctx, now + 0.12, 0.34, root * 1.5, root * 1.5, 'sine', 0.15 * master);
+      // Ascending molten-gold forge chord (root -> major 3rd -> 5th -> octave shimmer on Epic+)
+      this.playTone(ctx, now, 0.22, root, root, 'triangle', 0.16 * master);
+      this.playTone(ctx, now + 0.055, 0.28, root * 1.25, root * 1.25, 'sine', 0.15 * master);
+      this.playTone(ctx, now + 0.11, 0.34, root * 1.5, root * 1.5, 'sine', 0.16 * master);
+      if (rarity === 'epic' || rarity === 'legendary') {
+        this.playTone(ctx, now + 0.165, 0.42, root * 2.0, root * 2.0, 'triangle', 0.15 * master);
+      }
+    });
+  }
+
+  public playChestRattle(): void {
+    this.withActiveContext((ctx, now, master) => {
+      // Rising anticipation shimmer sweep + subtle obsidian clasp clicks
+      this.playTone(ctx, now, 0.42, 220, 680, 'sine', 0.11 * master);
+      this.playTone(ctx, now + 0.08, 0.06, 520, 640, 'triangle', 0.08 * master);
+      this.playTone(ctx, now + 0.2, 0.06, 640, 780, 'triangle', 0.09 * master);
+      this.playTone(ctx, now + 0.32, 0.06, 780, 960, 'triangle', 0.11 * master);
+    });
+  }
+
+  public playChestBurst(highestRarity: Rarity = 'common'): void {
+    this.withActiveContext((ctx, now, master) => {
+      this.playTone(ctx, now, 0.12, 340, 720, 'triangle', 0.16 * master);
+      this.playTone(ctx, now + 0.06, 0.24, 659.25, 659.25, 'sine', 0.15 * master);
+      this.playTone(ctx, now + 0.12, 0.32, 987.77, 987.77, 'sine', 0.15 * master);
+      if (
+        highestRarity === 'rare' ||
+        highestRarity === 'epic' ||
+        highestRarity === 'legendary'
+      ) {
+        const chordBoost = highestRarity === 'legendary' ? 1.25 : highestRarity === 'epic' ? 1.12 : 1.0;
+        this.playTone(ctx, now + 0.17, 0.4, 1318.5 * chordBoost, 1318.5 * chordBoost, 'triangle', 0.14 * master);
+        this.playTone(ctx, now + 0.22, 0.46, 1567.98 * chordBoost, 1567.98 * chordBoost, 'sine', 0.12 * master);
+      }
     });
   }
 
@@ -401,6 +450,15 @@ class ProceduralSfxEngine {
           break;
         case 'guard_crushed':
           this.playGuardCrush();
+          break;
+        case 'combo_defended':
+          this.playComboDefended();
+          break;
+        case 'counter_reflected':
+          this.playCounterReflected();
+          break;
+        case 'counter_shattered':
+          this.playArmorCracked();
           break;
         case 'player_hit':
           this.playPlayerHit();

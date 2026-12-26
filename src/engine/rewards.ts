@@ -101,6 +101,48 @@ export function rollWaveRewardRarity(waveNumber: number, rng: RngFn = Math.rando
  * - Rarity odds scale gently upward by `waveNumber`.
  * - Awards `companionBoxCount: 1` on every 2nd wave milestone (Wave 2, 4, 6, ...).
  */
+function pickBiasedPool(
+  slotIndex: number,
+  rng: RngFn,
+  lootBias?: WaveRewardOptions['lootBias'],
+): readonly ItemDefinition[] {
+  const hasCategoryBias =
+    Boolean(lootBias) &&
+    ((lootBias?.weaponWeightBonus ?? 0) > 0 ||
+      (lootBias?.armorWeightBonus ?? 0) > 0 ||
+      (lootBias?.relicWeightBonus ?? 0) > 0);
+
+  if (!hasCategoryBias) {
+    if (slotIndex === 0) return GEAR_REWARD_POOL;
+    if (slotIndex === 1) return clampUnit(rng()) < 0.65 ? STARTER_RELICS : GEAR_REWARD_POOL;
+    return clampUnit(rng()) < 0.5 ? GEAR_REWARD_POOL : STARTER_RELICS;
+  }
+
+  const wBonus = Math.max(0, lootBias?.weaponWeightBonus ?? 0);
+  const aBonus = Math.max(0, lootBias?.armorWeightBonus ?? 0);
+  const rBonus = Math.max(0, lootBias?.relicWeightBonus ?? 0);
+
+  // Slot 0 still guarantees gear (weapon or armor) biased by biome weights
+  if (slotIndex === 0) {
+    const weaponW = 0.5 + wBonus;
+    const armorW = 0.5 + aBonus;
+    return clampUnit(rng()) < weaponW / (weaponW + armorW) ? STARTER_WEAPONS : STARTER_ARMOR;
+  }
+
+  const baseWeapon = slotIndex === 1 ? 0.175 : 0.25;
+  const baseArmor = slotIndex === 1 ? 0.175 : 0.25;
+  const baseRelic = slotIndex === 1 ? 0.65 : 0.5;
+  const wW = baseWeapon + wBonus;
+  const aW = baseArmor + aBonus;
+  const rW = baseRelic + rBonus;
+  const total = wW + aW + rW;
+  const roll = clampUnit(rng()) * total;
+
+  if (roll < wW) return STARTER_WEAPONS;
+  if (roll < wW + aW) return STARTER_ARMOR;
+  return STARTER_RELICS;
+}
+
 export function generateWaveRewards(
   waveNumber: number,
   rng: RngFn = Math.random,
@@ -109,6 +151,7 @@ export function generateWaveRewards(
   const safeWave = Math.max(1, Math.floor(waveNumber));
   const idPrefix = options.idPrefix ?? `wave_${safeWave}_reward`;
   const effectiveWaveForRarity = safeWave + Math.round((options.rarityBoost ?? 0) * 10);
+  const epicBonus = Math.max(0, options.lootBias?.epicRarityBonus ?? 0);
 
   // 2–3 items per wave, gently increasing 3-item frequency on deeper waves (+ optional bonus items)
   const thirdItemChance = Math.min(0.75, 0.4 + (safeWave - 1) * 0.08);
@@ -120,23 +163,14 @@ export function generateWaveRewards(
   const items: ItemInstance[] = [];
 
   for (let i = 0; i < itemCount; i++) {
-    let pool: readonly ItemDefinition[];
-    if (i >= baseCount) {
-      // Dedicated bonus Relic slot (e.g. Daily Relic Surge mutator)
-      pool = STARTER_RELICS;
-    } else if (i === 0) {
-      // Slot 1: always a weapon or armor piece
-      pool = GEAR_REWARD_POOL;
-    } else if (i === 1) {
-      // Slot 2: weighted toward relics, with chance for additional gear
-      pool = clampUnit(rng()) < 0.65 ? STARTER_RELICS : GEAR_REWARD_POOL;
-    } else {
-      // Slot 3: balanced mix of gear and relics
-      pool = clampUnit(rng()) < 0.5 ? GEAR_REWARD_POOL : STARTER_RELICS;
-    }
+    const pool = i >= baseCount ? STARTER_RELICS : pickBiasedPool(i, rng, options.lootBias);
 
     const definition = pickFromPool(pool, rng);
     let rarity = rollWaveRewardRarity(effectiveWaveForRarity, rng);
+    if (epicBonus > 0 && rarity !== 'legendary' && clampUnit(rng()) < epicBonus) {
+      const nextIdx = Math.min(RARITY_ORDER.length - 1, Math.max(3, RARITY_ORDER.indexOf(rarity) + 1));
+      rarity = RARITY_ORDER[nextIdx];
+    }
     if (i === 0 && options.guaranteedMinRarity) {
       const minIdx = RARITY_ORDER.indexOf(options.guaranteedMinRarity);
       const rolledIdx = RARITY_ORDER.indexOf(rarity);

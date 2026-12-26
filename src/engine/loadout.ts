@@ -1,11 +1,26 @@
-import { getOrthogonallyAdjacentItems } from './grid';
-import { getRarityIndex } from './merge';
+import { HERO_CLASSES_BY_ID } from '../data/classes';
+import {
+  canMoveItem,
+  canPlaceItem,
+  canSwapGridItem,
+  getOrthogonallyAdjacentItems,
+  moveItem,
+  placeItem,
+  removeItem,
+  swapGridItems,
+} from './grid';
+import { scaleStats } from './items';
+import { canMergeItems, getNextRarity, getRarityIndex } from './merge';
+import { rotateShapeByDegrees } from './shapes';
 import type {
   GridState,
+  HeroClassId,
+  ItemInstance,
   PlacedItem,
   PlayerCombatStats,
   PlayerStatusProfile,
   Rarity,
+  Rotation,
   SetBonusInfo,
   SynergyLink,
   WeaponVisualArchetype,
@@ -106,7 +121,11 @@ function getOneByOneRelicEfficiency(copyIndex: number): number {
  * derived `PlayerCombatStats`, including orthogonal adjacency synergies,
  * 1x1 diminishing returns, tiered weapon stacking, and hard defensive caps.
  */
-export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
+export function computePlayerLoadout(
+  grid: GridState,
+  classId?: HeroClassId,
+): PlayerCombatStats {
+  const classPassive = classId ? HERO_CLASSES_BY_ID[classId]?.passive ?? null : null;
   const items = Object.values(grid.items).sort((a, b) =>
     a.instanceId.localeCompare(b.instanceId),
   );
@@ -490,15 +509,20 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
   const totalAttackDamage = attackDamage + roundedBonusDamage;
 
   const baseMaxHp = BASE_PLAYER_MAX_HP + effectiveItemMaxHp + effectiveArmor * ARMOR_HP_PER_POINT;
-  const maxHp = Math.round(baseMaxHp * setMaxHpMultiplier);
+  const classHpMult = classPassive ? classPassive.maxHpMultiplier : 1.0;
+  const maxHp = Math.round(baseMaxHp * setMaxHpMultiplier * classHpMult);
   const armorMitigation =
     effectiveArmor > 0
       ? round3(Math.min(MAX_ARMOR_MITIGATION_RATIO, effectiveArmor / (effectiveArmor + 60)))
       : 0;
 
-  const clampedCritChance = round3(Math.min(MAX_PLAYER_CRIT_CHANCE, Math.max(0, critChance)));
+  const classCritBonus = classPassive ? classPassive.critChanceBonus : 0;
+  const classBlockBonus = classPassive ? classPassive.blockWindowBonusSec : 0;
+  const clampedCritChance = round3(
+    Math.min(MAX_PLAYER_CRIT_CHANCE, Math.max(0, critChance + classCritBonus)),
+  );
   const clampedBlockBonus = round3(
-    Math.min(MAX_BLOCK_WINDOW_BONUS_SEC, Math.max(0, blockWindowBonusSec)),
+    Math.min(MAX_BLOCK_WINDOW_BONUS_SEC, Math.max(0, blockWindowBonusSec + classBlockBonus)),
   );
   const clampedDodgeBonus = round3(
     Math.min(MAX_DODGE_WINDOW_BONUS_SEC, Math.max(0, dodgeWindowBonusSec)),
@@ -508,6 +532,9 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
   );
   const punishDamageMultiplier = round3(BASE_PUNISH_DAMAGE_MULTIPLIER + clampedPunishBonus);
   const defendWindowSec = round3(BASE_DEFEND_WINDOW_SEC + clampedBlockBonus);
+  const perfectDodgeSpecialChargeBonusRatio = classPassive
+    ? classPassive.perfectDodgeSpecialChargeBonusRatio
+    : 0;
 
   const weaponArchetype: WeaponVisualArchetype = primaryWeapon
     ? toWeaponVisualArchetype(primaryWeapon.archetype)
@@ -545,11 +572,182 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
     dodgeWindowBonusSec: clampedDodgeBonus,
     punishDamageMultiplier,
     defendWindowSec,
+    perfectDodgeSpecialChargeBonusRatio,
+    heroClassId: classId,
     attackCooldownSec,
     weaponArchetype,
     weaponRarity,
     activeSynergies,
     activeSetBonuses,
     statusProfile,
+  };
+}
+
+/**
+ * Pure pre-drop synergy preview: computes all `SynergyLink`s involving `draggedItem`
+ * that WOULD activate if dropped at `(targetRow, targetCol, rotation)` — supporting
+ * tray placements, grid moves (ignoring self), and valid single-target swaps.
+ */
+export function previewPlacementSynergies(
+  grid: GridState,
+  draggedItem: ItemInstance,
+  targetRow: number,
+  targetCol: number,
+  rotation: Rotation = 0,
+): SynergyLink[] {
+  let hypotheticalGrid: GridState;
+
+  if (grid.items[draggedItem.instanceId]) {
+    if (canMoveItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation)) {
+      hypotheticalGrid = moveItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation);
+    } else if (canSwapGridItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation)) {
+      hypotheticalGrid = swapGridItems(
+        grid,
+        draggedItem.instanceId,
+        targetRow,
+        targetCol,
+        rotation,
+      ).grid;
+    } else {
+      return [];
+    }
+  } else {
+    const oriented = rotateShapeByDegrees(draggedItem.shape, rotation);
+    if (!canPlaceItem(grid, oriented, targetRow, targetCol)) {
+      return [];
+    }
+    hypotheticalGrid = placeItem(grid, draggedItem, targetRow, targetCol, rotation);
+  }
+
+  const derived = computePlayerLoadout(hypotheticalGrid);
+  return derived.activeSynergies.filter(
+    (link) =>
+      link.sourceId === draggedItem.instanceId || link.targetId === draggedItem.instanceId,
+  );
+}
+
+export type LoadoutPreviewAction =
+  | {
+      kind: 'place';
+      item: ItemInstance;
+      row: number;
+      col: number;
+      rotation: Rotation;
+    }
+  | {
+      kind: 'swap';
+      itemId: string;
+      row: number;
+      col: number;
+      rotation: Rotation;
+    }
+  | {
+      kind: 'merge';
+      sourceItem: ItemInstance;
+      targetId: string;
+    };
+
+export interface LoadoutStatDelta {
+  before: PlayerCombatStats;
+  after: PlayerCombatStats;
+  attackDamage: number;
+  maxHp: number;
+  critChance: number;
+  armorMitigation: number;
+  totalArmor: number;
+  punishDamageMultiplier: number;
+  synergyCount: number;
+}
+
+/**
+ * Pure, immutable stat-delta preview for a hovered placement, grid move, 1-for-1 swap,
+ * or merge target. Never mutates `grid`; returns `null` when the candidate action is invalid.
+ */
+export function previewLoadoutDelta(
+  grid: GridState,
+  candidateAction: LoadoutPreviewAction,
+  heroClassId?: HeroClassId,
+): LoadoutStatDelta | null {
+  let hypotheticalGrid: GridState | null = null;
+
+  switch (candidateAction.kind) {
+    case 'place': {
+      const { item, row, col, rotation } = candidateAction;
+      if (grid.items[item.instanceId]) {
+        if (!canMoveItem(grid, item.instanceId, row, col, rotation)) {
+          return null;
+        }
+        hypotheticalGrid = moveItem(grid, item.instanceId, row, col, rotation);
+      } else {
+        const oriented = rotateShapeByDegrees(item.shape, rotation);
+        if (!canPlaceItem(grid, oriented, row, col)) {
+          return null;
+        }
+        hypotheticalGrid = placeItem(grid, item, row, col, rotation);
+      }
+      break;
+    }
+
+    case 'swap': {
+      const { itemId, row, col, rotation } = candidateAction;
+      if (!canSwapGridItem(grid, itemId, row, col, rotation)) {
+        return null;
+      }
+      hypotheticalGrid = swapGridItems(grid, itemId, row, col, rotation).grid;
+      break;
+    }
+
+    case 'merge': {
+      const { sourceItem, targetId } = candidateAction;
+      const target = grid.items[targetId];
+      if (!target || !canMergeItems(sourceItem, target)) {
+        return null;
+      }
+      const nextRarity = getNextRarity(target.rarity);
+      if (!nextRarity) {
+        return null;
+      }
+      let stripped = removeItem(grid, targetId);
+      if (stripped.items[sourceItem.instanceId]) {
+        stripped = removeItem(stripped, sourceItem.instanceId);
+      }
+      const previewMergedItem: ItemInstance = {
+        instanceId: `${target.instanceId}_preview_${nextRarity}`,
+        definitionId: target.definitionId,
+        name: target.name,
+        category: target.category,
+        archetype: target.archetype,
+        rarity: nextRarity,
+        shape: target.shape,
+        baseStats: { ...target.baseStats },
+        stats: scaleStats(target.baseStats, nextRarity),
+        bonusAffixes: target.bonusAffixes.map((affix) => ({ ...affix })),
+      };
+      hypotheticalGrid = placeItem(
+        stripped,
+        previewMergedItem,
+        target.row,
+        target.col,
+        target.rotation,
+      );
+      break;
+    }
+  }
+
+  if (!hypotheticalGrid) return null;
+
+  const before = computePlayerLoadout(grid, heroClassId);
+  const after = computePlayerLoadout(hypotheticalGrid, heroClassId);
+
+  return {
+    before,
+    after,
+    attackDamage: after.totalAttackDamage - before.totalAttackDamage,
+    maxHp: after.maxHp - before.maxHp,
+    critChance: round3(after.critChance - before.critChance),
+    armorMitigation: round3(after.armorMitigation - before.armorMitigation),
+    totalArmor: after.totalArmor - before.totalArmor,
+    punishDamageMultiplier: round3(after.punishDamageMultiplier - before.punishDamageMultiplier),
+    synergyCount: after.activeSynergies.length - before.activeSynergies.length,
   };
 }
