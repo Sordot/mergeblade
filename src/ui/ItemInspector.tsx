@@ -21,6 +21,14 @@ function formatAffixLabel(affix: BonusAffix): string {
       return `+${Math.round(affix.value * 1000)}ms BLK`;
     case 'dodgeWindow':
       return `+${Math.round(affix.value * 1000)}ms DDG`;
+    case 'burnChance':
+      return `+${Math.round(affix.value * 100)}% BURN`;
+    case 'chillChance':
+      return `+${Math.round(affix.value * 100)}% CHILL`;
+    case 'bleedChance':
+      return `+${Math.round(affix.value * 100)}% BLEED`;
+    case 'shockChance':
+      return `+${Math.round(affix.value * 100)}% SHOCK`;
   }
 }
 
@@ -45,15 +53,19 @@ function formatStatChips(item: ItemInstance): string[] {
 function getRelicSynergyHint(archetype: string): string | null {
   switch (archetype) {
     case 'flame_relic':
-      return 'Synergy: Adjacent Weapon grants +10% Weapon DMG (1x1 diminishes past 2 copies).';
+      return 'Status: Applies Burn (stacking DoT every 0.5s). Synergy: Adjacent Weapon +10% DMG.';
     case 'frost_relic':
-      return 'Synergy: Each adjacent Weapon or Armor adds +0.15x Punish DMG (max +0.60x).';
+      return 'Status: Applies Chill (-15% enemy recovery, +8% non-boss telegraph). Synergy: Adjacent Gear +0.15x Punish.';
     case 'storm_relic':
-      return 'Synergy: Each adjacent Weapon grants +6% Crit Chance.';
+      return 'Status: Applies Shock (3 stacks burst 0.6x ATK +10 Spec). Synergy: Adjacent Weapon +6% Crit.';
     case 'bastion_relic':
       return 'Synergy: Each adjacent Armor grants +15% Armor & Max HP.';
     case 'blood_relic':
-      return 'Synergy: Adjacent Weapon +12% Weapon DMG • Adjacent Armor +15% Armor & HP.';
+      return 'Status: Crits/Punish apply Bleed (procs on enemy strike & Special). Synergy: Adj Weapon +12% DMG, Armor +15%.';
+    case 'chrono_prism':
+      return 'Status: Applies Chill & Shock. Synergy: Each adjacent Weapon or Armor grants +0.15x Punish & +4% Crit.';
+    case 'titan_core':
+      return '2x2 Anchor: Adjacent Weapons +12% DMG • Adjacent Armor +15% Armor & HP • Counts toward 2× Bastion.';
     default:
       return null;
   }

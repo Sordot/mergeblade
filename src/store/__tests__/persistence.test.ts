@@ -5,14 +5,23 @@ import {
 } from '../../engine';
 import { createInitialGameState, useGameStore } from '../gameStore';
 import {
+  DEFAULT_KEYBINDS,
   META_STORAGE_KEY,
   RUN_SNAPSHOT_VERSION,
   RUN_STORAGE_KEY,
+  SETTINGS_STORAGE_KEY,
   clearSavedRun,
+  createDefaultUserSettings,
+  exportSaveBundle,
   loadMetaProfile,
   loadSavedRun,
+  loadUserSettings,
+  matchesKeybind,
+  normalizeKeybindToken,
+  parseSaveExportBundle,
   saveActiveRun,
   saveMetaProfile,
+  saveUserSettings,
   type SavedRunSnapshot,
   type StorageLike,
 } from '../persistence';
@@ -133,5 +142,101 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
     expect(resumed.combat.waveNumber).toBe(capturedSnapshot.waveNumber);
     expect(resumed.isBagOpen).toBe(true);
     expect(resumed.lootTray).toHaveLength(capturedSnapshot.lootTray.length);
+  });
+
+  it('persists UserSettings, validates custom keybinds, and falls back on corrupt storage', () => {
+    const storage = createMemoryStorage();
+    const custom = {
+      ...createDefaultUserSettings(),
+      reducedMotion: true,
+      highContrastTelegraphs: true,
+      hapticsEnabled: false,
+      sfxVolume: 0.45,
+      muted: true,
+      keybinds: {
+        ...DEFAULT_KEYBINDS,
+        attack: 'f',
+        defend: 'Control',
+      },
+    };
+
+    expect(saveUserSettings(custom, storage)).toBe(true);
+    expect(loadUserSettings(storage)).toEqual(custom);
+
+    // Corrupt JSON & mismatched version fall back to defaults
+    storage.setItem(SETTINGS_STORAGE_KEY, '{corrupt');
+    expect(loadUserSettings(storage)).toEqual(createDefaultUserSettings());
+
+    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...custom, version: 42 }));
+    expect(loadUserSettings(storage)).toEqual(createDefaultUserSettings());
+
+    // Keybind token normalization & matching
+    expect(normalizeKeybindToken(' ')).toBe('Space');
+    expect(normalizeKeybindToken('Escape')).toBeNull();
+    expect(normalizeKeybindToken('Tab')).toBeNull();
+    expect(matchesKeybind({ key: ' ', code: 'Space' }, 'Space')).toBe(true);
+    expect(matchesKeybind({ key: 'F', code: 'KeyF' }, 'f')).toBe(true);
+  });
+
+  it('remaps & resets keybinds, pauses combat when Settings opens, and safely validates Save Export/Import', () => {
+    useGameStore.setState(createInitialGameState('twilight_road', 0));
+    useGameStore.getState().setAttackHeld(true);
+    useGameStore.getState().openSettings(true);
+    expect(useGameStore.getState().isSettingsOpen).toBe(true);
+    expect(useGameStore.getState().isCombatPaused).toBe(true);
+    expect(useGameStore.getState().combat.player.attackHeld).toBe(false);
+
+    // Remap attack -> 'f', then swap attack -> 'e' (which was special) and verify swap
+    expect(useGameStore.getState().setKeybind('attack', 'f')).toBe(true);
+    expect(useGameStore.getState().settings.keybinds.attack).toBe('f');
+    expect(useGameStore.getState().setKeybind('attack', 'e')).toBe(true);
+    expect(useGameStore.getState().settings.keybinds.attack).toBe('e');
+    expect(useGameStore.getState().settings.keybinds.special).toBe('f');
+
+    useGameStore.getState().resetKeybinds();
+    expect(useGameStore.getState().settings.keybinds).toEqual(DEFAULT_KEYBINDS);
+
+    // Export / Import round-trip
+    const richMeta = {
+      ...createDefaultMetaProfile(),
+      ascensionKeys: 7,
+      unlockedBiomeIds: ['twilight_road', 'ashen_wastes'] as const,
+      lifetimeStats: {
+        ...createDefaultMetaProfile().lifetimeStats,
+        runsCompleted: 3,
+        highestEndlessWave: 11,
+      },
+    };
+    const customSettings = {
+      ...createDefaultUserSettings(),
+      reducedMotion: true,
+      highContrastTelegraphs: true,
+    };
+    const exportedJson = exportSaveBundle(
+      { ...richMeta, unlockedBiomeIds: [...richMeta.unlockedBiomeIds] },
+      customSettings,
+    );
+
+    const parsed = parseSaveExportBundle(exportedJson);
+    expect(parsed.ok).toBe(true);
+
+    // Malformed payloads fail cleanly without crashing
+    expect(parseSaveExportBundle('not-json').ok).toBe(false);
+    expect(parseSaveExportBundle(JSON.stringify({ version: 99, meta: richMeta })).ok).toBe(false);
+    expect(
+      parseSaveExportBundle(JSON.stringify({ version: 1, meta: { version: 999 } })).ok,
+    ).toBe(false);
+
+    const imported = useGameStore.getState().importSaveData(exportedJson);
+    expect(imported.ok).toBe(true);
+    expect(useGameStore.getState().meta.ascensionKeys).toBe(7);
+    expect(useGameStore.getState().meta.lifetimeStats.highestEndlessWave).toBe(11);
+    expect(useGameStore.getState().settings.highContrastTelegraphs).toBe(true);
+
+    // Reset all progress clears meta cleanly
+    useGameStore.getState().resetAllProgress();
+    expect(useGameStore.getState().meta.ascensionKeys).toBe(0);
+    expect(useGameStore.getState().meta.unlockedBiomeIds).toEqual(['twilight_road']);
+    expect(useGameStore.getState().screen).toBe('title');
   });
 });

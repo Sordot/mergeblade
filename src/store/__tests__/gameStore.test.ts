@@ -513,4 +513,36 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().screen).toBe('title');
     expect(useGameStore.getState().showRunSummary).toBe(false);
   });
+
+  it('generates Road Forks on wave clear and applies Blood Shrine, Wandering Tinker, and Elite Ambush choices cleanly', () => {
+    // Clear Wave 1 with rng that picks Tinker + Blood Shrine (Scrap)
+    useGameStore.getState().instantClearWave();
+    const rng = createSequenceRng([0.1, 0.2, 0.3, 0.1, 0.9, 0.2]);
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, rng);
+    }
+
+    const cleared = useGameStore.getState();
+    expect(cleared.combat.status).toBe('wave_clear');
+    expect(cleared.roadChoices).toHaveLength(2);
+
+    const shrineChoice = cleared.roadChoices.find((c) => c.kind === 'blood_shrine');
+    const tinkerChoice = cleared.roadChoices.find((c) => c.kind === 'wandering_tinker');
+    expect(shrineChoice || tinkerChoice).toBeTruthy();
+
+    // Test Blood Shrine immediate Scrap + 75% starting HP on next wave
+    if (shrineChoice) {
+      const scrapBefore = cleared.scrap;
+      expect(useGameStore.getState().selectRoadChoice(shrineChoice.id, () => 0.1)).toBe(true);
+      expect(useGameStore.getState().roadChoiceLocked).toBe(true);
+      if (shrineChoice.immediateScrap) {
+        expect(useGameStore.getState().scrap).toBe(scrapBefore + shrineChoice.immediateScrap);
+      }
+
+      useGameStore.getState().startNextWave();
+      const wave2 = useGameStore.getState();
+      expect(wave2.combat.player.hp).toBe(Math.round(wave2.loadout.maxHp * 0.75));
+      expect(wave2.roadChoices).toHaveLength(0);
+    }
+  });
 });

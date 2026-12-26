@@ -1,6 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
-import { getAscensionModifiers, getMaxUnlockedAscension, type BiomeId } from '../engine';
+import {
+  formatDateKey,
+  getAscensionModifiers,
+  getDailyChallengeConfig,
+  getMaxUnlockedAscension,
+  type BiomeId,
+} from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { AudioToggleButton } from './AudioToggleButton';
 import { CampModal } from './CampModal';
@@ -10,8 +16,15 @@ export function TitleScreen() {
   const savedRun = useGameStore((state) => state.savedRun);
   const devModeEnabled = useGameStore((state) => state.devModeEnabled);
   const startBiomeRun = useGameStore((state) => state.startBiomeRun);
+  const startDailyRun = useGameStore((state) => state.startDailyRun);
   const resumeSavedRun = useGameStore((state) => state.resumeSavedRun);
   const setDevMode = useGameStore((state) => state.setDevMode);
+  const openSettings = useGameStore((state) => state.openSettings);
+
+  const todayKey = useMemo(() => formatDateKey(), []);
+  const dailyConfig = useMemo(() => getDailyChallengeConfig(todayKey), [todayKey]);
+  const dailyBiome = BIOMES_BY_ID[dailyConfig.biomeId] ?? BIOMES[0];
+  const dailyRecord = meta.dailyHistory?.[todayKey];
 
   const [selectedBiomeId, setSelectedBiomeId] = useState<BiomeId>('twilight_road');
   const [ascensionByBiome, setAscensionByBiome] = useState<Record<BiomeId, number>>({
@@ -53,6 +66,14 @@ export function TitleScreen() {
 
           <div className="title-top-controls">
             <AudioToggleButton />
+            <button
+              type="button"
+              className="title-settings-btn"
+              onClick={() => openSettings(true)}
+              aria-label="Open Settings"
+            >
+              ⚙ Settings
+            </button>
             <label className="dev-toggle-label">
               <input
                 type="checkbox"
@@ -84,6 +105,35 @@ export function TitleScreen() {
           </div>
         )}
 
+        <div className="daily-road-card" role="region" aria-label="Daily Road Challenge">
+          <div className="daily-road-info">
+            <div className="daily-road-top">
+              <span className="daily-road-kicker">DAILY ROAD • {dailyConfig.dateKey}</span>
+              <span className="daily-mutator-pill">⚡ {dailyConfig.mutator.name}</span>
+              {dailyRecord && (
+                <span
+                  className={`daily-status-pill ${
+                    dailyRecord.cleared ? 'daily-status-pill--cleared' : ''
+                  }`}
+                >
+                  {dailyRecord.cleared ? '🏆 Cleared' : `Best W${dailyRecord.wavesCleared}/5`}
+                </span>
+              )}
+            </div>
+            <p className="daily-road-meta">
+              <strong>{dailyBiome.name}</strong> (Ascension {dailyConfig.ascensionLevel}) —{' '}
+              {dailyConfig.mutator.description}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="daily-play-btn"
+            onClick={() => startDailyRun(todayKey)}
+          >
+            {dailyRecord?.cleared ? 'Replay Daily ↻' : 'Play Daily Road ▸'}
+          </button>
+        </div>
+
         <div className="road-selector-section">
           <div className="road-selector-header">
             <h2 className="road-section-title">Select Biome Road</h2>
@@ -94,6 +144,11 @@ export function TitleScreen() {
               <span className="title-runs-pill">
                 Clears: {meta.lifetimeStats.runsCompleted}
               </span>
+              {meta.lifetimeStats.highestEndlessWave >= 6 && (
+                <span className="title-runs-pill">
+                  ∞ Best: W{meta.lifetimeStats.highestEndlessWave}
+                </span>
+              )}
             </div>
           </div>
 

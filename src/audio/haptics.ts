@@ -1,8 +1,17 @@
 import type { CombatEvent } from '../engine';
-import { sfx } from './sfx';
+
+let hapticsEnabled = true;
+
+export function setHapticsEnabled(enabled: boolean): void {
+  hapticsEnabled = Boolean(enabled);
+}
+
+export function isHapticsEnabled(): boolean {
+  return hapticsEnabled;
+}
 
 function safeVibrate(pattern: number | number[]): boolean {
-  if (sfx.isMuted()) return false;
+  if (!hapticsEnabled) return false;
   if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
     return false;
   }

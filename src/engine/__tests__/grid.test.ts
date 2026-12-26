@@ -352,4 +352,69 @@ describe('Auto-Place (findFirstFit)', () => {
     ]);
     expect(findFirstFit(hookPocketGrid, SHAPES.hook)).toEqual({ row: 5, col: 4, rotation: 270 });
   });
+
+  it('normalizes 4 rotations and finds fits for Z-shape and 2x2 polyominoes', () => {
+    // Z-shape 0° -> [[0,0],[0,1],[1,1],[1,2]], 90° -> [[0,1],[1,0],[1,1],[2,0]]
+    expect(rotateShape(SHAPES.Z, 0)).toEqual([
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 2],
+    ]);
+    expect(rotateShape(SHAPES.Z, 1)).toEqual([
+      [0, 1],
+      [1, 0],
+      [1, 1],
+      [2, 0],
+    ]);
+    expect(rotateShape(SHAPES.Z, 4)).toEqual(rotateShape(SHAPES.Z, 0));
+
+    // 2x2 is rotationally invariant across all 4 quarter-turns
+    for (let t = 0; t < 4; t++) {
+      expect(rotateShape(SHAPES['2x2'], t)).toEqual([
+        [0, 0],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ]);
+    }
+
+    // Carve a vertical Z pocket (90° rotation) at (1, 2) -> (1,3),(2,2),(2,3),(3,2)
+    const zOpen = new Set(['1,3', '2,2', '2,3', '3,2']);
+    let zGrid = createEmptyGrid();
+    let idx = 0;
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (!zOpen.has(`${r},${c}`)) {
+          zGrid = placeItem(
+            zGrid,
+            createItemInstance(ITEMS_BY_ID.ember_stone, 'common', `zf_${idx++}`),
+            r,
+            c,
+            0,
+          );
+        }
+      }
+    }
+    expect(findFirstFit(zGrid, SHAPES.Z)).toEqual({ row: 1, col: 2, rotation: 90 });
+
+    // Carve a 2x2 pocket at (4, 5) -> (4,5),(4,6),(5,5),(5,6)
+    const sqOpen = new Set(['4,5', '4,6', '5,5', '5,6']);
+    let sqGrid = createEmptyGrid();
+    idx = 0;
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (!sqOpen.has(`${r},${c}`)) {
+          sqGrid = placeItem(
+            sqGrid,
+            createItemInstance(ITEMS_BY_ID.ember_stone, 'common', `sf_${idx++}`),
+            r,
+            c,
+            0,
+          );
+        }
+      }
+    }
+    expect(findFirstFit(sqGrid, SHAPES['2x2'])).toEqual({ row: 4, col: 5, rotation: 0 });
+  });
 });

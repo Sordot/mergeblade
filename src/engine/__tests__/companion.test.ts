@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { COMPANIONS_BY_ID, STARTER_COMPANIONS } from '../../data/items';
 import {
+  COMPANION_LEVEL_SCALE_PER_LEVEL,
+  MAX_COMPANION_LEVEL,
   MAX_COMPANION_TICK_DT_SEC,
   addCompanionToSystem,
+  addOrFuseCompanion,
   applyCompanionActions,
   calculateCompanionEffectivePower,
   createCompanionFromTemplate,
@@ -317,5 +320,40 @@ describe('Companion Auto-Action System', () => {
     expect(legendaryRoll.rarity).toBe('legendary');
     expect(legendaryRoll.id).toBe(STARTER_COMPANIONS[STARTER_COMPANIONS.length - 1].id);
     expect(legendaryRoll.level).toBe(1);
+  });
+
+  it('fuses duplicate companions up to Lv.3 (+35%/level) and promotes rarity if the new pull is higher', () => {
+    const foxLv1 = createCompanionFromTemplate(COMPANIONS_BY_ID.ember_fox, 'common', 'fox_1', 1);
+    const foxPullRare = createCompanionFromTemplate(COMPANIONS_BY_ID.ember_fox, 'rare', 'fox_2', 1);
+    const foxPullCommon = createCompanionFromTemplate(
+      COMPANIONS_BY_ID.ember_fox,
+      'common',
+      'fox_3',
+      1,
+    );
+
+    const sys1 = createCompanionSystem([foxLv1]);
+    const powerLv1 = calculateCompanionEffectivePower(foxLv1);
+
+    // First duplicate pull fuses Lv 1 common -> Lv 2 rare (without duplicating roster slot)
+    const fuse1 = addOrFuseCompanion(sys1, foxPullRare);
+    expect(fuse1.fused).toBe(true);
+    expect(fuse1.state.companions).toHaveLength(1);
+    expect(fuse1.companion.level).toBe(2);
+    expect(fuse1.companion.rarity).toBe('rare');
+    expect(calculateCompanionEffectivePower(fuse1.companion)).toBeGreaterThan(powerLv1);
+
+    // Second duplicate pull fuses Lv 2 rare -> Lv 3 rare (preserves higher rarity)
+    const fuse2 = addOrFuseCompanion(fuse1.state, foxPullCommon);
+    expect(fuse2.fused).toBe(true);
+    expect(fuse2.state.companions).toHaveLength(1);
+    expect(fuse2.companion.level).toBe(MAX_COMPANION_LEVEL);
+    expect(fuse2.companion.rarity).toBe('rare');
+
+    // Verify exact +35% per level multiplier formula on a common companion
+    const lv2Common = createCompanionFromTemplate(COMPANIONS_BY_ID.ember_fox, 'common', 'c2', 2);
+    expect(calculateCompanionEffectivePower(lv2Common)).toBe(
+      Math.max(1, Math.round(lv2Common.power * (1 + COMPANION_LEVEL_SCALE_PER_LEVEL))),
+    );
   });
 });

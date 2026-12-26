@@ -4,16 +4,159 @@ import {
   createDefaultMetaProfile,
   type BiomeId,
   type CompanionSystemState,
+  type DailyChallengeConfig,
+  type DailyHistoryEntry,
   type GridState,
   type ItemInstance,
   type MetaProfile,
+  type RoadChoice,
   type Rotation,
   type RunSummaryStats,
 } from '../engine';
 
 export const META_STORAGE_KEY = 'mergeblade_meta_v1' as const;
 export const RUN_STORAGE_KEY = 'mergeblade_run_v1' as const;
+export const SETTINGS_STORAGE_KEY = 'mergeblade_settings_v1' as const;
 export const RUN_SNAPSHOT_VERSION = 1 as const;
+export const SETTINGS_VERSION = 1 as const;
+export const SAVE_EXPORT_VERSION = 1 as const;
+
+export type KeybindAction = 'attack' | 'defend' | 'special' | 'ultimate' | 'backpack';
+
+export type KeybindMap = Record<KeybindAction, string>;
+
+export interface UserSettings {
+  version: number;
+  reducedMotion: boolean;
+  highContrastTelegraphs: boolean;
+  hapticsEnabled: boolean;
+  sfxVolume: number;
+  muted: boolean;
+  keybinds: KeybindMap;
+}
+
+export interface SaveExportBundle {
+  version: number;
+  exportedAtIso: string;
+  meta: MetaProfile;
+  settings: UserSettings;
+}
+
+export const DEFAULT_KEYBINDS: Readonly<KeybindMap> = {
+  attack: 'Space',
+  defend: 'Shift',
+  special: 'e',
+  ultimate: 'q',
+  backpack: 'b',
+};
+
+const DISALLOWED_KEYBIND_TOKENS = new Set([
+  'Escape',
+  'Tab',
+  'Meta',
+  'OS',
+  'CapsLock',
+  'NumLock',
+  'ScrollLock',
+  'Dead',
+  'Unidentified',
+]);
+
+const NAMED_KEYBIND_ALIASES: Readonly<Record<string, string>> = {
+  ' ': 'Space',
+  space: 'Space',
+  spacebar: 'Space',
+  shift: 'Shift',
+  shiftleft: 'Shift',
+  shiftright: 'Shift',
+  control: 'Control',
+  controlleft: 'Control',
+  controlright: 'Control',
+  ctrl: 'Control',
+  alt: 'Alt',
+  altleft: 'Alt',
+  altright: 'Alt',
+  enter: 'Enter',
+  arrowup: 'ArrowUp',
+  arrowdown: 'ArrowDown',
+  arrowleft: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+};
+
+export function normalizeKeybindToken(raw: string): string | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  if (raw === ' ') return 'Space';
+  const trimmed = raw.trim();
+  if (!trimmed || DISALLOWED_KEYBIND_TOKENS.has(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  if (NAMED_KEYBIND_ALIASES[lower]) {
+    return NAMED_KEYBIND_ALIASES[lower];
+  }
+  if (trimmed.length === 1 && /^[\x21-\x7e]$/.test(trimmed)) {
+    return lower;
+  }
+  return null;
+}
+
+export function matchesKeybind(
+  event: { key: string; code?: string },
+  boundToken: string,
+): boolean {
+  if (!boundToken) return false;
+  if (boundToken === 'Space') {
+    return event.code === 'Space' || event.key === ' ';
+  }
+  if (boundToken === 'Shift') {
+    return event.key === 'Shift' || event.code === 'ShiftLeft' || event.code === 'ShiftRight';
+  }
+  if (boundToken === 'Control') {
+    return event.key === 'Control' || event.code === 'ControlLeft' || event.code === 'ControlRight';
+  }
+  if (boundToken === 'Alt') {
+    return event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight';
+  }
+  if (boundToken.length === 1) {
+    return event.key.toLowerCase() === boundToken.toLowerCase();
+  }
+  return event.key === boundToken || event.code === boundToken;
+}
+
+export function formatKeybindLabel(token: string): string {
+  switch (token) {
+    case 'Space':
+      return 'SPACE';
+    case 'Shift':
+      return 'SHIFT';
+    case 'Control':
+      return 'CTRL';
+    case 'Alt':
+      return 'ALT';
+    case 'Enter':
+      return 'ENTER';
+    case 'ArrowUp':
+      return '↑';
+    case 'ArrowDown':
+      return '↓';
+    case 'ArrowLeft':
+      return '←';
+    case 'ArrowRight':
+      return '→';
+    default:
+      return token.length === 1 ? token.toUpperCase() : token.toUpperCase().slice(0, 6);
+  }
+}
+
+export function createDefaultUserSettings(): UserSettings {
+  return {
+    version: SETTINGS_VERSION,
+    reducedMotion: false,
+    highContrastTelegraphs: false,
+    hapticsEnabled: true,
+    sfxVolume: 0.7,
+    muted: false,
+    keybinds: { ...DEFAULT_KEYBINDS },
+  };
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -32,6 +175,12 @@ export interface SavedRunSnapshot {
   companions: CompanionSystemState;
   scrap: number;
   pendingCompanionBoxes: number;
+  roadChoices?: RoadChoice[];
+  selectedRoadChoice?: RoadChoice | null;
+  roadChoiceLocked?: boolean;
+  tinkerDiscountActive?: boolean;
+  dailyConfig?: DailyChallengeConfig | null;
+  isEndlessMode?: boolean;
   runStats: RunSummaryStats;
   nextIdSeq: number;
   savedAtIso: string;
@@ -107,7 +256,11 @@ export function parseMetaProfile(raw: unknown): MetaProfile | null {
       perfectParries: toNonNegInt(rawLifetime.perfectParries, 0),
       perfectDodges: toNonNegInt(rawLifetime.perfectDodges, 0),
       legendariesForged: toNonNegInt(rawLifetime.legendariesForged, 0),
+      highestEndlessWave: toNonNegInt(rawLifetime.highestEndlessWave, 0),
     },
+    dailyHistory: isObjectRecord(raw.dailyHistory)
+      ? (raw.dailyHistory as Record<string, DailyHistoryEntry>)
+      : {},
   };
 }
 
@@ -181,6 +334,16 @@ export function parseSavedRunSnapshot(raw: unknown): SavedRunSnapshot | null {
     companions: raw.companions as unknown as CompanionSystemState,
     scrap: toNonNegInt(raw.scrap, 0),
     pendingCompanionBoxes: toNonNegInt(raw.pendingCompanionBoxes, 0),
+    roadChoices: Array.isArray(raw.roadChoices) ? (raw.roadChoices as RoadChoice[]) : [],
+    selectedRoadChoice: isObjectRecord(raw.selectedRoadChoice)
+      ? (raw.selectedRoadChoice as unknown as RoadChoice)
+      : null,
+    roadChoiceLocked: Boolean(raw.roadChoiceLocked),
+    tinkerDiscountActive: Boolean(raw.tinkerDiscountActive),
+    dailyConfig: isObjectRecord(raw.dailyConfig)
+      ? (raw.dailyConfig as unknown as DailyChallengeConfig)
+      : null,
+    isEndlessMode: Boolean(raw.isEndlessMode),
     runStats: {
       wavesCleared: toNonNegInt(rawStats.wavesCleared, 0),
       enemiesDefeated: toNonNegInt(rawStats.enemiesDefeated, 0),
@@ -231,4 +394,125 @@ export function clearSavedRun(storage?: StorageLike | null): boolean {
   } catch {
     return false;
   }
+}
+
+function clampUnitNumber(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+}
+
+export function parseUserSettings(raw: unknown): UserSettings | null {
+  if (!isObjectRecord(raw) || raw.version !== SETTINGS_VERSION) {
+    return null;
+  }
+
+  const defaults = createDefaultUserSettings();
+  const rawKeybinds = isObjectRecord(raw.keybinds) ? raw.keybinds : {};
+  const resolveBind = (action: KeybindAction): string => {
+    const candidate = rawKeybinds[action];
+    if (typeof candidate === 'string') {
+      const normalized = normalizeKeybindToken(candidate);
+      if (normalized) return normalized;
+    }
+    return DEFAULT_KEYBINDS[action];
+  };
+
+  return {
+    version: SETTINGS_VERSION,
+    reducedMotion:
+      typeof raw.reducedMotion === 'boolean' ? raw.reducedMotion : defaults.reducedMotion,
+    highContrastTelegraphs:
+      typeof raw.highContrastTelegraphs === 'boolean'
+        ? raw.highContrastTelegraphs
+        : defaults.highContrastTelegraphs,
+    hapticsEnabled:
+      typeof raw.hapticsEnabled === 'boolean' ? raw.hapticsEnabled : defaults.hapticsEnabled,
+    sfxVolume: clampUnitNumber(raw.sfxVolume, defaults.sfxVolume),
+    muted: typeof raw.muted === 'boolean' ? raw.muted : defaults.muted,
+    keybinds: {
+      attack: resolveBind('attack'),
+      defend: resolveBind('defend'),
+      special: resolveBind('special'),
+      ultimate: resolveBind('ultimate'),
+      backpack: resolveBind('backpack'),
+    },
+  };
+}
+
+export function loadUserSettings(storage?: StorageLike | null): UserSettings {
+  const store = storage === undefined ? resolveDefaultStorage() : storage;
+  if (!store) return createDefaultUserSettings();
+  try {
+    const raw = store.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return createDefaultUserSettings();
+    return parseUserSettings(JSON.parse(raw)) ?? createDefaultUserSettings();
+  } catch {
+    return createDefaultUserSettings();
+  }
+}
+
+export function saveUserSettings(
+  settings: UserSettings,
+  storage?: StorageLike | null,
+): boolean {
+  const store = storage === undefined ? resolveDefaultStorage() : storage;
+  if (!store) return false;
+  try {
+    store.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function exportSaveBundle(meta: MetaProfile, settings: UserSettings): string {
+  const bundle: SaveExportBundle = {
+    version: SAVE_EXPORT_VERSION,
+    exportedAtIso: new Date().toISOString(),
+    meta,
+    settings,
+  };
+  return JSON.stringify(bundle, null, 2);
+}
+
+export type SaveImportResult =
+  | { ok: true; meta: MetaProfile; settings: UserSettings }
+  | { ok: false; error: string };
+
+export function parseSaveExportBundle(jsonText: string): SaveImportResult {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    return { ok: false, error: 'Save data is empty.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'Invalid JSON syntax.' };
+  }
+
+  if (!isObjectRecord(parsed)) {
+    return { ok: false, error: 'Save payload must be a JSON object.' };
+  }
+  if (parsed.version !== SAVE_EXPORT_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported save version (expected v${SAVE_EXPORT_VERSION}).`,
+    };
+  }
+
+  const meta = parseMetaProfile(parsed.meta);
+  if (!meta) {
+    return { ok: false, error: 'Invalid or corrupted meta progression data.' };
+  }
+
+  const settings =
+    parsed.settings !== undefined
+      ? parseUserSettings(parsed.settings)
+      : createDefaultUserSettings();
+  if (!settings) {
+    return { ok: false, error: 'Invalid or corrupted user settings data.' };
+  }
+
+  return { ok: true, meta, settings };
 }

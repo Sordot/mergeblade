@@ -80,12 +80,14 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
 
     const expectedArmor = chestplate.stats.armor! + buckler.stats.armor!;
     expect(loadout.totalArmor).toBe(expectedArmor);
-    expect(loadout.maxHp).toBe(
+    const expectedBaseMaxHp =
       BASE_PLAYER_MAX_HP +
-        chestplate.stats.maxHp! +
-        buckler.stats.maxHp! +
-        expectedArmor * 2,
-    );
+      chestplate.stats.maxHp! +
+      buckler.stats.maxHp! +
+      expectedArmor * 2;
+    // 2 armor pieces trigger 2x Bastion (+10% Max HP)
+    expect(loadout.activeSetBonuses.some((s) => s.id === 'set_bastion_2')).toBe(true);
+    expect(loadout.maxHp).toBe(Math.round(expectedBaseMaxHp * 1.1));
     expect(loadout.armorMitigation).toBeGreaterThan(0);
     expect(loadout.armorMitigation).toBeLessThanOrEqual(0.6);
     expect(loadout.blockWindowBonusSec).toBeCloseTo(buckler.stats.blockWindow!, 3);
@@ -276,5 +278,53 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(after.attackDamage).toBeGreaterThan(before.attackDamage);
     expect(after.bonusDamage).toBe(7);
     expect(after.totalAttackDamage).toBeGreaterThan(before.totalAttackDamage);
+  });
+
+  it('derives Burn, Chill, Bleed, and Shock status chances from elemental relics and Epic/Legendary affixes', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'flm_1'), 0, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.frost_hook, 'rare', 'frs_1'), 0, 1, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'stm_1'), 2, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.reaper_hook, 'epic', 'bld_1', [
+      { type: 'burnChance', value: 0.2, label: '+Burn Chance' },
+    ]), 3, 3, 0);
+
+    const loadout = computePlayerLoadout(grid);
+    expect(loadout.statusProfile.burnChance).toBeGreaterThan(0.5);
+    expect(loadout.statusProfile.burnTickDamage).toBeGreaterThanOrEqual(3);
+    expect(loadout.statusProfile.chillChance).toBeGreaterThan(0.4);
+    expect(loadout.statusProfile.bleedChance).toBeGreaterThan(0.75);
+    expect(loadout.statusProfile.shockChance).toBeGreaterThan(0.4);
+  });
+
+  it('activates 2-Piece Set Bonuses (2x Flame faster Burn, 2x Bastion +10% HP) and supports Warhammer, Buckler, Chrono Prism & Titan Core', () => {
+    // 2x Flame speeds Burn tick interval by 20% (0.5s -> 0.4s)
+    let flameGrid = createEmptyGrid();
+    flameGrid = placeItem(flameGrid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'f1'), 0, 0, 0);
+    flameGrid = placeItem(flameGrid, createItemInstance(ITEMS_BY_ID.cinder_shard, 'common', 'f2'), 0, 1, 0);
+    const flameLoadout = computePlayerLoadout(flameGrid);
+    expect(flameLoadout.activeSetBonuses.some((s) => s.id === 'set_flame_2')).toBe(true);
+    expect(flameLoadout.statusProfile.burnTickIntervalSec).toBeCloseTo(0.4, 3);
+
+    // 2x Bastion (+10% Max HP) + Duelist Buckler (+0.06s Parry window & +15% Punish) + Iron Warhammer (0.46s swing)
+    let tankGrid = createEmptyGrid();
+    tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.iron_warhammer, 'common', 'ham'), 0, 0, 0);
+    tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.parry_buckler, 'common', 'bck'), 0, 1, 0);
+    const singleBastion = computePlayerLoadout(tankGrid);
+    expect(singleBastion.weaponArchetype).toBe('warhammer');
+    expect(singleBastion.attackCooldownSec).toBeCloseTo(0.46, 3);
+    expect(singleBastion.punishDamageMultiplier).toBeCloseTo(1.65, 3);
+    expect(singleBastion.activeSetBonuses.some((s) => s.id === 'set_bastion_2')).toBe(false);
+
+    // Add 2x2 Titan Core -> triggers 2x Bastion (+10% Max HP) and adjacent Weapon & Armor synergies
+    tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.titan_core, 'common', 'titan'), 0, 2, 0);
+    // Add Z-shape Chrono Prism adjacent below
+    tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.chrono_prism, 'common', 'chrono'), 2, 0, 0);
+    const fullLoadout = computePlayerLoadout(tankGrid);
+    expect(fullLoadout.activeSetBonuses.some((s) => s.id === 'set_bastion_2')).toBe(true);
+    expect(fullLoadout.maxHp).toBeGreaterThan(singleBastion.maxHp);
+    expect(fullLoadout.statusProfile.chillChance).toBeGreaterThan(0);
+    expect(fullLoadout.statusProfile.shockChance).toBeGreaterThan(0);
+    expect(fullLoadout.blockWindowBonusSec).toBeLessThanOrEqual(MAX_BLOCK_WINDOW_BONUS_SEC);
   });
 });

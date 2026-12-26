@@ -118,6 +118,7 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
       perfectParries: 11,
       perfectDodges: 9,
       legendariesForged: 1,
+      highestEndlessWave: 0,
     });
 
     // Clearing Ashen Wastes A0 unlocks Iron Citadel
@@ -125,16 +126,21 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
     expect(profile.ascensionKeys).toBe(2);
     expect(profile.unlockedBiomeIds).toEqual(['twilight_road', 'ashen_wastes', 'iron_citadel']);
 
-    // Partial abandoned run updates kills/parries without incrementing runsCompleted or keys
-    const afterPartial = recordPartialRunStats(profile, {
-      ...runSummary,
-      enemiesDefeated: 5,
-      perfectParries: 2,
-      perfectDodges: 1,
-      legendariesForged: 0,
-    });
+    // Partial abandoned run updates kills/parries and highestEndlessWave without incrementing keys
+    const afterPartial = recordPartialRunStats(
+      profile,
+      {
+        ...runSummary,
+        enemiesDefeated: 5,
+        perfectParries: 2,
+        perfectDodges: 1,
+        legendariesForged: 0,
+      },
+      11,
+    );
     expect(afterPartial.ascensionKeys).toBe(2);
     expect(afterPartial.lifetimeStats.runsCompleted).toBe(2);
     expect(afterPartial.lifetimeStats.totalKills).toBe(61);
+    expect(afterPartial.lifetimeStats.highestEndlessWave).toBe(11);
   });
 });

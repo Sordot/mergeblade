@@ -3,7 +3,7 @@ export const GRID_SIZE = 7 as const;
 export type CellOffset = readonly [row: number, col: number];
 export type ShapeCells = readonly CellOffset[];
 
-export type ShapeId = '1x1' | '1x2' | 'L' | 'T' | 'hook';
+export type ShapeId = '1x1' | '1x2' | 'L' | 'T' | 'hook' | 'Z' | '2x2';
 
 /** Clockwise rotation in degrees. */
 export type Rotation = 0 | 90 | 180 | 270;
@@ -40,7 +40,38 @@ export interface ItemStats {
   attackSpeed?: number;
 }
 
-export type BonusAffixType = 'critChance' | 'bonusDamage' | 'blockWindow' | 'dodgeWindow';
+export type BonusAffixType =
+  | 'critChance'
+  | 'bonusDamage'
+  | 'blockWindow'
+  | 'dodgeWindow'
+  | 'burnChance'
+  | 'chillChance'
+  | 'bleedChance'
+  | 'shockChance';
+
+export type StatusEffectType = 'burn' | 'chill' | 'bleed' | 'shock';
+
+export interface EnemyStatusState {
+  burnStacks: number;
+  burnRemainingSec: number;
+  burnTickAccumSec: number;
+  chillRemainingSec: number;
+  bleedStacks: number;
+  bleedRemainingSec: number;
+  shockStacks: number;
+  shockRemainingSec: number;
+}
+
+export interface PlayerStatusProfile {
+  burnChance: number;
+  burnTickDamage: number;
+  burnTickIntervalSec: number;
+  chillChance: number;
+  bleedChance: number;
+  bleedDamagePerStack: number;
+  shockChance: number;
+}
 
 export interface BonusAffix {
   type: BonusAffixType;
@@ -137,7 +168,7 @@ export interface CompanionSystemState {
   companions: CompanionRuntimeState[];
 }
 
-export type CompanionTriggerReason = 'interval' | 'telegraph';
+export type CompanionTriggerReason = 'interval' | 'telegraph' | 'parry';
 
 export interface AttackCompanionAction {
   type: 'attack';
@@ -197,12 +228,20 @@ export interface CombatSnapshot {
   enemyHp: number;
 }
 
-export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'unarmed';
+export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'warhammer' | 'unarmed';
 
 export interface SynergyLink {
   sourceId: string;
   targetId: string;
   label: string;
+}
+
+export interface SetBonusInfo {
+  id: string;
+  name: string;
+  family: string;
+  count: number;
+  description: string;
 }
 
 export interface PlayerCombatStats {
@@ -221,6 +260,8 @@ export interface PlayerCombatStats {
   weaponArchetype: WeaponVisualArchetype;
   weaponRarity: Rarity | null;
   activeSynergies: readonly SynergyLink[];
+  activeSetBonuses: readonly SetBonusInfo[];
+  statusProfile: PlayerStatusProfile;
 }
 
 export type DefenseType = 'block_only' | 'dodge_only';
@@ -321,7 +362,13 @@ export interface ActiveEnemy {
   openerMoveId?: string;
   isBoss: boolean;
   isEnraged: boolean;
+  /** True if this enemy archetype spawned with Armored Poise (refreshed on Boss Phase 2 Enrage). */
+  startsArmored: boolean;
   armorIntact: boolean;
+  /** Brief Phase 2 Enrage roar guard timer (0.5s) reducing burst damage during transition. */
+  enrageGuardRemainingSec: number;
+  /** Warhammer hits landed while armor is intact (cracks armor on hit #2). */
+  warhammerArmorHits: number;
   moves: readonly EnemyMove[];
   /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
   distance: number;
@@ -340,6 +387,8 @@ export interface ActiveEnemy {
   lastMoveId: string | null;
   /** Consecutive times `lastMoveId` was chosen. */
   consecutiveSameMoveCount: number;
+  /** Active elemental debuffs (burn, chill, bleed, shock). */
+  statuses: EnemyStatusState;
 }
 
 export type CombatStatus = 'fighting' | 'wave_outro' | 'wave_clear' | 'run_victory' | 'defeated';
@@ -407,8 +456,24 @@ export type CombatEvent =
       damage: number;
       crit: boolean;
       isPunish?: boolean;
-      source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion';
+      source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion' | 'status';
       remainingHp: number;
+    }
+  | {
+      type: 'status_applied';
+      enemyInstanceId: string;
+      status: StatusEffectType;
+      stacks: number;
+      durationSec: number;
+    }
+  | {
+      type: 'status_tick';
+      enemyInstanceId: string;
+      status: StatusEffectType;
+      damage: number;
+      stacks: number;
+      discharged?: boolean;
+      specialChargeGain?: number;
     }
   | {
       type: 'player_blocked';
@@ -452,7 +517,7 @@ export type CombatEvent =
       type: 'armor_cracked';
       enemyInstanceId: string;
       enemyName: string;
-      by: 'parry' | 'special' | 'ultimate';
+      by: 'parry' | 'special' | 'ultimate' | 'warhammer';
     }
   | {
       type: 'boss_enraged';
@@ -505,10 +570,12 @@ export interface WaveRewardRarityOdds {
 
 export interface WaveRewardOptions {
   idPrefix?: string;
-  /** Extra bonus items granted by Camp upgrades or Boss kills. */
+  /** Extra bonus items granted by Camp upgrades, Elite Ambushes, or Boss kills. */
   bonusItemCount?: number;
-  /** Guarantees at least one Rare or Epic drop (used for Wave 5 Boss victories). */
-  guaranteedMinRarity?: 'rare' | 'epic';
+  /** Extra guaranteed Relic drops (e.g., Daily Relic Surge mutator). */
+  bonusRelicCount?: number;
+  /** Guarantees at least one Uncommon, Rare, or Epic drop. */
+  guaranteedMinRarity?: 'uncommon' | 'rare' | 'epic';
   /** Additive rarity weight shift for Ascension levels. */
   rarityBoost?: number;
 }
@@ -555,6 +622,41 @@ export interface LifetimeStats {
   perfectParries: number;
   perfectDodges: number;
   legendariesForged: number;
+  highestEndlessWave: number;
+}
+
+export type DailyMutatorId = 'glass_cannon' | 'elemental_surge' | 'relic_surge' | 'iron_tempo';
+
+export interface DailyMutator {
+  id: DailyMutatorId;
+  name: string;
+  description: string;
+  playerDamageMultiplier: number;
+  enemyDamageMultiplier: number;
+  statusDamageMultiplier: number;
+  statusChanceMultiplier: number;
+  bonusRelicsPerWave: number;
+  enemyApproachMultiplier: number;
+}
+
+export interface DailyChallengeConfig {
+  dateKey: string;
+  seed: string;
+  biomeId: BiomeId;
+  ascensionLevel: number;
+  mutator: DailyMutator;
+}
+
+export interface DailyHistoryEntry {
+  dateKey: string;
+  biomeId: BiomeId;
+  ascensionLevel: number;
+  mutatorId: DailyMutatorId;
+  cleared: boolean;
+  wavesCleared: number;
+  perfectParries: number;
+  perfectDodges: number;
+  highestRarity: Rarity;
 }
 
 export interface MetaProfile {
@@ -565,6 +667,7 @@ export interface MetaProfile {
   campUpgrades: Record<CampUpgradeId, number>;
   hasSeenTutorial: boolean;
   lifetimeStats: LifetimeStats;
+  dailyHistory: Record<string, DailyHistoryEntry>;
 }
 
 export interface RunSummaryStats {
@@ -576,4 +679,24 @@ export interface RunSummaryStats {
   highestRarity: Rarity;
   ascensionKeysEarned: number;
   legendariesForged: number;
+}
+
+export type RoadChoiceKind = 'standard' | 'elite_ambush' | 'blood_shrine' | 'wandering_tinker';
+
+export interface RoadChoice {
+  id: string;
+  kind: RoadChoiceKind;
+  title: string;
+  subtitle: string;
+  riskLabel: string;
+  rewardLabel: string;
+  enemyHpMultiplier: number;
+  enemyDamageMultiplier: number;
+  startHpRatio: number;
+  bonusClearItems: number;
+  bonusClearMinRarity?: 'uncommon' | 'rare';
+  bonusClearScrap: number;
+  immediateScrap?: number;
+  immediateRareRelic?: boolean;
+  forgeSingleUseDiscountRatio?: number;
 }

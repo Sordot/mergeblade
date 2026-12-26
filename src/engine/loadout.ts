@@ -4,7 +4,9 @@ import type {
   GridState,
   PlacedItem,
   PlayerCombatStats,
+  PlayerStatusProfile,
   Rarity,
+  SetBonusInfo,
   SynergyLink,
   WeaponVisualArchetype,
 } from './types';
@@ -23,6 +25,8 @@ export const BASE_PUNISH_DAMAGE_MULTIPLIER = 1.5;
 export const MAX_PUNISH_DAMAGE_BONUS = 0.6;
 
 export const BASE_ATTACK_COOLDOWN_SEC = 0.35;
+export const WARHAMMER_ATTACK_COOLDOWN_SEC = 0.46;
+export const BUCKLE_PUNISH_BONUS = 0.15;
 export const MIN_ATTACK_COOLDOWN_SEC = 0.2;
 export const MAX_ARMOR_MITIGATION_RATIO = 0.6;
 export const ARMOR_HP_PER_POINT = 2;
@@ -36,13 +40,25 @@ export const FROST_RELIC_PUNISH_PER_NEIGHBOR = 0.15;
 export const STORM_RELIC_CRIT_PER_WEAPON = 0.06;
 export const ARMOR_SYNERGY_BONUS_RATIO = 0.15;
 export const BLOOD_RELIC_WEAPON_DMG_RATIO = 0.12;
+export const MAX_SYNERGY_WEAPON_DMG_PCT = 0.8;
+export const MAX_SYNERGY_ARMOR_HP_PCT = 0.75;
+
+export const MAX_STATUS_PROC_CHANCE = 0.85;
+export const BASE_BURN_TICK_INTERVAL_SEC = 0.5;
+export const BASE_BURN_TICK_DAMAGE = 3;
+export const BASE_BLEED_DAMAGE_PER_STACK = 6;
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
 function toWeaponVisualArchetype(archetype: string): WeaponVisualArchetype {
-  if (archetype === 'sword' || archetype === 'axe' || archetype === 'dagger') {
+  if (
+    archetype === 'sword' ||
+    archetype === 'axe' ||
+    archetype === 'dagger' ||
+    archetype === 'warhammer'
+  ) {
     return archetype;
   }
   return 'sword';
@@ -121,16 +137,54 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
   let punishDamageBonus = 0;
   let maxAttackSpeed = 1.0;
 
+  let burnChance = 0;
+  let burnTickDamage = 0;
+  let chillChance = 0;
+  let bleedChance = 0;
+  let bleedDamagePerStack = 0;
+  let shockChance = 0;
+
   for (const item of items) {
     const efficiency =
       item.category === 'relic' && item.shape.length === 1
         ? (relicEfficiencyById.get(item.instanceId) ?? 1.0)
         : 1.0;
+    const rarityTier = Math.max(0, getRarityIndex(item.rarity));
 
     if (item.category === 'weapon') {
       weapons.push(item);
+    } else if (item.category === 'armor') {
+      // Duelist Buckler grants +15% Punish damage
+      if (item.archetype === 'buckler') {
+        punishDamageBonus += BUCKLE_PUNISH_BONUS;
+      }
     } else if (item.category === 'relic') {
       bonusDamage += (item.stats.damage ?? 0) * efficiency;
+
+      // Elemental & polyomino relic status identities
+      switch (item.archetype) {
+        case 'flame_relic':
+          burnChance += 0.38 * efficiency;
+          burnTickDamage = Math.max(burnTickDamage, BASE_BURN_TICK_DAMAGE + rarityTier);
+          break;
+        case 'frost_relic':
+          chillChance += 0.42 + rarityTier * 0.05;
+          break;
+        case 'blood_relic':
+          bleedChance += 0.75 + rarityTier * 0.08;
+          bleedDamagePerStack = Math.max(
+            bleedDamagePerStack,
+            BASE_BLEED_DAMAGE_PER_STACK + rarityTier * 2,
+          );
+          break;
+        case 'storm_relic':
+          shockChance += 0.42 + rarityTier * 0.05;
+          break;
+        case 'chrono_prism':
+          chillChance += 0.28 + rarityTier * 0.04;
+          shockChance += 0.28 + rarityTier * 0.04;
+          break;
+      }
     }
 
     itemMaxHp += (item.stats.maxHp ?? 0) * efficiency;
@@ -156,6 +210,20 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
           break;
         case 'dodgeWindow':
           dodgeWindowBonusSec += affix.value;
+          break;
+        case 'burnChance':
+          burnChance += affix.value;
+          burnTickDamage = Math.max(burnTickDamage, BASE_BURN_TICK_DAMAGE);
+          break;
+        case 'chillChance':
+          chillChance += affix.value;
+          break;
+        case 'bleedChance':
+          bleedChance += affix.value;
+          bleedDamagePerStack = Math.max(bleedDamagePerStack, BASE_BLEED_DAMAGE_PER_STACK);
+          break;
+        case 'shockChance':
+          shockChance += affix.value;
           break;
       }
     }
@@ -277,22 +345,152 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
         }
         break;
       }
+
+      case 'chrono_prism': {
+        // Z-shape Chrono Prism: +0.15x Punish DMG & +4% Crit per adjacent Weapon or Armor
+        for (const neighbor of neighbors) {
+          if (neighbor.category === 'weapon' || neighbor.category === 'armor') {
+            punishDamageBonus += FROST_RELIC_PUNISH_PER_NEIGHBOR;
+            critChance += 0.04;
+            activeSynergies.push({
+              sourceId: item.instanceId,
+              targetId: neighbor.instanceId,
+              label: '+0.15x Punish & +4% Crit',
+            });
+          }
+        }
+        break;
+      }
+
+      case 'titan_core': {
+        // 2x2 Titan Core: +12% Weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor
+        for (const neighbor of neighbors) {
+          if (neighbor.category === 'weapon') {
+            synergyWeaponDamagePct += BLOOD_RELIC_WEAPON_DMG_RATIO;
+            activeSynergies.push({
+              sourceId: item.instanceId,
+              targetId: neighbor.instanceId,
+              label: '+12% Weapon DMG',
+            });
+          } else if (neighbor.category === 'armor') {
+            synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
+            activeSynergies.push({
+              sourceId: item.instanceId,
+              targetId: neighbor.instanceId,
+              label: '+15% Armor & HP',
+            });
+          }
+        }
+        break;
+      }
     }
   }
 
-  // Apply weapon synergy percentage bonus (scales off weaponDamageBonus when weapons are equipped)
-  if (synergyWeaponDamagePct > 0 && weaponDamageBonus > 0) {
-    bonusDamage += weaponDamageBonus * synergyWeaponDamagePct;
+  // Evaluate 2-Piece Archetype Set Bonuses (Slice 1.8)
+  const activeSetBonuses: SetBonusInfo[] = [];
+  let burnTickIntervalSec = BASE_BURN_TICK_INTERVAL_SEC;
+  let setMaxHpMultiplier = 1.0;
+
+  const flameCount = items.filter((i) => i.archetype === 'flame_relic').length;
+  const frostCount = items.filter(
+    (i) => i.archetype === 'frost_relic' || i.archetype === 'chrono_prism',
+  ).length;
+  const stormCount = items.filter(
+    (i) => i.archetype === 'storm_relic' || i.archetype === 'chrono_prism',
+  ).length;
+  const bloodCount = items.filter((i) => i.archetype === 'blood_relic').length;
+  const bastionCount = items.filter(
+    (i) =>
+      i.category === 'armor' ||
+      i.archetype === 'bastion_relic' ||
+      i.archetype === 'titan_core',
+  ).length;
+  const vanguardCount = weapons.length;
+
+  if (flameCount >= 2) {
+    burnTickIntervalSec = round3(BASE_BURN_TICK_INTERVAL_SEC * 0.8);
+    activeSetBonuses.push({
+      id: 'set_flame_2',
+      name: '2× Flame',
+      family: 'flame',
+      count: flameCount,
+      description: 'Burn ticks 20% faster (0.40s)',
+    });
   }
 
-  // Apply armor & HP synergy percentage bonus
-  const effectiveArmor = Math.round(totalArmor * (1 + synergyArmorHpPct));
-  const effectiveItemMaxHp = Math.round(itemMaxHp * (1 + synergyArmorHpPct));
+  if (frostCount >= 2) {
+    punishDamageBonus += 0.15;
+    activeSetBonuses.push({
+      id: 'set_frost_2',
+      name: '2× Frost',
+      family: 'frost',
+      count: frostCount,
+      description: '+0.15x Punish Multiplier',
+    });
+  }
+
+  if (stormCount >= 2) {
+    critChance += 0.08;
+    shockChance += 0.1;
+    activeSetBonuses.push({
+      id: 'set_storm_2',
+      name: '2× Storm',
+      family: 'storm',
+      count: stormCount,
+      description: '+8% Crit & +10% Shock',
+    });
+  }
+
+  if (bloodCount >= 2) {
+    bleedDamagePerStack = Math.max(BASE_BLEED_DAMAGE_PER_STACK, bleedDamagePerStack) + 3;
+    critChance += 0.06;
+    activeSetBonuses.push({
+      id: 'set_blood_2',
+      name: '2× Blood',
+      family: 'blood',
+      count: bloodCount,
+      description: '+3 Bleed DMG & +6% Crit',
+    });
+  }
+
+  if (bastionCount >= 2) {
+    setMaxHpMultiplier = 1.1;
+    activeSetBonuses.push({
+      id: 'set_bastion_2',
+      name: '2× Bastion',
+      family: 'bastion',
+      count: bastionCount,
+      description: '+10% Max HP',
+    });
+  }
+
+  if (vanguardCount >= 2) {
+    synergyWeaponDamagePct += 0.08;
+    activeSetBonuses.push({
+      id: 'set_vanguard_2',
+      name: '2× Vanguard',
+      family: 'vanguard',
+      count: vanguardCount,
+      description: '+8% Weapon ATK',
+    });
+  }
+
+  // Apply capped weapon synergy percentage bonus (scales off weaponDamageBonus when weapons are equipped)
+  const clampedWeaponSynergyPct = Math.min(MAX_SYNERGY_WEAPON_DMG_PCT, synergyWeaponDamagePct);
+  if (clampedWeaponSynergyPct > 0 && weaponDamageBonus > 0) {
+    bonusDamage += weaponDamageBonus * clampedWeaponSynergyPct;
+  }
+
+  // Apply capped armor & HP synergy percentage bonus
+  const clampedArmorSynergyPct = Math.min(MAX_SYNERGY_ARMOR_HP_PCT, synergyArmorHpPct);
+  const effectiveArmor = Math.round(totalArmor * (1 + clampedArmorSynergyPct));
+  const effectiveItemMaxHp = Math.round(itemMaxHp * (1 + clampedArmorSynergyPct));
 
   const roundedBonusDamage = Math.round(bonusDamage);
   const totalAttackDamage = attackDamage + roundedBonusDamage;
 
-  const maxHp = BASE_PLAYER_MAX_HP + effectiveItemMaxHp + effectiveArmor * ARMOR_HP_PER_POINT;
+  const baseMaxHp = BASE_PLAYER_MAX_HP + effectiveItemMaxHp + effectiveArmor * ARMOR_HP_PER_POINT;
+  const maxHp = Math.round(baseMaxHp * setMaxHpMultiplier);
   const armorMitigation =
     effectiveArmor > 0
       ? round3(Math.min(MAX_ARMOR_MITIGATION_RATIO, effectiveArmor / (effectiveArmor + 60)))
@@ -316,11 +514,24 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
     : 'unarmed';
   const weaponRarity: Rarity | null = primaryWeapon ? primaryWeapon.rarity : null;
 
+  const baseCooldown =
+    weaponArchetype === 'warhammer' ? WARHAMMER_ATTACK_COOLDOWN_SEC : BASE_ATTACK_COOLDOWN_SEC;
   const speedFactor = weaponArchetype === 'axe' ? 0.9 : weaponArchetype === 'dagger' ? 1.15 : 1.0;
   const effectiveSpeed = Math.max(0.75, Math.min(1.8, maxAttackSpeed * speedFactor));
   const attackCooldownSec = round3(
-    Math.max(MIN_ATTACK_COOLDOWN_SEC, BASE_ATTACK_COOLDOWN_SEC / effectiveSpeed),
+    Math.max(MIN_ATTACK_COOLDOWN_SEC, baseCooldown / effectiveSpeed),
   );
+
+  const statusProfile: PlayerStatusProfile = {
+    burnChance: round3(Math.min(MAX_STATUS_PROC_CHANCE, Math.max(0, burnChance))),
+    burnTickDamage: burnChance > 0 ? Math.max(BASE_BURN_TICK_DAMAGE, burnTickDamage) : 0,
+    burnTickIntervalSec,
+    chillChance: round3(Math.min(MAX_STATUS_PROC_CHANCE, Math.max(0, chillChance))),
+    bleedChance: round3(Math.min(1, Math.max(0, bleedChance))),
+    bleedDamagePerStack:
+      bleedChance > 0 ? Math.max(BASE_BLEED_DAMAGE_PER_STACK, bleedDamagePerStack) : 0,
+    shockChance: round3(Math.min(MAX_STATUS_PROC_CHANCE, Math.max(0, shockChance))),
+  };
 
   return {
     attackDamage,
@@ -338,5 +549,7 @@ export function computePlayerLoadout(grid: GridState): PlayerCombatStats {
     weaponArchetype,
     weaponRarity,
     activeSynergies,
+    activeSetBonuses,
+    statusProfile,
   };
 }

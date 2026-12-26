@@ -1,6 +1,7 @@
 import { spriteAtlas, type EnemySpriteTag } from '../assets/sprites';
 import type {
   ActiveEnemy,
+  BiomeId,
   BiomePalette,
   CombatEvent,
   CombatState,
@@ -8,6 +9,21 @@ import type {
   Rarity,
   WeaponVisualArchetype,
 } from '../engine';
+
+export interface CanvasRenderOptions {
+  biomeId?: BiomeId;
+  reducedMotion?: boolean;
+  highContrastTelegraphs?: boolean;
+}
+
+interface AmbientParticle {
+  xNorm: number;
+  yNorm: number;
+  vxNorm: number;
+  vyNorm: number;
+  size: number;
+  phase: number;
+}
 
 const DEFAULT_BIOME_PALETTE: BiomePalette = {
   skyTop: '#070b16',
@@ -92,10 +108,24 @@ export class CombatCanvasRenderer {
   private enemyFlashRemainingSec = 0;
   private bobClock = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
+  private weaponAnimPunish = false;
   private screenFlash: ScreenFlashState | null = null;
   private dyingEnemy: DyingEnemyVfx | null = null;
   private floatingTexts: FloatingText[] = [];
   private particles: HitParticle[] = [];
+  private readonly ambientParticles: AmbientParticle[] = Array.from({ length: 26 }, (_, i) => {
+    const seed = (i * 9301 + 49297) % 233280;
+    const r1 = seed / 233280;
+    const r2 = ((seed * 7 + 131) % 233280) / 233280;
+    return {
+      xNorm: r1,
+      yNorm: 0.14 + r2 * 0.72,
+      vxNorm: (r1 - 0.5) * 0.045,
+      vyNorm: -0.025 - r2 * 0.05,
+      size: 1.4 + (i % 3) * 0.85,
+      phase: i * 0.73,
+    };
+  });
 
   public resetVfx(): void {
     this.hitstopRemainingSec = 0;
@@ -122,6 +152,7 @@ export class CombatCanvasRenderer {
           const animDuration =
             event.kind === 'ultimate' ? 0.36 : event.kind === 'special' ? 0.28 : 0.2;
           this.weaponAnim = { kind: event.kind, elapsed: 0, duration: animDuration };
+          this.weaponAnimPunish = Boolean(event.isPunish);
 
           if (event.hit) {
             this.enemyFlashRemainingSec = 0.11;
@@ -299,6 +330,24 @@ export class CombatCanvasRenderer {
           break;
         }
 
+        case 'status_tick': {
+          const jitterX = (Math.random() - 0.5) * 0.16;
+          if (event.status === 'burn') {
+            this.spawnBurst(0.5, 0.45, '#fb923c', 5);
+            this.spawnText(`🔥 -${event.damage}`, 0.56 + jitterX, 0.43, '#fb923c', 0.92);
+          } else if (event.status === 'bleed') {
+            this.spawnBurst(0.5, 0.48, '#f43f5e', 7);
+            this.spawnText(`🩸 -${event.damage}`, 0.44 + jitterX, 0.46, '#fb7185', 1.0);
+          } else if (event.status === 'shock') {
+            this.triggerHitstop(0.036);
+            this.triggerShake(4.8, 0.16);
+            this.spawnBurst(0.5, 0.44, '#38bdf8', 14);
+            this.spawnBurst(0.5, 0.44, '#fde047', 10);
+            this.spawnText(`⚡ SHOCK -${event.damage}!`, 0.5, 0.36, '#7dd3fc', 1.18);
+          }
+          break;
+        }
+
         case 'wave_outro_start': {
           this.triggerHitstop(0.085);
           this.outroSlowMoRemainingSec = 0.42;
@@ -394,7 +443,23 @@ export class CombatCanvasRenderer {
       this.weaponAnim.elapsed += vfxDt;
       if (this.weaponAnim.elapsed >= this.weaponAnim.duration) {
         this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
+        this.weaponAnimPunish = false;
       }
+    }
+
+    // Advance ambient biome weather particle pool in-place (zero GC pressure)
+    for (const ap of this.ambientParticles) {
+      ap.xNorm += ap.vxNorm * vfxDt;
+      ap.yNorm += ap.vyNorm * vfxDt;
+      ap.phase += vfxDt * 3.1;
+      if (ap.yNorm < 0.08) {
+        ap.yNorm = 0.88;
+        ap.xNorm = (ap.xNorm + 0.37) % 1;
+      } else if (ap.yNorm > 0.92) {
+        ap.yNorm = 0.12;
+      }
+      if (ap.xNorm < 0) ap.xNorm += 1;
+      if (ap.xNorm > 1) ap.xNorm -= 1;
     }
 
     if (this.screenFlash) {
@@ -437,12 +502,16 @@ export class CombatCanvasRenderer {
     combat: CombatState,
     isPaused: boolean,
     biomePalette?: BiomePalette,
+    options?: CanvasRenderOptions,
   ): void {
     const cssW = canvas.clientWidth;
     const cssH = canvas.clientHeight;
     if (cssW <= 0 || cssH <= 0) return;
 
     const palette = biomePalette ?? DEFAULT_BIOME_PALETTE;
+    const biomeId: BiomeId = options?.biomeId ?? 'twilight_road';
+    const reducedMotion = Boolean(options?.reducedMotion);
+    const highContrast = Boolean(options?.highContrastTelegraphs);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const backingW = Math.round(cssW * dpr);
     const backingH = Math.round(cssH * dpr);
@@ -462,15 +531,18 @@ export class CombatCanvasRenderer {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Apply decaying camera screen shake
-    const { shakeX, shakeY } = this.computeShakeOffset();
+    // Apply decaying camera screen shake (scaled down cleanly when reducedMotion is enabled)
+    const { shakeX, shakeY } = this.computeShakeOffset(reducedMotion);
     ctx.translate(shakeX, shakeY);
 
-    // 1. Sky, moon & distant mountain horizon
-    this.drawSkyAndHorizon(ctx, cssW, cssH, palette);
+    // 1. Sky, moon, distant horizon & 0.35x parallax silhouettes
+    this.drawSkyAndHorizon(ctx, cssW, cssH, palette, biomeId, combat.roadScrollDistance);
 
     // 2. First-person perspective road with scrolling dashes & roadside pillars
     this.drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette);
+
+    // 2b. Ambient biome weather particles (fireflies / rising embers / citadel sparks)
+    this.drawBiomeWeather(ctx, cssW, cssH, biomeId, palette, reducedMotion);
 
     // 3. Dying enemy knockback/collapse sprite (during brief post-KO fade)
     if (this.dyingEnemy) {
@@ -486,15 +558,17 @@ export class CombatCanvasRenderer {
         combat.enemy,
         combat.player.punishWindowRemainingSec > 0,
         combat.loadout.punishDamageMultiplier,
+        reducedMotion,
+        highContrast,
       );
 
       // 4. High-contrast Block-Only / Dodge-Only telegraph emblems, rings & move label
       if (combat.enemy.phase === 'telegraph') {
-        this.drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy);
+        this.drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, highContrast);
       }
     }
 
-    // 5. First-person foreground weapon rig
+    // 5. First-person foreground weapon rig & tapered slash trail
     this.drawWeaponViewmodel(
       ctx,
       cssW,
@@ -508,7 +582,7 @@ export class CombatCanvasRenderer {
     // 6. Particles, floating combat text & edge/vignette flashes
     this.drawParticles(ctx, cssW, cssH);
     this.drawFloatingTexts(ctx, cssW, cssH);
-    this.drawScreenFlash(ctx, cssW, cssH);
+    this.drawScreenFlash(ctx, cssW, cssH, reducedMotion);
 
     // 7. Bold celebratory WAVE CLEAR! outro banner during the 1.2s outro beat
     if (combat.status === 'wave_outro') {
@@ -536,13 +610,14 @@ export class CombatCanvasRenderer {
     }
   }
 
-  private computeShakeOffset(): { shakeX: number; shakeY: number } {
+  private computeShakeOffset(reducedMotion: boolean): { shakeX: number; shakeY: number } {
     if (this.shakeDuration <= 0 || this.shakeMagnitude <= 0) {
       return { shakeX: 0, shakeY: 0 };
     }
     const t = Math.min(1, this.shakeElapsed / this.shakeDuration);
     const decay = (1 - t) * (1 - t);
-    const amp = this.shakeMagnitude * decay;
+    const motionScale = reducedMotion ? 0.25 : 1;
+    const amp = this.shakeMagnitude * decay * motionScale;
     return {
       shakeX: Math.sin(this.shakeElapsed * 68) * amp,
       shakeY: Math.cos(this.shakeElapsed * 53) * amp * 0.75,
@@ -599,6 +674,8 @@ export class CombatCanvasRenderer {
     w: number,
     h: number,
     palette: BiomePalette,
+    biomeId: BiomeId,
+    scrollDistance: number,
   ): void {
     const horizonY = h * 0.36;
     const refScale = this.getRefScale(h);
@@ -650,6 +727,47 @@ export class CombatCanvasRenderer {
     ctx.closePath();
     ctx.fill();
 
+    // 0.35x parallax midground biome silhouettes (treeline / volcanic spires / citadel buttresses)
+    const parallaxPhase = (scrollDistance * 0.35) % 1;
+    ctx.save();
+    ctx.fillStyle = palette.groundBottom;
+    ctx.globalAlpha = 0.72;
+    const silhouetteCount = 6;
+    for (let i = 0; i < silhouetteCount; i++) {
+      const slot = (i + parallaxPhase) / silhouetteCount;
+      const spread = (0.14 + slot * 0.42) * w;
+      const hFrac = 0.03 + slot * 0.055;
+      const silH = h * hFrac;
+      const silW = (10 + slot * 26) * refScale;
+
+      for (const dir of [-1, 1]) {
+        const sx = cx + dir * spread;
+        ctx.beginPath();
+        if (biomeId === 'iron_citadel') {
+          // Pointed citadel tower spires
+          ctx.moveTo(sx - silW * 0.45, horizonY);
+          ctx.lineTo(sx - silW * 0.45, horizonY - silH * 0.72);
+          ctx.lineTo(sx, horizonY - silH * 1.15);
+          ctx.lineTo(sx + silW * 0.45, horizonY - silH * 0.72);
+          ctx.lineTo(sx + silW * 0.45, horizonY);
+        } else if (biomeId === 'ashen_wastes') {
+          // Jagged basalt crags
+          ctx.moveTo(sx - silW * 0.6, horizonY);
+          ctx.lineTo(sx - silW * 0.15, horizonY - silH * 1.1);
+          ctx.lineTo(sx + silW * 0.25, horizonY - silH * 0.65);
+          ctx.lineTo(sx + silW * 0.6, horizonY);
+        } else {
+          // Pine & ruin treeline
+          ctx.moveTo(sx - silW * 0.5, horizonY);
+          ctx.lineTo(sx, horizonY - silH);
+          ctx.lineTo(sx + silW * 0.5, horizonY);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
     // Ground plane
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
     groundGrad.addColorStop(0, palette.groundTop);
@@ -657,6 +775,41 @@ export class CombatCanvasRenderer {
     groundGrad.addColorStop(1, palette.groundBottom);
     ctx.fillStyle = groundGrad;
     ctx.fillRect(-16, horizonY, w + 32, h - horizonY + 20);
+  }
+
+  private drawBiomeWeather(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    biomeId: BiomeId,
+    palette: BiomePalette,
+    reducedMotion: boolean,
+  ): void {
+    const refScale = this.getRefScale(h);
+    const count = reducedMotion ? 8 : this.ambientParticles.length;
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const p = this.ambientParticles[i];
+      const sway = Math.sin(p.phase) * (biomeId === 'twilight_road' ? 14 : 6) * refScale;
+      const px = p.xNorm * w + sway;
+      const py = p.yNorm * h;
+      const twinkle = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
+
+      ctx.globalAlpha = reducedMotion ? twinkle * 0.5 : twinkle;
+      if (biomeId === 'ashen_wastes') {
+        ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+        ctx.fillRect(px, py, p.size * 1.3 * refScale, p.size * 1.8 * refScale);
+      } else if (biomeId === 'iron_citadel') {
+        ctx.fillStyle = i % 2 === 0 ? '#d8b4fe' : '#94a3b8';
+        ctx.fillRect(px, py, p.size * 0.9 * refScale, p.size * 2.4 * refScale);
+      } else {
+        ctx.fillStyle = i % 3 === 0 ? '#7dd3fc' : palette.accentColor;
+        ctx.beginPath();
+        ctx.arc(px, py, p.size * refScale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   private drawPerspectiveRoad(
@@ -794,6 +947,8 @@ export class CombatCanvasRenderer {
     enemy: ActiveEnemy,
     isPunishActive: boolean,
     punishMultiplier: number,
+    reducedMotion: boolean,
+    highContrast: boolean,
   ): void {
     const { x, footY, scale } = this.getEnemyScreenAnchor(w, h, enemy.distance);
     const refScale = this.getRefScale(h);
@@ -904,6 +1059,26 @@ export class CombatCanvasRenderer {
         spriteDrawSize,
         spriteDrawSize,
       );
+
+      // Brief 1–2 frame high-contrast hit-flash overlay on damaged enemy sprites (no shadowBlur)
+      if (flash && this.enemyFlashRemainingSec > 0.04) {
+        const flashAlpha = (reducedMotion ? 0.25 : 0.62) * (this.enemyFlashRemainingSec / 0.11);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(0.7, flashAlpha);
+        ctx.drawImage(
+          enemySprite.image,
+          rect.x,
+          rect.y,
+          rect.w,
+          rect.h,
+          -spriteDrawSize * 0.5 + feintJitterX,
+          -spriteDrawSize + 10,
+          spriteDrawSize,
+          spriteDrawSize,
+        );
+        ctx.restore();
+      }
     } else {
       // Graceful procedural silhouette fallback while sprites preload
       switch (enemy.archetype) {
@@ -925,6 +1100,9 @@ export class CombatCanvasRenderer {
     }
 
     ctx.restore();
+
+    // Subtle status-effect micro-particles orbiting/rising around afflicted enemies
+    this.drawEnemyStatusMicroParticles(ctx, ex, ey, scale, enemy, reducedMotion);
 
     // Overhead enemy nameplate & HP bar
     const barW = Math.max(enemy.isBoss ? 108 : 66, (enemy.isBoss ? 168 : 124) * scale);
@@ -963,6 +1141,68 @@ export class CombatCanvasRenderer {
         : '';
     ctx.fillText(`${enemy.name}${statusSuffix}`, ex, barY - 6);
 
+    // Compact elemental status pills directly beneath enemy HP bar
+    const statusPills: { text: string; bg: string; border: string; fg: string }[] = [];
+    if (enemy.statuses.burnStacks > 0) {
+      statusPills.push({
+        text: highContrast ? `BRN${enemy.statuses.burnStacks}` : `🔥${enemy.statuses.burnStacks}`,
+        bg: 'rgba(154, 52, 18, 0.94)',
+        border: '#fb923c',
+        fg: '#fed7aa',
+      });
+    }
+    if (enemy.statuses.chillRemainingSec > 0) {
+      statusPills.push({
+        text: highContrast ? 'CHL' : '❄️',
+        bg: 'rgba(14, 116, 144, 0.94)',
+        border: '#67e8f9',
+        fg: '#cffafe',
+      });
+    }
+    if (enemy.statuses.bleedStacks > 0) {
+      statusPills.push({
+        text: highContrast ? `BLD${enemy.statuses.bleedStacks}` : `🩸${enemy.statuses.bleedStacks}`,
+        bg: 'rgba(136, 19, 55, 0.94)',
+        border: '#fb7185',
+        fg: '#fecdd3',
+      });
+    }
+    if (enemy.statuses.shockStacks > 0) {
+      statusPills.push({
+        text: highContrast ? `SHK${enemy.statuses.shockStacks}` : `⚡${enemy.statuses.shockStacks}`,
+        bg: 'rgba(30, 58, 138, 0.94)',
+        border: '#fde047',
+        fg: '#fef08a',
+      });
+    }
+
+    if (statusPills.length > 0) {
+      const pillH = Math.max(14, Math.round(16 * refScale));
+      const pillW = Math.max(highContrast ? 34 : 26, Math.round((highContrast ? 38 : 30) * refScale));
+      const gap = 4 * refScale;
+      const totalW = statusPills.length * pillW + (statusPills.length - 1) * gap;
+      let cursorX = ex - totalW * 0.5;
+      const pillY = barY + barH + 5;
+
+      ctx.save();
+      ctx.font = `800 ${Math.max(9, Math.round(10 * refScale))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const pill of statusPills) {
+        ctx.fillStyle = pill.bg;
+        ctx.strokeStyle = pill.border;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(cursorX, pillY, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = pill.fg;
+        ctx.fillText(pill.text, cursorX + pillW * 0.5, pillY + pillH * 0.5);
+        cursorX += pillW + gap;
+      }
+      ctx.restore();
+    }
+
     // Crisp PUNISH pill above enemy HP bar during Perfect Parry window (lightweight multi-stroke glow)
     if (isPunishActive) {
       const pillW = 104 * refScale;
@@ -992,6 +1232,78 @@ export class CombatCanvasRenderer {
       ctx.fillText(`PUNISH x${punishMultiplier.toFixed(2)}!`, ex, pillY + pillH * 0.5);
       ctx.restore();
     }
+  }
+
+  private drawEnemyStatusMicroParticles(
+    ctx: CanvasRenderingContext2D,
+    ex: number,
+    ey: number,
+    scale: number,
+    enemy: ActiveEnemy,
+    reducedMotion: boolean,
+  ): void {
+    const { burnStacks, chillRemainingSec, bleedStacks, shockStacks } = enemy.statuses;
+    if (burnStacks <= 0 && chillRemainingSec <= 0 && bleedStacks <= 0 && shockStacks <= 0) {
+      return;
+    }
+
+    const t = this.bobClock;
+    ctx.save();
+
+    if (burnStacks > 0) {
+      const n = reducedMotion ? 2 : Math.min(6, 2 + burnStacks);
+      for (let i = 0; i < n; i++) {
+        const phase = (t * 0.55 + i * 0.37) % 1;
+        const px = ex + Math.sin(t * 2.1 + i * 2.3) * 32 * scale;
+        const py = ey - (18 + phase * 94) * scale;
+        ctx.globalAlpha = (1 - phase) * 0.85;
+        ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+        ctx.fillRect(px, py, 3 * scale, 3 * scale);
+      }
+    }
+
+    if (chillRemainingSec > 0) {
+      const n = reducedMotion ? 2 : 4;
+      for (let i = 0; i < n; i++) {
+        const ang = t * 0.7 + i * 1.57;
+        const px = ex + Math.cos(ang) * 42 * scale;
+        const py = ey - (52 + Math.sin(ang * 1.5) * 26) * scale;
+        ctx.globalAlpha = 0.65;
+        ctx.fillStyle = '#a5f3fc';
+        ctx.fillRect(px - 2 * scale, py - 2 * scale, 4 * scale, 4 * scale);
+      }
+    }
+
+    if (bleedStacks > 0) {
+      const n = reducedMotion ? 2 : Math.min(5, 1 + bleedStacks);
+      for (let i = 0; i < n; i++) {
+        const phase = (t * 0.65 + i * 0.43) % 1;
+        const px = ex + Math.cos(i * 1.9) * 28 * scale;
+        const py = ey - (78 - phase * 68) * scale;
+        ctx.globalAlpha = (1 - phase) * 0.85;
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(px, py, 2.5 * scale, 4.5 * scale);
+      }
+    }
+
+    if (shockStacks > 0) {
+      const n = reducedMotion ? 1 : Math.min(3, shockStacks);
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+      ctx.globalAlpha = 0.82;
+      for (let i = 0; i < n; i++) {
+        const baseAng = t * 2.4 + i * 2.1;
+        const sx = ex + Math.cos(baseAng) * 34 * scale;
+        const sy = ey - (58 + Math.sin(baseAng) * 28) * scale;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 7 * scale, sy - 6 * scale);
+        ctx.lineTo(sx + 3 * scale, sy - 13 * scale);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
   }
 
   private drawDyingEnemySprite(
@@ -1267,6 +1579,7 @@ export class CombatCanvasRenderer {
     w: number,
     h: number,
     enemy: ActiveEnemy,
+    highContrast: boolean,
   ): void {
     const { x, footY, scale } = this.getEnemyScreenAnchor(w, h, enemy.distance);
     const refScale = this.getRefScale(h);
@@ -1314,7 +1627,8 @@ export class CombatCanvasRenderer {
       ctx.stroke();
     }
     ctx.strokeStyle = isFeinting && feintPulse > 0.55 ? '#fef08a' : ringColor;
-    ctx.lineWidth = (isFeinting ? 5.0 : isBlockOnly ? 4.6 : 4.2) * refScale;
+    ctx.lineWidth =
+      (highContrast ? 1.35 : 1) * (isFeinting ? 5.0 : isBlockOnly ? 4.6 : 4.2) * refScale;
     if (!isBlockOnly) {
       ctx.setLineDash([10 * refScale, 6 * refScale]);
     }
@@ -1340,9 +1654,15 @@ export class CombatCanvasRenderer {
       this.drawShatteredShieldEmblem(ctx, drawX, centerY, refScale * 1.08);
     }
 
-    // Crisp explicit instruction badge
-    const badgeLabel = isBlockOnly ? 'BLOCK ONLY • HOLD' : 'DODGE ONLY • LATE TAP';
-    const badgeW = (isBlockOnly ? 148 : 168) * refScale;
+    // Crisp explicit instruction badge (colorblind/high-contrast adds geometric ■ HOLD vs ▲ TAP markers)
+    const badgeLabel = highContrast
+      ? isBlockOnly
+        ? '■ BLOCK • HOLD'
+        : '▲ DODGE • LATE TAP'
+      : isBlockOnly
+        ? 'BLOCK ONLY • HOLD'
+        : 'DODGE ONLY • LATE TAP';
+    const badgeW = (isBlockOnly ? 152 : 172) * refScale;
     const badgeH = 24 * refScale;
     const badgeX = drawX - badgeW * 0.5;
     const badgeY = centerY + targetRadius + 12 * refScale;
@@ -1420,8 +1740,9 @@ export class CombatCanvasRenderer {
       offsetY -= swing * 48 * reach * refScale;
       angle = -0.22 - swing * 1.35;
       slashArcAlpha = (1 - t) * 0.85;
-      slashArcColor =
-        this.weaponAnim.kind === 'ultimate'
+      slashArcColor = this.weaponAnimPunish
+        ? '#fde047'
+        : this.weaponAnim.kind === 'ultimate'
           ? '#fde047'
           : this.weaponAnim.kind === 'special'
             ? '#60a5fa'
@@ -1439,15 +1760,36 @@ export class CombatCanvasRenderer {
       angle = 0.25 * weave;
     }
 
-    // Draw crescent slash arc on attack swings (height-scaled for widescreen parity)
+    // Draw crisp tapered multi-stroke weapon slash trail (gold on Punish hits, zero shadowBlur)
     if (slashArcAlpha > 0.02) {
+      const arcR = Math.min(w * 0.3, h * 0.2);
+      const startAngle = Math.PI * (0.92 + t * 0.14);
+      const endAngle = Math.PI * (1.78 - (1 - t) * 0.18);
+      const baseW = (this.weaponAnim.kind === 'ultimate' ? 12 : this.weaponAnimPunish ? 9 : 6.5) * refScale;
+
       ctx.save();
-      ctx.strokeStyle = slashArcColor;
-      ctx.globalAlpha = slashArcAlpha;
-      ctx.lineWidth = (this.weaponAnim.kind === 'ultimate' ? 10 : 6) * refScale;
       ctx.lineCap = 'round';
+      // Wide translucent outer sweep
+      ctx.strokeStyle = slashArcColor;
+      ctx.globalAlpha = slashArcAlpha * 0.36;
+      ctx.lineWidth = baseW * 2.1;
       ctx.beginPath();
-      ctx.arc(cx, h * 0.52, Math.min(w * 0.3, h * 0.2), Math.PI * 0.95, Math.PI * 1.75);
+      ctx.arc(cx, h * 0.52, arcR, startAngle, endAngle);
+      ctx.stroke();
+
+      // Crisp inner ribbon
+      ctx.globalAlpha = slashArcAlpha * 0.9;
+      ctx.lineWidth = baseW;
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.52, arcR, startAngle + 0.06, endAngle);
+      ctx.stroke();
+
+      // Bright razor leading edge
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = slashArcAlpha * 0.85;
+      ctx.lineWidth = Math.max(1.6, baseW * 0.35);
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.52, arcR + baseW * 0.22, startAngle + 0.14, endAngle);
       ctx.stroke();
       ctx.restore();
     }
@@ -1547,6 +1889,26 @@ export class CombatCanvasRenderer {
         ctx.fillRect(-14, -3, 28, 6);
         ctx.fillStyle = '#1e293b';
         ctx.fillRect(-4, 3, 8, 22);
+        break;
+      }
+
+      case 'warhammer': {
+        // Heavy steel-bound haft
+        ctx.fillStyle = '#5c3a24';
+        ctx.fillRect(-6, -104, 12, 130);
+
+        // Massive double-faced iron hammerhead
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.roundRect(-34, -124, 68, 30, 5);
+        ctx.fill();
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Gold center collar
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(-8, -126, 16, 34);
         break;
       }
 
@@ -1689,10 +2051,15 @@ export class CombatCanvasRenderer {
     ctx.restore();
   }
 
-  private drawScreenFlash(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  private drawScreenFlash(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    reducedMotion: boolean,
+  ): void {
     if (!this.screenFlash) return;
     const progress = Math.min(1, this.screenFlash.elapsed / this.screenFlash.duration);
-    const alpha = this.screenFlash.maxAlpha * (1 - progress);
+    const alpha = this.screenFlash.maxAlpha * (1 - progress) * (reducedMotion ? 0.35 : 1);
     if (alpha <= 0.01) return;
 
     ctx.save();

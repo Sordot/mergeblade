@@ -4,11 +4,18 @@ import { ENEMIES_BY_ID, getWaveEnemyDefinitions } from '../../data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID } from '../../data/items';
 import {
   ARMORED_NORMAL_ATTACK_MULTIPLIER,
+  BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER,
+  BOSS_ENRAGE_GUARD_DURATION_SEC,
   BOSS_ENRAGE_TELEGRAPH_MULTIPLIER,
+  BURN_DURATION_SEC,
+  CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER,
   CLEAN_DODGE_POST_COOLDOWN_SEC,
   COMPANION_ATTACK_MAX_DISTANCE,
+  COMPANION_PUNISH_DAMAGE_MULTIPLIER,
+  DEFEND_COMPANION_PARRY_SHIELD_BASE,
   DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
   GUARD_CRUSH_STAGGER_SEC,
+  HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
   INTER_SPAWN_DELAY_SEC,
   MAX_COMBAT_DT_SEC,
   NORMAL_BLOCK_MITIGATION_RATIO,
@@ -16,6 +23,8 @@ import {
   PRIMARY_ATTACK_COMMIT_SEC,
   PUNISH_DAMAGE_MULTIPLIER,
   PUNISH_WINDOW_DURATION_SEC,
+  SHOCK_DISCHARGE_ATK_RATIO,
+  SHOCK_DISCHARGE_SPECIAL_CHARGE,
   SPECIAL_ATTACK_COMMIT_SEC,
   WAVE_DURATION_SEC,
   WAVE_OUTRO_DURATION_SEC,
@@ -1196,5 +1205,285 @@ describe('Pure Combat Simulation Engine', () => {
       expect(wave5Asc2[0].maxHp).toBeGreaterThan(wave5[0].maxHp);
       expect(wave5Asc2[0].attackDamage).toBeGreaterThan(wave5[0].attackDamage);
     }
+  });
+
+  it('stacks and ticks Burn DoT every 0.5s and decays cleanly after 3.5s', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd'), 0, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'rare', 'flm'), 0, 1, 0);
+    const loadout = computePlayerLoadout(grid);
+    const beefyTarget: EnemyDefinition = { ...ENEMIES_BY_ID.iron_brute, maxHp: 600 };
+
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [beefyTarget]);
+    state = spawnCombatEnemy(state, beefyTarget, 0);
+
+    // 2 attacks with low rng -> applies 2 Burn stacks
+    const hit1 = triggerPlayerAttack(state, () => 0.01);
+    expect(hit1.state.enemy?.statuses.burnStacks).toBe(1);
+    expect(hit1.events.some((e) => e.type === 'status_applied' && e.status === 'burn')).toBe(true);
+
+    const ready2: CombatState = {
+      ...hit1.state,
+      player: { ...hit1.state.player, attackCooldownRemainingSec: 0 },
+    };
+    const hit2 = triggerPlayerAttack(ready2, () => 0.01);
+    expect(hit2.state.enemy?.statuses.burnStacks).toBe(2);
+
+    const hpAfterHits = hit2.state.enemy!.hp;
+    // Advance 1.05s -> 2 periodic Burn ticks (every 0.5s)
+    const afterBurn = advanceCombat(hit2.state, 1.05, 0.05, () => 0.99);
+    const burnTicks = afterBurn.events.filter(
+      (e): e is Extract<CombatEvent, { type: 'status_tick' }> =>
+        e.type === 'status_tick' && e.status === 'burn',
+    );
+    expect(burnTicks.length).toBeGreaterThanOrEqual(2);
+    expect(burnTicks[0].damage).toBe(2 * loadout.statusProfile.burnTickDamage);
+    expect(afterBurn.state.enemy!.hp).toBeLessThan(hpAfterHits);
+
+    // Advance past full 3.5s decay without re-applying -> stacks clear to 0
+    const decayed = advanceCombat(afterBurn.state, BURN_DURATION_SEC, 0.05, () => 0.99);
+    expect(decayed.state.enemy?.statuses.burnStacks).toBe(0);
+  });
+
+  it('applies Chill to slow non-boss telegraphs (+8%) while keeping Boss telegraphs unextended', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd'), 0, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.frost_hook, 'common', 'frs'), 0, 1, 0);
+    const loadout = computePlayerLoadout(grid);
+
+    // Non-boss bandit
+    let banditState = createCombatState(loadout, createCompanionSystem([]), 1, [
+      ENEMIES_BY_ID.road_bandit,
+    ]);
+    banditState = spawnCombatEnemy(banditState, ENEMIES_BY_ID.road_bandit, 0);
+    const chilledBandit = triggerPlayerAttack(banditState, () => 0.01).state;
+    expect(chilledBandit.enemy?.statuses.chillRemainingSec).toBeGreaterThan(0);
+
+    const banditTelegraph = advanceUntilPhase(chilledBandit, 'telegraph', 100, () => 0.99).state;
+    const banditMove = banditTelegraph.enemy!.activeMove!;
+    expect(banditTelegraph.enemy!.phaseDurationSec).toBeCloseTo(
+      banditMove.telegraphSec * CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER,
+      4,
+    );
+
+    // Boss warlord stays threatening (no +8% telegraph slow)
+    let bossState = createCombatState(loadout, createCompanionSystem([]), 5, [
+      ENEMIES_BY_ID.iron_warlord,
+    ]);
+    bossState = spawnCombatEnemy(bossState, ENEMIES_BY_ID.iron_warlord, 0);
+    const chilledBoss = triggerPlayerAttack(bossState, () => 0.01).state;
+    expect(chilledBoss.enemy?.statuses.chillRemainingSec).toBeGreaterThan(0);
+
+    const bossTelegraph = advanceUntilPhase(chilledBoss, 'telegraph', 100, () => 0.99).state;
+    const bossMove = bossTelegraph.enemy!.activeMove!;
+    expect(bossTelegraph.enemy!.phaseDurationSec).toBeCloseTo(bossMove.telegraphSec, 4);
+  });
+
+  it('procs Bleed on Crits/Punish and discharges Shock at 3 stacks for 0.6x ATK + 10 Special charge', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'rare', 'swd'), 0, 0, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'stm'), 0, 1, 0);
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.reaper_hook, 'common', 'bld'), 2, 0, 0);
+    const loadout = computePlayerLoadout(grid);
+    const beefy: EnemyDefinition = { ...ENEMIES_BY_ID.iron_brute, maxHp: 900 };
+
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [beefy]);
+    state = spawnCombatEnemy(state, beefy, 0);
+
+    // 3 guaranteed crit+status hits (rng = 0.01) build Bleed and trigger Shock discharge on the 3rd hit
+    let shockDischargeEvent: Extract<CombatEvent, { type: 'status_tick' }> | undefined;
+    for (let i = 0; i < 3; i++) {
+      state = {
+        ...state,
+        player: { ...state.player, attackCooldownRemainingSec: 0, specialCharge: 0 },
+      };
+      const res = triggerPlayerAttack(state, () => 0.01);
+      state = res.state;
+      const found = res.events.find(
+        (e): e is Extract<CombatEvent, { type: 'status_tick' }> =>
+          e.type === 'status_tick' && e.status === 'shock' && Boolean(e.discharged),
+      );
+      if (found) shockDischargeEvent = found;
+    }
+
+    expect(shockDischargeEvent).toBeDefined();
+    expect(shockDischargeEvent!.damage).toBe(
+      Math.max(1, Math.round(loadout.totalAttackDamage * SHOCK_DISCHARGE_ATK_RATIO)),
+    );
+    expect(shockDischargeEvent!.specialChargeGain).toBe(SHOCK_DISCHARGE_SPECIAL_CHARGE);
+    expect(state.enemy?.statuses.shockStacks).toBe(0);
+    expect(state.enemy?.statuses.bleedStacks).toBe(3);
+
+    // Firing Special procs Bleed damage cleanly
+    const specialReady: CombatState = {
+      ...state,
+      player: { ...state.player, specialCharge: 100, attackCooldownRemainingSec: 0 },
+    };
+    const specialRes = triggerPlayerSpecial(specialReady, () => 0.99);
+    const bleedProc = specialRes.events.find(
+      (e): e is Extract<CombatEvent, { type: 'status_tick' }> =>
+        e.type === 'status_tick' && e.status === 'bleed',
+    );
+    expect(bleedProc).toBeDefined();
+    expect(bleedProc!.damage).toBe(3 * loadout.statusProfile.bleedDamagePerStack);
+  });
+
+  it('triggers active companion combat synergies: Punish bonus + status, Parry shield, and Perfect Dodge heal haste', () => {
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const fox = createCompanionFromTemplate(COMPANIONS_BY_ID.ember_fox, 'common', 'fox', 1);
+    const golemLv2 = createCompanionFromTemplate(COMPANIONS_BY_ID.aegis_golem, 'common', 'golem', 2);
+    const sprite = createCompanionFromTemplate(COMPANIONS_BY_ID.moss_sprite, 'common', 'sprite', 1);
+    const party = createCompanionSystem([fox, golemLv2, sprite]);
+
+    // 1. Attack companion deals +25% damage and applies Burn during active Punish Window
+    const beefy: EnemyDefinition = { ...ENEMIES_BY_ID.iron_brute, maxHp: 500 };
+    let state = createCombatState(loadout, party, 1, [beefy]);
+    state = spawnCombatEnemy(state, beefy, 0);
+    state = {
+      ...state,
+      player: { ...state.player, punishWindowRemainingSec: 1.5 },
+      companions: {
+        ...state.companions,
+        companions: state.companions.companions.map((c) =>
+          c.companion.id === 'ember_fox' ? { ...c, cooldownRemainingSec: 0.04 } : c,
+        ),
+      },
+    };
+    const punishTick = tickCombat(state, 0.05, () => 0.99);
+    const petAttack = punishTick.events.find(
+      (e): e is Extract<CombatEvent, { type: 'companion_action' }> =>
+        e.type === 'companion_action' && e.action.type === 'attack',
+    );
+    expect(petAttack?.action.type === 'attack' && petAttack.action.damage).toBe(
+      Math.max(1, Math.round(fox.power * COMPANION_PUNISH_DAMAGE_MULTIPLIER)),
+    );
+    expect(punishTick.state.enemy?.statuses.burnStacks).toBe(1);
+
+    // 2. Defend companion (Lv.2) grants bonus shield on Perfect Parry
+    const bandit = ENEMIES_BY_ID.road_bandit;
+    let parryState = createCombatState(loadout, createCompanionSystem([golemLv2]), 1, [bandit]);
+    parryState = spawnCombatEnemy(parryState, bandit, 0);
+    parryState = advanceUntilPhase(parryState, 'telegraph', 100, () => 0.99).state;
+    const shieldBeforeParry = parryState.player.shield;
+    const preImpact = advanceCombat(
+      parryState,
+      parryState.enemy!.phaseDurationSec - 0.09,
+      0.01,
+    ).state;
+    const parried = advanceCombat(pressPlayerDefend(preImpact).state, 0.12, 0.01);
+    const parryPetAction = parried.events.find(
+      (e): e is Extract<CombatEvent, { type: 'companion_action' }> =>
+        e.type === 'companion_action' && e.action.type === 'defend' && e.action.reason === 'parry',
+    );
+    expect(parryPetAction).toBeDefined();
+    const expectedParryShield = Math.round(DEFEND_COMPANION_PARRY_SHIELD_BASE * 1.35);
+    expect(parried.state.player.shield).toBeGreaterThanOrEqual(
+      shieldBeforeParry + expectedParryShield,
+    );
+
+    // 3. Heal companion reduces cooldown by 0.75s on Perfect Dodge
+    const boar = ENEMIES_BY_ID.dire_boar; // opener is gore_charge (dodge_only)
+    let dodgeState = createCombatState(loadout, createCompanionSystem([sprite]), 1, [boar]);
+    dodgeState = spawnCombatEnemy(dodgeState, boar, 0);
+    dodgeState = advanceUntilPhase(dodgeState, 'telegraph', 100, () => 0.99).state;
+    const preDodge = advanceCombat(
+      dodgeState,
+      dodgeState.enemy!.phaseDurationSec - 0.06,
+      0.01,
+    ).state;
+    const healCdBefore = preDodge.companions.companions[0].cooldownRemainingSec;
+    const dodged = advanceCombat(pressPlayerDefend(preDodge).state, 0.08, 0.01);
+    expect(dodged.events.some((e) => e.type === 'player_dodged' && e.perfect)).toBe(true);
+    const healCdAfter = dodged.state.companions.companions[0].cooldownRemainingSec;
+    expect(healCdBefore - healCdAfter).toBeGreaterThanOrEqual(
+      HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
+    );
+  });
+
+  it('cracks Shieldbearer armor in 2 hits with Iron Warhammer without needing a Parry', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_warhammer, 'common', 'ham_1'), 0, 0, 0);
+    const loadout = computePlayerLoadout(grid);
+    expect(loadout.weaponArchetype).toBe('warhammer');
+
+    const shieldbearer = ENEMIES_BY_ID.shieldbearer;
+    let state = createCombatState(loadout, createCompanionSystem([]), 2, [shieldbearer]);
+    state = spawnCombatEnemy(state, shieldbearer, 0);
+    expect(state.enemy?.armorIntact).toBe(true);
+
+    // Hit 1: still armored
+    const hit1 = triggerPlayerAttack(state, () => 0.99);
+    expect(hit1.state.enemy?.armorIntact).toBe(true);
+    expect(hit1.state.enemy?.warhammerArmorHits).toBe(1);
+
+    // Hit 2: Warhammer shatters armor without needing Parry or Special!
+    const ready2: CombatState = {
+      ...hit1.state,
+      player: { ...hit1.state.player, attackCooldownRemainingSec: 0 },
+    };
+    const hit2 = triggerPlayerAttack(ready2, () => 0.99);
+    expect(hit2.state.enemy?.armorIntact).toBe(false);
+    expect(
+      hit2.events.some((e) => e.type === 'armor_cracked' && e.by === 'warhammer'),
+    ).toBe(true);
+  });
+
+  it('grants Boss Phase 2 Enrage Guard (0.5s) and refreshes Armored Poise on Obsidian Warden, plus scales Endless Wave 10 Bosses', () => {
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_warhammer, 'legendary', 'ham'), 0, 0, 0);
+    const loadout = computePlayerLoadout(grid);
+
+    // Armored Boss (Obsidian Warden) cracks armor in Phase 1, then refreshes Armor Poise + 0.5s Enrage Guard at <= 50% HP
+    const warden = ENEMIES_BY_ID.obsidian_warden;
+    let state = createCombatState(loadout, createCompanionSystem([]), 5, [warden]);
+    state = spawnCombatEnemy(state, warden, 0);
+    state = {
+      ...state,
+      enemy: {
+        ...state.enemy!,
+        armorIntact: false,
+        hp: Math.floor(warden.maxHp * 0.5) + 5,
+      },
+    };
+
+    const enrageStrike = triggerPlayerAttack(state, () => 0.99);
+    expect(enrageStrike.state.enemy?.isEnraged).toBe(true);
+    expect(enrageStrike.state.enemy?.enrageGuardRemainingSec).toBeCloseTo(
+      BOSS_ENRAGE_GUARD_DURATION_SEC,
+      6,
+    );
+    expect(enrageStrike.state.enemy?.armorIntact).toBe(true);
+
+    // During the 0.5s Enrage Guard, incoming Special damage is halved
+    const guardedSpecialState: CombatState = {
+      ...enrageStrike.state,
+      player: { ...enrageStrike.state.player, specialCharge: 100, attackCooldownRemainingSec: 0 },
+    };
+    const guardedSpec = triggerPlayerSpecial(guardedSpecialState, () => 0.99);
+    const dmgEvent = guardedSpec.events.find((e) => e.type === 'enemy_damaged');
+    expect(dmgEvent?.type === 'enemy_damaged' && dmgEvent.damage).toBe(
+      Math.max(
+        1,
+        Math.round(Math.round(loadout.totalAttackDamage * 2.2) * BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER),
+      ),
+    );
+
+    // Endless Wave 10 Boss scales exponentially above Wave 5 and flows into wave_clear (not run_victory)
+    const wave5Boss = getBiomeWaveEnemies('twilight_road', 5, 0)[0];
+    const wave10Boss = getBiomeWaveEnemies('twilight_road', 10, 0)[0];
+    const wave7Standard = getBiomeWaveEnemies('twilight_road', 7, 0);
+    expect(wave10Boss.isBoss).toBe(true);
+    expect(wave10Boss.maxHp).toBeGreaterThan(wave5Boss.maxHp);
+    expect(wave7Standard.length).toBeGreaterThanOrEqual(4);
+
+    let endlessState = createCombatState(loadout, createCompanionSystem([]), 10, [wave10Boss]);
+    endlessState = spawnCombatEnemy(endlessState, wave10Boss, 0);
+    endlessState = {
+      ...endlessState,
+      enemy: { ...endlessState.enemy!, hp: 1, armorIntact: false },
+    };
+    const killWave10 = triggerPlayerAttack(endlessState, () => 0.99);
+    const afterOutro = advanceCombat(killWave10.state, WAVE_OUTRO_DURATION_SEC + 0.05, 0.05);
+    expect(afterOutro.state.status).toBe('wave_clear');
   });
 });

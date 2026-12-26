@@ -30,6 +30,18 @@ export const SHAPES: Readonly<Record<ShapeId, ShapeCells>> = {
     [1, 0],
     [2, 0],
   ],
+  Z: [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+  ],
+  '2x2': [
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+  ],
 } as const;
 
 /**

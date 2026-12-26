@@ -4,6 +4,7 @@ import type {
   CampBonuses,
   CampUpgradeDefinition,
   CampUpgradeId,
+  DailyHistoryEntry,
   MetaProfile,
   RunSummaryStats,
 } from './types';
@@ -82,7 +83,9 @@ export function createDefaultMetaProfile(): MetaProfile {
       perfectParries: 0,
       perfectDodges: 0,
       legendariesForged: 0,
+      highestEndlessWave: 0,
     },
+    dailyHistory: {},
   };
 }
 
@@ -151,6 +154,7 @@ export function purchaseCampUpgrade(
         [id]: nextLevel,
       },
       lifetimeStats: { ...profile.lifetimeStats },
+      dailyHistory: { ...profile.dailyHistory },
     },
   };
 }
@@ -239,7 +243,12 @@ export function recordRunVictory(
       perfectParries: profile.lifetimeStats.perfectParries + summary.perfectParries,
       perfectDodges: profile.lifetimeStats.perfectDodges + summary.perfectDodges,
       legendariesForged: profile.lifetimeStats.legendariesForged + summary.legendariesForged,
+      highestEndlessWave: Math.max(
+        profile.lifetimeStats.highestEndlessWave,
+        summary.wavesCleared > 5 ? summary.wavesCleared : 0,
+      ),
     },
+    dailyHistory: { ...profile.dailyHistory },
   };
 }
 
@@ -250,6 +259,7 @@ export function recordRunVictory(
 export function recordPartialRunStats(
   profile: MetaProfile,
   summary: RunSummaryStats,
+  reachedWave: number = 0,
 ): MetaProfile {
   return {
     ...profile,
@@ -262,6 +272,43 @@ export function recordPartialRunStats(
       perfectParries: profile.lifetimeStats.perfectParries + summary.perfectParries,
       perfectDodges: profile.lifetimeStats.perfectDodges + summary.perfectDodges,
       legendariesForged: profile.lifetimeStats.legendariesForged + summary.legendariesForged,
+      highestEndlessWave: Math.max(
+        profile.lifetimeStats.highestEndlessWave,
+        reachedWave >= 6 ? reachedWave : 0,
+      ),
+    },
+    dailyHistory: { ...profile.dailyHistory },
+  };
+}
+
+/**
+ * Records a Daily Road attempt/clear in `profile.dailyHistory`, preserving the best
+ * clear status and wave progress for that dateKey.
+ */
+export function recordDailyHistoryEntry(
+  profile: MetaProfile,
+  entry: DailyHistoryEntry,
+): MetaProfile {
+  const existing = profile.dailyHistory[entry.dateKey];
+  const merged: DailyHistoryEntry = existing
+    ? {
+        ...entry,
+        cleared: existing.cleared || entry.cleared,
+        wavesCleared: Math.max(existing.wavesCleared, entry.wavesCleared),
+        perfectParries: Math.max(existing.perfectParries, entry.perfectParries),
+        perfectDodges: Math.max(existing.perfectDodges, entry.perfectDodges),
+      }
+    : entry;
+
+  return {
+    ...profile,
+    unlockedBiomeIds: [...profile.unlockedBiomeIds],
+    highestAscensionByBiome: { ...profile.highestAscensionByBiome },
+    campUpgrades: { ...profile.campUpgrades },
+    lifetimeStats: { ...profile.lifetimeStats },
+    dailyHistory: {
+      ...profile.dailyHistory,
+      [entry.dateKey]: merged,
     },
   };
 }

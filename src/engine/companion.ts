@@ -25,7 +25,8 @@ const TIME_EPSILON = 1e-9;
  */
 export const MAX_COMPANION_TICK_DT_SEC = 0.5;
 
-export const COMPANION_LEVEL_SCALE_PER_LEVEL = 0.15;
+export const MAX_COMPANION_LEVEL = 3;
+export const COMPANION_LEVEL_SCALE_PER_LEVEL = 0.35;
 
 export const COMPANION_RARITY_WEIGHTS: Readonly<Record<Rarity, number>> = {
   common: 0.55,
@@ -198,35 +199,94 @@ export function createCompanionSystem(companions: readonly Companion[]): Compani
   };
 }
 
+export interface AddOrFuseCompanionResult {
+  state: CompanionSystemState;
+  fused: boolean;
+  companion: Companion;
+}
+
 /**
- * Purely adds a new companion to an existing `CompanionSystemState`, preserving
- * all active companions' cooldown timers and trigger counts.
+ * Adds a companion to `CompanionSystemState`, or automatically fuses it into an
+ * existing companion of the same template ID if `level < MAX_COMPANION_LEVEL`
+ * (incrementing level +1, scaling power by +35%/level, and promoting rarity if higher).
  */
-export function addCompanionToSystem(
+export function addOrFuseCompanion(
   state: CompanionSystemState,
   companion: Companion,
-): CompanionSystemState {
+): AddOrFuseCompanionResult {
   if (!Number.isFinite(companion.cooldownSec) || companion.cooldownSec <= 0) {
     throw new RangeError(
       `Companion "${companion.instanceId}" must have cooldownSec > 0, received: ${companion.cooldownSec}`,
     );
   }
 
-  return {
-    elapsedSec: state.elapsedSec,
-    companions: [
-      ...state.companions.map((entry) => ({
+  const fuseIndex = state.companions.findIndex(
+    (entry) =>
+      entry.companion.id === companion.id && entry.companion.level < MAX_COMPANION_LEVEL,
+  );
+
+  if (fuseIndex >= 0) {
+    let fusedCompanion: Companion = companion;
+    const nextCompanions = state.companions.map((entry, idx) => {
+      if (idx !== fuseIndex) {
+        return { ...entry, companion: { ...entry.companion } };
+      }
+      const existingRank = RARITY_ORDER.indexOf(entry.companion.rarity);
+      const pulledRank = RARITY_ORDER.indexOf(companion.rarity);
+      const nextRarity = pulledRank > existingRank ? companion.rarity : entry.companion.rarity;
+      const nextLevel = Math.min(MAX_COMPANION_LEVEL, entry.companion.level + 1);
+      fusedCompanion = {
+        ...entry.companion,
+        rarity: nextRarity,
+        level: nextLevel,
+      };
+      return {
         ...entry,
-        companion: { ...entry.companion },
-      })),
-      {
-        companion: { ...companion },
-        cooldownRemainingSec: companion.cooldownSec,
-        triggerCount: 0,
-        lastTriggeredAtSec: null,
+        companion: fusedCompanion,
+      };
+    });
+
+    return {
+      state: {
+        elapsedSec: state.elapsedSec,
+        companions: nextCompanions,
       },
-    ],
+      fused: true,
+      companion: fusedCompanion,
+    };
+  }
+
+  const addedCompanion = { ...companion };
+  return {
+    state: {
+      elapsedSec: state.elapsedSec,
+      companions: [
+        ...state.companions.map((entry) => ({
+          ...entry,
+          companion: { ...entry.companion },
+        })),
+        {
+          companion: addedCompanion,
+          cooldownRemainingSec: companion.cooldownSec,
+          triggerCount: 0,
+          lastTriggeredAtSec: null,
+        },
+      ],
+    },
+    fused: false,
+    companion: addedCompanion,
   };
+}
+
+/**
+ * Purely adds or fuses a companion into an existing `CompanionSystemState`,
+ * preserving all active companions' cooldown timers and trigger counts.
+ */
+export function addCompanionToSystem(
+  state: CompanionSystemState,
+  companion: Companion,
+): CompanionSystemState {
+  return addOrFuseCompanion(state, companion).state;
 }
 
 /**

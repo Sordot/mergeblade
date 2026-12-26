@@ -8,9 +8,11 @@ import type {
   CompanionSystemState,
   EnemyDefinition,
   EnemyMove,
+  EnemyStatusState,
   PlayerCombatRuntime,
   PlayerCombatStats,
   RngFn,
+  StatusEffectType,
 } from './types';
 
 export const WAVE_DURATION_SEC = 25;
@@ -22,6 +24,25 @@ export const MAX_COMBAT_DT_SEC = 0.1;
 export const ARMORED_NORMAL_ATTACK_MULTIPLIER = 0.6;
 export const BOSS_ENRAGE_HP_RATIO = 0.5;
 export const BOSS_ENRAGE_TELEGRAPH_MULTIPLIER = 0.88;
+export const BOSS_ENRAGE_GUARD_DURATION_SEC = 0.5;
+export const BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER = 0.5;
+export const BOSS_MAX_SINGLE_HIT_HP_RATIO = 0.045;
+
+export const BURN_MAX_STACKS = 5;
+export const BURN_DURATION_SEC = 3.5;
+export const CHILL_DURATION_SEC = 4.0;
+export const CHILL_RECOVERY_SLOW_MULTIPLIER = 1.15;
+export const CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER = 1.08;
+export const BLEED_MAX_STACKS = 5;
+export const BLEED_DURATION_SEC = 5.0;
+export const SHOCK_DISCHARGE_STACKS = 3;
+export const SHOCK_DURATION_SEC = 4.5;
+export const SHOCK_DISCHARGE_ATK_RATIO = 0.6;
+export const SHOCK_DISCHARGE_SPECIAL_CHARGE = 10;
+
+export const COMPANION_PUNISH_DAMAGE_MULTIPLIER = 1.25;
+export const DEFEND_COMPANION_PARRY_SHIELD_BASE = 4;
+export const HEAL_COMPANION_DODGE_CD_REDUCTION_SEC = 0.75;
 
 export const PERFECT_PARRY_BASE_WINDOW_SEC = 0.18;
 export const PERFECT_PARRY_MAX_WINDOW_SEC = 0.33;
@@ -47,6 +68,7 @@ export const ULTIMATE_DAMAGE_MULTIPLIER = 3.8;
 export const SPECIAL_STAGGER_SEC = 0.65;
 export const ULTIMATE_STAGGER_SEC = 1.1;
 export const ULTIMATE_SHIELD_HP_RATIO = 0.25;
+export const MAX_PLAYER_SHIELD_HP_RATIO = 0.5;
 export const MAX_CHARGE = 100;
 
 const TIME_EPSILON = 1e-9;
@@ -96,6 +118,19 @@ function computePerfectParryWindowSec(state: CombatState): number {
   return Math.min(PERFECT_PARRY_MAX_WINDOW_SEC, totalWindow);
 }
 
+function createEmptyEnemyStatuses(): EnemyStatusState {
+  return {
+    burnStacks: 0,
+    burnRemainingSec: 0,
+    burnTickAccumSec: 0,
+    chillRemainingSec: 0,
+    bleedStacks: 0,
+    bleedRemainingSec: 0,
+    shockStacks: 0,
+    shockRemainingSec: 0,
+  };
+}
+
 function instantiateEnemy(
   definition: EnemyDefinition,
   spawnSeq: number,
@@ -126,7 +161,10 @@ function instantiateEnemy(
     openerMoveId: definition.openerMoveId,
     isBoss: Boolean(definition.isBoss),
     isEnraged: false,
+    startsArmored: Boolean(definition.isArmored),
     armorIntact: Boolean(definition.isArmored),
+    enrageGuardRemainingSec: 0,
+    warhammerArmorHits: 0,
     moves: definition.moves.map(cloneMove),
     distance: inMelee ? 0 : clampedDistance,
     phase: inMelee ? 'idle' : 'approaching',
@@ -139,6 +177,7 @@ function instantiateEnemy(
     feintTriggered: false,
     lastMoveId: null,
     consecutiveSameMoveCount: 0,
+    statuses: createEmptyEnemyStatuses(),
   };
 }
 
@@ -198,6 +237,7 @@ function cloneCombatState(state: CombatState): CombatState {
           ...state.enemy,
           moves: state.enemy.moves.map(cloneMove),
           activeMove: state.enemy.activeMove ? cloneMove(state.enemy.activeMove) : null,
+          statuses: { ...state.enemy.statuses },
         }
       : null,
     enemyQueue: state.enemyQueue,
@@ -235,14 +275,14 @@ function damageEnemyInPlace(
   events: CombatEvent[],
   damage: number,
   crit: boolean,
-  source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion',
+  source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion' | 'status',
   isPunish: boolean = false,
 ): void {
   if (!state.enemy || damage <= 0) return;
 
   const target = state.enemy;
 
-  // Armored poise: Shieldbearer & Obsidian Warden reduce basic Attacks by 40% until cracked by Parry / Special / Ultimate
+  // Armored poise: Shieldbearer & Obsidian Warden reduce basic Attacks by 40% until cracked by Parry / Special / Ultimate / 2 Warhammer hits
   let effectiveDamage = damage;
   if (target.armorIntact) {
     if (source === 'special' || source === 'ultimate') {
@@ -255,6 +295,31 @@ function damageEnemyInPlace(
       });
     } else if (source === 'attack') {
       effectiveDamage = Math.max(1, Math.round(damage * ARMORED_NORMAL_ATTACK_MULTIPLIER));
+      if (state.loadout.weaponArchetype === 'warhammer') {
+        target.warhammerArmorHits += 1;
+        if (target.warhammerArmorHits >= 2) {
+          target.armorIntact = false;
+          events.push({
+            type: 'armor_cracked',
+            enemyInstanceId: target.instanceId,
+            enemyName: target.name,
+            by: 'warhammer',
+          });
+        }
+      }
+    }
+  }
+
+  // Brief Phase 2 Enrage Guard reduces incoming damage by 50% during the 0.5s enrage roar
+  if (target.enrageGuardRemainingSec > TIME_EPSILON) {
+    effectiveDamage = Math.max(1, Math.round(effectiveDamage * BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER));
+  }
+
+  // Boss single-hit burst cap prevents lucky Punish+Crit Ultimates from skipping Boss phases
+  if (target.isBoss && target.hp > 1) {
+    const bossHitCap = Math.max(1, Math.round(target.maxHp * BOSS_MAX_SINGLE_HIT_HP_RATIO));
+    if (effectiveDamage > bossHitCap) {
+      effectiveDamage = bossHitCap;
     }
   }
 
@@ -270,7 +335,7 @@ function damageEnemyInPlace(
     remainingHp: target.hp,
   });
 
-  // Wave 5 Boss Phase 2 Enrage at <= 50% HP
+  // Boss Phase 2 Enrage at <= 50% HP (grants brief 0.5s Enrage Guard + refreshes Armor Poise on armored bosses)
   if (
     target.isBoss &&
     !target.isEnraged &&
@@ -278,6 +343,11 @@ function damageEnemyInPlace(
     target.hp <= target.maxHp * BOSS_ENRAGE_HP_RATIO
   ) {
     target.isEnraged = true;
+    target.enrageGuardRemainingSec = BOSS_ENRAGE_GUARD_DURATION_SEC;
+    if (target.startsArmored) {
+      target.armorIntact = true;
+      target.warhammerArmorHits = 0;
+    }
     events.push({
       type: 'boss_enraged',
       enemyInstanceId: target.instanceId,
@@ -315,6 +385,205 @@ function damageEnemyInPlace(
     // Brief inter-spawn gap before the next enemy steps onto the road
     state.enemy = null;
     state.respawnDelayRemainingSec = INTER_SPAWN_DELAY_SEC;
+  }
+}
+
+function applyStatusStackInPlace(
+  state: CombatState,
+  events: CombatEvent[],
+  status: StatusEffectType,
+): void {
+  const enemy = state.enemy;
+  if (!enemy || enemy.hp <= 0 || state.status !== 'fighting') return;
+
+  switch (status) {
+    case 'burn': {
+      enemy.statuses.burnStacks = Math.min(BURN_MAX_STACKS, enemy.statuses.burnStacks + 1);
+      enemy.statuses.burnRemainingSec = BURN_DURATION_SEC;
+      events.push({
+        type: 'status_applied',
+        enemyInstanceId: enemy.instanceId,
+        status: 'burn',
+        stacks: enemy.statuses.burnStacks,
+        durationSec: BURN_DURATION_SEC,
+      });
+      break;
+    }
+
+    case 'chill': {
+      enemy.statuses.chillRemainingSec = CHILL_DURATION_SEC;
+      events.push({
+        type: 'status_applied',
+        enemyInstanceId: enemy.instanceId,
+        status: 'chill',
+        stacks: 1,
+        durationSec: CHILL_DURATION_SEC,
+      });
+      break;
+    }
+
+    case 'bleed': {
+      enemy.statuses.bleedStacks = Math.min(BLEED_MAX_STACKS, enemy.statuses.bleedStacks + 1);
+      enemy.statuses.bleedRemainingSec = BLEED_DURATION_SEC;
+      events.push({
+        type: 'status_applied',
+        enemyInstanceId: enemy.instanceId,
+        status: 'bleed',
+        stacks: enemy.statuses.bleedStacks,
+        durationSec: BLEED_DURATION_SEC,
+      });
+      break;
+    }
+
+    case 'shock': {
+      const nextStacks = enemy.statuses.shockStacks + 1;
+      enemy.statuses.shockRemainingSec = SHOCK_DURATION_SEC;
+      if (nextStacks >= SHOCK_DISCHARGE_STACKS) {
+        enemy.statuses.shockStacks = 0;
+        enemy.statuses.shockRemainingSec = 0;
+        const burstDmg = Math.max(
+          1,
+          Math.round(state.loadout.totalAttackDamage * SHOCK_DISCHARGE_ATK_RATIO),
+        );
+        state.player.specialCharge = clampCharge(
+          state.player.specialCharge + SHOCK_DISCHARGE_SPECIAL_CHARGE,
+        );
+        events.push({
+          type: 'status_applied',
+          enemyInstanceId: enemy.instanceId,
+          status: 'shock',
+          stacks: SHOCK_DISCHARGE_STACKS,
+          durationSec: 0,
+        });
+        events.push({
+          type: 'status_tick',
+          enemyInstanceId: enemy.instanceId,
+          status: 'shock',
+          damage: burstDmg,
+          stacks: SHOCK_DISCHARGE_STACKS,
+          discharged: true,
+          specialChargeGain: SHOCK_DISCHARGE_SPECIAL_CHARGE,
+        });
+        damageEnemyInPlace(state, events, burstDmg, false, 'status');
+      } else {
+        enemy.statuses.shockStacks = nextStacks;
+        events.push({
+          type: 'status_applied',
+          enemyInstanceId: enemy.instanceId,
+          status: 'shock',
+          stacks: nextStacks,
+          durationSec: SHOCK_DURATION_SEC,
+        });
+      }
+      break;
+    }
+  }
+}
+
+function rollPlayerHitStatusesInPlace(
+  state: CombatState,
+  rng: RngFn,
+  events: CombatEvent[],
+  isCrit: boolean,
+  isPunish: boolean,
+): void {
+  const sp = state.loadout.statusProfile;
+  if (!sp || !state.enemy || state.enemy.hp <= 0 || state.status !== 'fighting') return;
+
+  if (sp.burnChance > 0 && rng() < sp.burnChance) {
+    applyStatusStackInPlace(state, events, 'burn');
+  }
+  if (sp.chillChance > 0 && rng() < sp.chillChance) {
+    applyStatusStackInPlace(state, events, 'chill');
+  }
+  if ((isCrit || isPunish) && sp.bleedChance > 0 && rng() < sp.bleedChance) {
+    applyStatusStackInPlace(state, events, 'bleed');
+  }
+  if (sp.shockChance > 0 && rng() < sp.shockChance) {
+    applyStatusStackInPlace(state, events, 'shock');
+  }
+}
+
+function triggerBleedProcInPlace(state: CombatState, events: CombatEvent[]): void {
+  const enemy = state.enemy;
+  if (!enemy || enemy.hp <= 0 || enemy.statuses.bleedStacks <= 0 || state.status !== 'fighting') {
+    return;
+  }
+  const perStack = Math.max(4, state.loadout.statusProfile?.bleedDamagePerStack ?? 6);
+  const bleedDamage = enemy.statuses.bleedStacks * perStack;
+  events.push({
+    type: 'status_tick',
+    enemyInstanceId: enemy.instanceId,
+    status: 'bleed',
+    damage: bleedDamage,
+    stacks: enemy.statuses.bleedStacks,
+  });
+  damageEnemyInPlace(state, events, bleedDamage, false, 'status');
+}
+
+function advanceEnemyStatusesInPlace(
+  state: CombatState,
+  dt: number,
+  events: CombatEvent[],
+): void {
+  const enemy = state.enemy;
+  if (!enemy || enemy.hp <= 0 || state.status !== 'fighting') return;
+
+  const st = enemy.statuses;
+
+  // Chill decay
+  if (st.chillRemainingSec > TIME_EPSILON) {
+    st.chillRemainingSec = Math.max(0, roundTime(st.chillRemainingSec - dt));
+  }
+
+  // Bleed decay
+  if (st.bleedRemainingSec > TIME_EPSILON) {
+    st.bleedRemainingSec = Math.max(0, roundTime(st.bleedRemainingSec - dt));
+    if (st.bleedRemainingSec <= TIME_EPSILON) {
+      st.bleedStacks = 0;
+    }
+  }
+
+  // Shock decay
+  if (st.shockRemainingSec > TIME_EPSILON) {
+    st.shockRemainingSec = Math.max(0, roundTime(st.shockRemainingSec - dt));
+    if (st.shockRemainingSec <= TIME_EPSILON) {
+      st.shockStacks = 0;
+    }
+  }
+
+  // Burn periodic DoT tick + decay
+  if (st.burnStacks > 0 && st.burnRemainingSec > TIME_EPSILON) {
+    const tickInterval = Math.max(0.2, state.loadout.statusProfile?.burnTickIntervalSec ?? 0.5);
+    const dmgPerStack = Math.max(2, state.loadout.statusProfile?.burnTickDamage ?? 3);
+    st.burnTickAccumSec = roundTime(st.burnTickAccumSec + dt);
+
+    while (
+      st.burnTickAccumSec + TIME_EPSILON >= tickInterval &&
+      state.enemy &&
+      state.enemy.instanceId === enemy.instanceId &&
+      state.enemy.hp > 0 &&
+      state.status === 'fighting'
+    ) {
+      st.burnTickAccumSec = Math.max(0, roundTime(st.burnTickAccumSec - tickInterval));
+      const burnDmg = st.burnStacks * dmgPerStack;
+      events.push({
+        type: 'status_tick',
+        enemyInstanceId: enemy.instanceId,
+        status: 'burn',
+        damage: burnDmg,
+        stacks: st.burnStacks,
+      });
+      damageEnemyInPlace(state, events, burnDmg, false, 'status');
+    }
+
+    if (state.enemy && state.enemy.instanceId === enemy.instanceId) {
+      st.burnRemainingSec = Math.max(0, roundTime(st.burnRemainingSec - dt));
+      if (st.burnRemainingSec <= TIME_EPSILON) {
+        st.burnStacks = 0;
+        st.burnTickAccumSec = 0;
+      }
+    }
   }
 }
 
@@ -376,7 +645,14 @@ function executePrimaryAttackInPlace(
   });
 
   damageEnemyInPlace(state, events, damage, isCrit, 'attack', isPunish);
+  rollPlayerHitStatusesInPlace(state, rng, events, isCrit, isPunish);
   return true;
+}
+
+function addPlayerShieldCappedInPlace(player: PlayerCombatRuntime, amount: number): void {
+  if (amount <= 0) return;
+  const maxShield = Math.max(10, Math.round(player.maxHp * MAX_PLAYER_SHIELD_HP_RATIO));
+  player.shield = Math.min(maxShield, player.shield + amount);
 }
 
 function applyCompanionActionsInPlace(
@@ -384,6 +660,8 @@ function applyCompanionActionsInPlace(
   events: CombatEvent[],
   actions: readonly CompanionAction[],
 ): void {
+  const isPunishActive = state.player.punishWindowRemainingSec > TIME_EPSILON;
+
   for (const action of actions) {
     switch (action.type) {
       case 'attack':
@@ -391,13 +669,23 @@ function applyCompanionActionsInPlace(
           state.enemy &&
           state.enemy.distance <= COMPANION_ATTACK_MAX_DISTANCE + TIME_EPSILON
         ) {
-          events.push({ type: 'companion_action', action });
-          damageEnemyInPlace(state, events, action.damage, false, 'companion');
+          const finalDamage = isPunishActive
+            ? Math.max(1, Math.round(action.damage * COMPANION_PUNISH_DAMAGE_MULTIPLIER))
+            : action.damage;
+          const emittedAction: CompanionAction =
+            finalDamage !== action.damage ? { ...action, damage: finalDamage } : action;
+          events.push({ type: 'companion_action', action: emittedAction });
+          damageEnemyInPlace(state, events, finalDamage, false, 'companion', isPunishActive);
+          if (isPunishActive && state.enemy && state.enemy.hp > 0 && state.status === 'fighting') {
+            const petStatus: StatusEffectType =
+              action.companionId === 'thunder_hawk' ? 'shock' : 'burn';
+            applyStatusStackInPlace(state, events, petStatus);
+          }
         }
         break;
       case 'defend':
         events.push({ type: 'companion_action', action });
-        state.player.shield += action.shieldAmount;
+        addPlayerShieldCappedInPlace(state.player, action.shieldAmount);
         state.player.companionBlockWindowBonusSec = Math.max(
           state.player.companionBlockWindowBonusSec,
           action.blockWindowBonusSec,
@@ -574,6 +862,32 @@ function resolveEnemyStrike(
           counterDamage: 0,
           punishWindowSec: PUNISH_WINDOW_DURATION_SEC,
         });
+
+        // Defend companion active synergy: bonus shield scaled by level on Perfect Parry
+        for (const entry of state.companions.companions) {
+          if (entry.companion.type !== 'defend') continue;
+          const parryShield = Math.max(
+            1,
+            Math.round(
+              DEFEND_COMPANION_PARRY_SHIELD_BASE * (1 + (entry.companion.level - 1) * 0.35),
+            ),
+          );
+          addPlayerShieldCappedInPlace(state.player, parryShield);
+          events.push({
+            type: 'companion_action',
+            action: {
+              type: 'defend',
+              companionId: entry.companion.id,
+              companionInstanceId: entry.companion.instanceId,
+              companionName: entry.companion.name,
+              triggeredAtSec: state.companions.elapsedSec,
+              reason: 'parry',
+              shieldAmount: parryShield,
+              blockWindowBonusSec: 0,
+              durationSec: 0,
+            },
+          });
+        }
       } else {
         // Normal Block: 85% mitigation (15% chip to shield -> HP), moderate charge, 0.12s post-block cooldown
         const chipDamage = Math.max(
@@ -665,6 +979,17 @@ function resolveEnemyStrike(
         perfect: isPerfectDodge,
         evadedDamage: scaledRawDamage,
       });
+
+      // Heal companion active synergy: Perfect Dodge accelerates heal cooldown by 0.75s
+      if (isPerfectDodge) {
+        for (const entry of state.companions.companions) {
+          if (entry.companion.type !== 'heal') continue;
+          entry.cooldownRemainingSec = Math.max(
+            0,
+            roundTime(entry.cooldownRemainingSec - HEAL_COMPANION_DODGE_CD_REDUCTION_SEC),
+          );
+        }
+      }
     } else if (defendHeldBeforeTick) {
       // Guard Crush: early/held guard shattered by unblockable attack
       const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
@@ -721,12 +1046,21 @@ function resolveEnemyStrike(
     }
   }
 
-  // Advance surviving enemy into move-specific recovery (+ Perfect Parry stagger bonus if applicable)
+  // Bleed procs whenever the enemy finishes a strike
   if (state.status === 'fighting' && state.enemy && state.enemy.instanceId === enemy.instanceId) {
+    triggerBleedProcInPlace(state, events);
+  }
+
+  // Advance surviving enemy into move-specific recovery (+ Perfect Parry stagger & Chill slow if applicable)
+  if (state.status === 'fighting' && state.enemy && state.enemy.instanceId === enemy.instanceId) {
+    const chillMult =
+      state.enemy.statuses.chillRemainingSec > TIME_EPSILON ? CHILL_RECOVERY_SLOW_MULTIPLIER : 1.0;
     state.enemy.attackIndex += 1;
     state.enemy.phase = 'recover';
     state.enemy.phaseElapsedSec = 0;
-    state.enemy.phaseDurationSec = roundTime(move.recoverySec + enemyRecoveryBonusSec);
+    state.enemy.phaseDurationSec = roundTime(
+      move.recoverySec * chillMult + enemyRecoveryBonusSec,
+    );
     state.enemy.feintRemainingSec = 0;
     state.enemy.feintTriggered = false;
   }
@@ -743,8 +1077,13 @@ function advanceEnemy(
   defendWindowSnapshot: DefendWindowSnapshot,
   events: CombatEvent[],
 ): void {
+  advanceEnemyStatusesInPlace(state, dt, events);
   const enemy = state.enemy;
   if (!enemy || state.status !== 'fighting') return;
+
+  if (enemy.enrageGuardRemainingSec > TIME_EPSILON) {
+    enemy.enrageGuardRemainingSec = Math.max(0, roundTime(enemy.enrageGuardRemainingSec - dt));
+  }
 
   switch (enemy.phase) {
     case 'approaching': {
@@ -766,9 +1105,14 @@ function advanceEnemy(
       enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
       if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
         const chosenMove = cloneMove(selectNextEnemyMove(enemy, rng));
-        const effectiveTelegraphSec = enemy.isEnraged
-          ? roundTime(chosenMove.telegraphSec * BOSS_ENRAGE_TELEGRAPH_MULTIPLIER)
-          : chosenMove.telegraphSec;
+        const chillTelegraphMult =
+          !enemy.isBoss && enemy.statuses.chillRemainingSec > TIME_EPSILON
+            ? CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER
+            : 1.0;
+        const enragedMult = enemy.isEnraged ? BOSS_ENRAGE_TELEGRAPH_MULTIPLIER : 1.0;
+        const effectiveTelegraphSec = roundTime(
+          chosenMove.telegraphSec * enragedMult * chillTelegraphMult,
+        );
         enemy.activeMove = chosenMove;
         enemy.currentDefenseType = chosenMove.defenseType;
         enemy.phase = 'telegraph';
@@ -875,9 +1219,11 @@ function advanceEnemy(
     case 'staggered': {
       enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
       if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
+        const chillMult =
+          enemy.statuses.chillRemainingSec > TIME_EPSILON ? CHILL_RECOVERY_SLOW_MULTIPLIER : 1.0;
         enemy.phase = 'idle';
         enemy.phaseElapsedSec = 0;
-        enemy.phaseDurationSec = enemy.betweenMoveIdleSec;
+        enemy.phaseDurationSec = roundTime(enemy.betweenMoveIdleSec * chillMult);
         enemy.activeMove = null;
         enemy.feintRemainingSec = 0;
         enemy.feintTriggered = false;
@@ -901,7 +1247,9 @@ function advanceWaveFlow(
     state.outroRemainingSec = Math.max(0, roundTime(state.outroRemainingSec - dt));
     if (state.outroRemainingSec <= TIME_EPSILON) {
       state.outroRemainingSec = 0;
-      if (state.isBossWave) {
+      // Wave 5 Road Boss triggers Run Victory (offering Claim Victory or Endless Wave 6+);
+      // Endless Bosses (Wave 10, 15, 20...) flow smoothly into between-waves wave_clear!
+      if (state.isBossWave && state.waveNumber === 5) {
         state.status = 'run_victory';
         events.push({
           type: 'run_victory',
@@ -1372,15 +1720,25 @@ export function triggerPlayerSpecial(
 
   const targetId = next.enemy!.instanceId;
   damageEnemyInPlace(next, events, damage, isCrit, 'special', isPunish);
-
-  // Stagger surviving enemy (interrupts telegraph/feint or delays idle/recover)
   if (next.enemy && next.enemy.instanceId === targetId) {
-    next.enemy.phase = 'staggered';
-    next.enemy.phaseElapsedSec = 0;
-    next.enemy.phaseDurationSec = SPECIAL_STAGGER_SEC;
-    next.enemy.activeMove = null;
-    next.enemy.feintRemainingSec = 0;
-    next.enemy.feintTriggered = false;
+    triggerBleedProcInPlace(next, events);
+    rollPlayerHitStatusesInPlace(next, rng, events, isCrit, isPunish);
+  }
+
+  // Stagger surviving enemy (Bosses resist Special telegraph interruption so Phase 2 stays threatening)
+  if (next.enemy && next.enemy.instanceId === targetId) {
+    if (!next.enemy.isBoss) {
+      next.enemy.phase = 'staggered';
+      next.enemy.phaseElapsedSec = 0;
+      next.enemy.phaseDurationSec = SPECIAL_STAGGER_SEC;
+      next.enemy.activeMove = null;
+      next.enemy.feintRemainingSec = 0;
+      next.enemy.feintTriggered = false;
+    } else if (next.enemy.phase !== 'telegraph') {
+      next.enemy.phase = 'staggered';
+      next.enemy.phaseElapsedSec = 0;
+      next.enemy.phaseDurationSec = roundTime(SPECIAL_STAGGER_SEC * 0.45);
+    }
   }
 
   return { state: next, events };
@@ -1418,9 +1776,9 @@ export function triggerPlayerUltimate(
     SPECIAL_ATTACK_COMMIT_SEC,
   );
 
-  // Grant protective barrier on Ultimate activation
+  // Grant protective barrier on Ultimate activation (capped at 50% Max HP to prevent infinite stacking)
   const shieldGain = Math.max(10, Math.round(next.loadout.maxHp * ULTIMATE_SHIELD_HP_RATIO));
-  next.player.shield += shieldGain;
+  addPlayerShieldCappedInPlace(next.player, shieldGain);
 
   const isCrit = rng() < next.loadout.critChance;
   const isPunish = next.player.punishWindowRemainingSec > TIME_EPSILON;
@@ -1444,15 +1802,23 @@ export function triggerPlayerUltimate(
 
   const targetId = next.enemy!.instanceId;
   damageEnemyInPlace(next, events, damage, isCrit, 'ultimate', isPunish);
-
-  // Full telegraph/feint interrupt + heavy stagger on surviving enemy
   if (next.enemy && next.enemy.instanceId === targetId) {
-    next.enemy.phase = 'staggered';
-    next.enemy.phaseElapsedSec = 0;
-    next.enemy.phaseDurationSec = ULTIMATE_STAGGER_SEC;
-    next.enemy.activeMove = null;
-    next.enemy.feintRemainingSec = 0;
-    next.enemy.feintTriggered = false;
+    triggerBleedProcInPlace(next, events);
+    rollPlayerHitStatusesInPlace(next, rng, events, isCrit, isPunish);
+  }
+
+  // Full telegraph/feint interrupt + heavy stagger (Bosses suffer half stagger duration)
+  if (next.enemy && next.enemy.instanceId === targetId) {
+    if (!next.enemy.isBoss || !next.enemy.isEnraged) {
+      next.enemy.phase = 'staggered';
+      next.enemy.phaseElapsedSec = 0;
+      next.enemy.phaseDurationSec = next.enemy.isBoss
+        ? roundTime(ULTIMATE_STAGGER_SEC * 0.5)
+        : ULTIMATE_STAGGER_SEC;
+      next.enemy.activeMove = null;
+      next.enemy.feintRemainingSec = 0;
+      next.enemy.feintTriggered = false;
+    }
   }
 
   return { state: next, events };

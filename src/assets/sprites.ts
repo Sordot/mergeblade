@@ -92,6 +92,7 @@ export const WEAPON_SPRITE_MANIFEST: Readonly<Record<WeaponVisualArchetype, stri
   sword: '/assets/weapons/sword.png',
   axe: '/assets/weapons/axe.png',
   dagger: '/assets/weapons/dagger.png',
+  warhammer: '/assets/weapons/warhammer.png',
   unarmed: '/assets/weapons/unarmed.png',
 } as const;
 
@@ -99,13 +100,17 @@ export const ITEM_ICON_MANIFEST: Readonly<Record<string, string>> = {
   sword: '/assets/items/sword.png',
   axe: '/assets/items/axe.png',
   dagger: '/assets/items/dagger.png',
+  warhammer: '/assets/items/warhammer.png',
   chestplate: '/assets/items/chestplate.png',
   shield: '/assets/items/shield.png',
+  buckler: '/assets/items/buckler.png',
   flame_relic: '/assets/items/flame_relic.png',
   frost_relic: '/assets/items/frost_relic.png',
   bastion_relic: '/assets/items/bastion_relic.png',
   storm_relic: '/assets/items/storm_relic.png',
   blood_relic: '/assets/items/blood_relic.png',
+  chrono_prism: '/assets/items/chrono_prism.png',
+  titan_core: '/assets/items/titan_core.png',
 } as const;
 
 export const COMPANION_ICON_MANIFEST: Readonly<Record<string, string>> = {

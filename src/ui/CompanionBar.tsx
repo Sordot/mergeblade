@@ -67,7 +67,15 @@ export function CompanionBar() {
                   </span>
                 )}
                 <div className="companion-meta">
-                  <span className="companion-name">{companion.name}</span>
+                  <div className="companion-name-row">
+                    <span className="companion-name">{companion.name}</span>
+                    <span
+                      className={`companion-stars ${companion.level >= 2 ? 'companion-stars--fused' : ''}`}
+                      aria-label={`Level ${companion.level}`}
+                    >
+                      {'★'.repeat(Math.max(1, Math.min(3, companion.level)))}
+                    </span>
+                  </div>
                   <span className="companion-stats">
                     Lv.{companion.level} • PWR {effectivePower}
                   </span>

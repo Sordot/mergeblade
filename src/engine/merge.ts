@@ -47,12 +47,72 @@ export const BONUS_AFFIX_POOL: readonly BonusAffixTemplate[] = [
   },
 ] as const;
 
+export const STATUS_AFFIX_POOL: readonly BonusAffixTemplate[] = [
+  {
+    type: 'burnChance',
+    label: '+Burn Chance',
+    epicRange: [0.15, 0.25],
+    legendaryRange: [0.25, 0.4],
+    precision: 3,
+  },
+  {
+    type: 'chillChance',
+    label: '+Chill Chance',
+    epicRange: [0.15, 0.25],
+    legendaryRange: [0.25, 0.4],
+    precision: 3,
+  },
+  {
+    type: 'bleedChance',
+    label: '+Bleed Chance',
+    epicRange: [0.2, 0.35],
+    legendaryRange: [0.35, 0.5],
+    precision: 3,
+  },
+  {
+    type: 'shockChance',
+    label: '+Shock Chance',
+    epicRange: [0.15, 0.25],
+    legendaryRange: [0.25, 0.4],
+    precision: 3,
+  },
+] as const;
+
+const ARCHETYPE_TO_STATUS_AFFIX: Readonly<Record<string, BonusAffixTemplate>> = {
+  flame_relic: STATUS_AFFIX_POOL[0],
+  frost_relic: STATUS_AFFIX_POOL[1],
+  blood_relic: STATUS_AFFIX_POOL[2],
+  storm_relic: STATUS_AFFIX_POOL[3],
+};
 function roundToPrecision(value: number, precision: number): number {
   if (precision <= 0) {
     return Math.round(value);
   }
   const factor = 10 ** precision;
   return Math.round(value * factor) / factor;
+}
+
+/**
+ * Rolls an elemental status affix (matching `archetype` if elemental, or random from `STATUS_AFFIX_POOL`).
+ */
+export function rollStatusAffix(
+  rarity: 'epic' | 'legendary',
+  rng: RngFn = Math.random,
+  archetype?: string,
+): BonusAffix {
+  const mapped = archetype ? ARCHETYPE_TO_STATUS_AFFIX[archetype] : undefined;
+  const template =
+    mapped ??
+    STATUS_AFFIX_POOL[
+      Math.min(STATUS_AFFIX_POOL.length - 1, Math.floor(clampUnit(rng()) * STATUS_AFFIX_POOL.length))
+    ];
+  const valueRoll = clampUnit(rng());
+  const [min, max] = rarity === 'legendary' ? template.legendaryRange : template.epicRange;
+  return {
+    type: template.type,
+    value: roundToPrecision(min + (max - min) * valueRoll, template.precision),
+    label: template.label,
+  };
 }
 
 function clampUnit(value: number): number {
@@ -172,7 +232,11 @@ function executeMergeIntoTarget(
   }
 
   const rng = options.rng ?? Math.random;
-  const rolledAffix = isEpicOrHigher(nextRarity) ? rollBonusAffix(nextRarity, rng) : null;
+  const rolledAffix = isEpicOrHigher(nextRarity)
+    ? ARCHETYPE_TO_STATUS_AFFIX[target.archetype]
+      ? rollStatusAffix(nextRarity, rng, target.archetype)
+      : rollBonusAffix(nextRarity, rng)
+    : null;
 
   const bonusAffixes: BonusAffix[] = target.bonusAffixes.map((affix) => ({ ...affix }));
   if (rolledAffix) {

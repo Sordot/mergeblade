@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { sfx, type AudioSettings } from '../audio/sfx';
+import { useGameStore } from '../store/gameStore';
 
 export function AudioToggleButton() {
   const [settings, setSettings] = useState<AudioSettings>(() => sfx.getSettings());
@@ -23,7 +24,11 @@ export function AudioToggleButton() {
       className={`audio-toggle-btn ${settings.muted ? 'audio-toggle-btn--muted' : ''}`}
       onClick={() => {
         sfx.unlock();
-        sfx.cycleVolume();
+        const next = sfx.cycleVolume();
+        useGameStore.getState().updateSettings({
+          sfxVolume: next.volume,
+          muted: next.muted,
+        });
       }}
       aria-label={label}
       title={label}

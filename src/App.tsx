@@ -8,6 +8,7 @@ import { ChestRevealOverlay } from './ui/ChestRevealOverlay';
 import { CombatViewport } from './ui/CombatViewport';
 import { RunSummaryModal } from './ui/RunSummaryModal';
 import { SandboxToolbar } from './ui/SandboxToolbar';
+import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
 import './ui/styles.css';
 
@@ -76,6 +77,7 @@ export function App() {
               <RunSummaryModal />
             </>
           )}
+          <SettingsModal />
         </div>
       </main>
     </div>

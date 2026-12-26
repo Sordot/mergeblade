@@ -114,6 +114,20 @@ class ProceduralSfxEngine {
     return this.getSettings();
   }
 
+  public applySettings(next: { volume: number; muted: boolean }): AudioSettings {
+    const clampedVol = clampVolume(next.volume);
+    const nextMuted = Boolean(next.muted);
+    if (this.settings.volume === clampedVol && this.settings.muted === nextMuted) {
+      return this.getSettings();
+    }
+    this.settings = {
+      volume: clampedVol,
+      muted: nextMuted,
+    };
+    this.notify();
+    return this.getSettings();
+  }
+
   public cycleVolume(): AudioSettings {
     if (this.settings.muted) {
       this.settings = { muted: false, volume: 0.45 };

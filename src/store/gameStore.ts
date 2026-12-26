@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { vibrateDefendSuccess, vibrateLight } from '../audio/haptics';
+import { setHapticsEnabled, vibrateDefendSuccess, vibrateLight } from '../audio/haptics';
 import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID, getBiomeWaveEnemies } from '../data/biomes';
 import {
@@ -11,7 +11,13 @@ import {
   STARTER_WEAPONS,
 } from '../data/items';
 import {
-  addCompanionToSystem,
+  MAX_COMPANION_LEVEL,
+  WANDERING_TINKER_DISCOUNT_RATIO,
+  addOrFuseCompanion,
+  applyDailyMutatorToEnemies,
+  applyDailyMutatorToLoadout,
+  applyRoadChoiceToCombatState,
+  applyRoadChoiceToEnemies,
   buyCompanionBox,
   canMergeItems,
   canMoveItem,
@@ -21,14 +27,20 @@ import {
   createCombatState,
   createCompanionFromTemplate,
   createCompanionSystem,
+  createDefaultMetaProfile,
   createEmptyGrid,
   createItemInstance,
+  createSeededRng,
+  createStandardRoadChoice,
   findFirstFit,
   forceWaveOutro,
   forgeTargetedItem,
+  formatDateKey,
+  generateRoadChoices,
   generateWaveRewards,
   getAscensionModifiers,
   getCampBonuses,
+  getDailyChallengeConfig,
   getSalvageValue,
   mergeItemIntoGridTarget,
   mergeItems,
@@ -36,11 +48,13 @@ import {
   placeItem,
   pressPlayerDefend,
   purchaseCampUpgrade,
+  recordDailyHistoryEntry,
   recordPartialRunStats,
   recordRunVictory,
   releasePlayerDefend,
   removeItem,
   rerollBonusAffix,
+  rollBloodShrineRelic,
   rollGachaCompanion,
   rotateShapeByDegrees,
   setPlayerAttackHeld,
@@ -59,6 +73,8 @@ import {
   type CombatState,
   type Companion,
   type CompanionSystemState,
+  type DailyChallengeConfig,
+  type DailyMutator,
   type GridState,
   type ItemCategory,
   type ItemDefinition,
@@ -66,19 +82,27 @@ import {
   type MetaProfile,
   type PlayerCombatStats,
   type Rarity,
+  type RoadChoice,
   type RngFn,
   type Rotation,
   type RunSummaryStats,
   type WaveRewardBundle,
 } from '../engine';
 import {
+  DEFAULT_KEYBINDS,
   RUN_SNAPSHOT_VERSION,
   clearSavedRun,
   loadMetaProfile,
   loadSavedRun,
+  loadUserSettings,
+  normalizeKeybindToken,
+  parseSaveExportBundle,
   saveActiveRun,
   saveMetaProfile,
+  saveUserSettings,
+  type KeybindAction,
   type SavedRunSnapshot,
+  type UserSettings,
 } from './persistence';
 
 export const MAX_LOOT_TRAY_SIZE = 12 as const;
@@ -171,14 +195,43 @@ function resolveInitialDevMode(): boolean {
   }
 }
 
+type DailyRngStream = 'combat' | 'rewards' | 'roads' | 'forge' | 'companion' | 'merge';
+
+const activeDailyRngStreams = new Map<string, RngFn>();
+
+function resetDailyRngStreams(): void {
+  activeDailyRngStreams.clear();
+}
+
+function resolveRunRng(
+  state: Pick<GameState, 'isDailyRun' | 'dailyConfig' | 'combat'>,
+  stream: DailyRngStream,
+  explicitRng?: RngFn,
+): RngFn {
+  if (explicitRng) return explicitRng;
+  if (!state.isDailyRun || !state.dailyConfig) return Math.random;
+  const key = `${state.dailyConfig.seed}:w${state.combat.waveNumber}:${stream}`;
+  let fn = activeDailyRngStreams.get(key);
+  if (!fn) {
+    fn = createSeededRng(key);
+    activeDailyRngStreams.set(key, fn);
+  }
+  return fn;
+}
+
 export interface GameState {
   screen: AppScreen;
   showRunSummary: boolean;
+  isSettingsOpen: boolean;
   devModeEnabled: boolean;
   meta: MetaProfile;
+  settings: UserSettings;
   savedRun: SavedRunSnapshot | null;
   biomeId: BiomeId;
   ascensionLevel: number;
+  isDailyRun: boolean;
+  isEndlessMode: boolean;
+  dailyConfig: DailyChallengeConfig | null;
   runStats: RunStats;
   grid: GridState;
   loadout: PlayerCombatStats;
@@ -195,19 +248,34 @@ export interface GameState {
   pendingChestReveal: WaveRewardBundle | null;
   rewardedWaveNumber: number | null;
   pendingCompanionBoxes: number;
+  roadChoices: RoadChoice[];
+  selectedRoadChoice: RoadChoice | null;
+  activeWaveRoadChoice: RoadChoice | null;
+  roadChoiceLocked: boolean;
+  tinkerDiscountActive: boolean;
   toastMessage: string | null;
   nextIdSeq: number;
 }
 
 export interface GameActions {
   startBiomeRun: (biomeId: BiomeId, ascensionLevel?: number) => void;
+  startDailyRun: (dateKey?: string) => void;
+  enterEndlessMode: () => void;
   resumeSavedRun: () => boolean;
   buyCampUpgrade: (upgradeId: CampUpgradeId) => boolean;
   abandonRun: () => void;
   endRunToSummary: () => void;
   returnToTitle: () => void;
   setDevMode: (enabled: boolean) => void;
+  openSettings: (open?: boolean) => void;
+  updateSettings: (patch: Partial<Omit<UserSettings, 'version' | 'keybinds'>>) => void;
+  setKeybind: (action: KeybindAction, rawKey: string) => boolean;
+  resetKeybinds: () => void;
+  importSaveData: (jsonText: string) => { ok: boolean; error?: string };
+  resetAllProgress: () => void;
+  setToastMessage: (message: string) => void;
   markTutorialSeen: () => void;
+  selectRoadChoice: (choiceId: string, rng?: RngFn) => boolean;
   toggleBag: (open?: boolean) => void;
   toggleManualPause: (paused?: boolean) => void;
   selectItem: (selection: SelectedItem | null) => void;
@@ -289,6 +357,14 @@ function formatAffixSummary(affix: BonusAffix): string {
       return `+${Math.round(affix.value * 1000)}ms Block Window`;
     case 'dodgeWindow':
       return `+${Math.round(affix.value * 1000)}ms Dodge Window`;
+    case 'burnChance':
+      return `+${Math.round(affix.value * 100)}% Burn Chance`;
+    case 'chillChance':
+      return `+${Math.round(affix.value * 100)}% Chill Chance`;
+    case 'bleedChance':
+      return `+${Math.round(affix.value * 100)}% Bleed Chance`;
+    case 'shockChance':
+      return `+${Math.round(affix.value * 100)}% Shock Chance`;
   }
 }
 
@@ -315,8 +391,10 @@ function deriveAndSyncCombat(
   grid: GridState,
   companions: CompanionSystemState,
   combat: CombatState,
+  dailyMutator?: DailyMutator | null,
 ): Pick<GameState, 'grid' | 'loadout' | 'companions' | 'combat'> {
-  const nextLoadout = computePlayerLoadout(grid);
+  const baseLoadout = computePlayerLoadout(grid);
+  const nextLoadout = applyDailyMutatorToLoadout(baseLoadout, dailyMutator);
   const syncedLoadoutCombat = syncCombatLoadout(combat, nextLoadout);
   const nextCombat = syncCombatCompanions(syncedLoadoutCombat, companions);
   return {
@@ -339,6 +417,12 @@ function buildRunSnapshotFromState(state: GameState): SavedRunSnapshot {
     companions: state.companions,
     scrap: state.scrap,
     pendingCompanionBoxes: state.pendingCompanionBoxes,
+    roadChoices: state.roadChoices,
+    selectedRoadChoice: state.selectedRoadChoice,
+    roadChoiceLocked: state.roadChoiceLocked,
+    tinkerDiscountActive: state.tinkerDiscountActive,
+    dailyConfig: state.dailyConfig,
+    isEndlessMode: state.isEndlessMode,
     runStats: state.runStats,
     nextIdSeq: state.nextIdSeq,
     savedAtIso: new Date().toISOString(),
@@ -353,17 +437,25 @@ function persistBetweenWavesIfClear(get: () => GameStore, set: (partial: Partial
   set({ savedRun: snapshot });
 }
 
+function applyRuntimeSettings(settings: UserSettings): void {
+  sfx.applySettings({ volume: settings.sfxVolume, muted: settings.muted });
+  setHapticsEnabled(settings.hapticsEnabled);
+}
+
 export function createInitialGameState(
   biomeId: BiomeId = 'twilight_road',
   ascensionLevel: number = 0,
   metaOverride?: MetaProfile,
+  dailyConfig: DailyChallengeConfig | null = null,
 ): GameState {
   const meta = metaOverride ?? loadMetaProfile();
+  const settings = loadUserSettings();
+  setHapticsEnabled(settings.hapticsEnabled);
   const savedRun = loadSavedRun();
   const campBonuses = getCampBonuses(meta);
   const safeAscension = Math.max(0, Math.floor(ascensionLevel));
   const grid = buildInitialGrid();
-  const loadout = computePlayerLoadout(grid);
+  const loadout = applyDailyMutatorToLoadout(computePlayerLoadout(grid), dailyConfig?.mutator);
   const starterCompanion = createCompanionFromTemplate(
     COMPANIONS_BY_ID.ember_fox,
     'common',
@@ -371,21 +463,25 @@ export function createInitialGameState(
     1,
   );
   const companions = createCompanionSystem([starterCompanion]);
-  const combat = createCombatState(
-    loadout,
-    companions,
-    1,
+  const waveEnemies = applyDailyMutatorToEnemies(
     getBiomeWaveEnemies(biomeId, 1, safeAscension),
+    dailyConfig?.mutator,
   );
+  const combat = createCombatState(loadout, companions, 1, waveEnemies);
 
   return {
     screen: 'title',
     showRunSummary: false,
+    isSettingsOpen: false,
     devModeEnabled: resolveInitialDevMode(),
     meta,
+    settings,
     savedRun,
     biomeId,
     ascensionLevel: safeAscension,
+    isDailyRun: dailyConfig !== null,
+    isEndlessMode: false,
+    dailyConfig,
     runStats: createInitialRunStats(),
     grid,
     loadout,
@@ -402,6 +498,11 @@ export function createInitialGameState(
     pendingChestReveal: null,
     rewardedWaveNumber: null,
     pendingCompanionBoxes: 0,
+    roadChoices: [],
+    selectedRoadChoice: null,
+    activeWaveRoadChoice: null,
+    roadChoiceLocked: false,
+    tinkerDiscountActive: false,
     toastMessage: null,
     nextIdSeq: 1,
   };
@@ -413,16 +514,64 @@ export const useGameStore = create<GameStore>((set, get) => ({
   startBiomeRun: (biomeId, ascensionLevel = 0) => {
     const state = get();
     const biome = BIOMES_BY_ID[biomeId] ?? BIOMES_BY_ID.twilight_road;
+    resetDailyRngStreams();
     clearSavedRun();
-    const fresh = createInitialGameState(biome.id, ascensionLevel, state.meta);
+    const fresh = createInitialGameState(biome.id, ascensionLevel, state.meta, null);
     set({
       ...fresh,
       screen: 'playing',
       showRunSummary: false,
+      isSettingsOpen: false,
+      settings: state.settings,
       devModeEnabled: state.devModeEnabled,
       savedRun: null,
       toastMessage: `Entered ${biome.name}${ascensionLevel > 0 ? ` (Ascension ${ascensionLevel})` : ''}!`,
     });
+  },
+
+  startDailyRun: (dateKey) => {
+    const state = get();
+    const resolvedDateKey = dateKey ?? formatDateKey();
+    const config = getDailyChallengeConfig(resolvedDateKey);
+    const biome = BIOMES_BY_ID[config.biomeId] ?? BIOMES_BY_ID.twilight_road;
+    resetDailyRngStreams();
+    clearSavedRun();
+    const fresh = createInitialGameState(config.biomeId, config.ascensionLevel, state.meta, config);
+    set({
+      ...fresh,
+      screen: 'playing',
+      showRunSummary: false,
+      isSettingsOpen: false,
+      settings: state.settings,
+      devModeEnabled: state.devModeEnabled,
+      savedRun: null,
+      toastMessage: `Daily Road ${config.dateKey}: ${biome.name} (A${config.ascensionLevel}) • ${config.mutator.name}!`,
+    });
+  },
+
+  enterEndlessMode: () => {
+    const state = get();
+    if (state.combat.status !== 'run_victory') return;
+    const roadRng = resolveRunRng(state, 'roads');
+    const nextRoadChoices = generateRoadChoices(state.combat.waveNumber + 1, state.biomeId, roadRng);
+    const endlessBetweenWaves: CombatState = {
+      ...state.combat,
+      status: 'wave_clear',
+    };
+    const nextStatePartial: Partial<GameState> = {
+      isEndlessMode: true,
+      showRunSummary: false,
+      combat: endlessBetweenWaves,
+      roadChoices: nextRoadChoices,
+      selectedRoadChoice: null,
+      roadChoiceLocked: false,
+      tinkerDiscountActive: false,
+      isBagOpen: true,
+      isCombatPaused: true,
+      toastMessage: 'Entered Endless Ascension! Organize your Boss loot before Wave 6.',
+    };
+    set(nextStatePartial);
+    persistBetweenWavesIfClear(get, set);
   },
 
   resumeSavedRun: () => {
@@ -430,11 +579,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const snapshot = state.savedRun ?? loadSavedRun();
     if (!snapshot) return false;
 
-    const loadout = computePlayerLoadout(snapshot.grid);
-    const waveEnemies = getBiomeWaveEnemies(
-      snapshot.biomeId,
-      snapshot.waveNumber,
-      snapshot.ascensionLevel,
+    const resumedDailyConfig = snapshot.dailyConfig ?? null;
+    const loadout = applyDailyMutatorToLoadout(
+      computePlayerLoadout(snapshot.grid),
+      resumedDailyConfig?.mutator,
+    );
+    const waveEnemies = applyDailyMutatorToEnemies(
+      getBiomeWaveEnemies(snapshot.biomeId, snapshot.waveNumber, snapshot.ascensionLevel),
+      resumedDailyConfig?.mutator,
     );
     const baseCombat = createCombatState(
       loadout,
@@ -451,11 +603,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
     };
 
     const biome = BIOMES_BY_ID[snapshot.biomeId] ?? BIOMES_BY_ID.twilight_road;
+    resetDailyRngStreams();
     set({
       screen: 'playing',
       showRunSummary: false,
       biomeId: snapshot.biomeId,
       ascensionLevel: snapshot.ascensionLevel,
+      isDailyRun: resumedDailyConfig !== null,
+      isEndlessMode: Boolean(snapshot.isEndlessMode) || snapshot.waveNumber >= 6,
+      dailyConfig: resumedDailyConfig,
       runStats: snapshot.runStats,
       grid: snapshot.grid,
       loadout,
@@ -465,6 +621,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
       companions: snapshot.companions,
       scrap: snapshot.scrap,
       pendingCompanionBoxes: snapshot.pendingCompanionBoxes,
+      roadChoices: snapshot.roadChoices ?? [],
+      selectedRoadChoice: snapshot.selectedRoadChoice ?? null,
+      activeWaveRoadChoice: null,
+      roadChoiceLocked: Boolean(snapshot.roadChoiceLocked),
+      tinkerDiscountActive: Boolean(snapshot.tinkerDiscountActive),
       rewardedWaveNumber: snapshot.waveNumber,
       lastWaveReward: null,
       pendingChestReveal: null,
@@ -517,7 +678,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   endRunToSummary: () => {
     const state = get();
-    const nextMeta = recordPartialRunStats(state.meta, state.runStats);
+    let nextMeta = recordPartialRunStats(state.meta, state.runStats, state.combat.waveNumber);
+    if (state.isDailyRun && state.dailyConfig) {
+      nextMeta = recordDailyHistoryEntry(nextMeta, {
+        dateKey: state.dailyConfig.dateKey,
+        biomeId: state.dailyConfig.biomeId,
+        ascensionLevel: state.dailyConfig.ascensionLevel,
+        mutatorId: state.dailyConfig.mutator.id,
+        cleared: false,
+        wavesCleared: state.runStats.wavesCleared,
+        perfectParries: state.runStats.perfectParries,
+        perfectDodges: state.runStats.perfectDodges,
+        highestRarity: state.runStats.highestRarity,
+      });
+    }
     saveMetaProfile(nextMeta);
     clearSavedRun();
     set({
@@ -544,12 +718,176 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setDevMode: (enabled) => set({ devModeEnabled: Boolean(enabled) }),
 
+  openSettings: (open) =>
+    set((state) => {
+      const nextOpen = open !== undefined ? open : !state.isSettingsOpen;
+      return {
+        isSettingsOpen: nextOpen,
+        isCombatPaused: nextOpen || state.isBagOpen || state.isManualPaused,
+        combat: nextOpen ? clearPlayerHeldInputs(state.combat) : state.combat,
+      };
+    }),
+
+  updateSettings: (patch) =>
+    set((state) => {
+      const nextSettings: UserSettings = {
+        ...state.settings,
+        ...patch,
+        version: state.settings.version,
+        keybinds: state.settings.keybinds,
+      };
+      saveUserSettings(nextSettings);
+      applyRuntimeSettings(nextSettings);
+      return { settings: nextSettings };
+    }),
+
+  setKeybind: (action, rawKey) => {
+    const normalized = normalizeKeybindToken(rawKey);
+    if (!normalized) return false;
+    const state = get();
+    const nextKeybinds = { ...state.settings.keybinds };
+    const previousKeyForAction = nextKeybinds[action];
+
+    // Swap gracefully if another action already uses this key so no key is duplicated
+    for (const key of Object.keys(nextKeybinds) as KeybindAction[]) {
+      if (key !== action && nextKeybinds[key] === normalized) {
+        nextKeybinds[key] = previousKeyForAction;
+      }
+    }
+    nextKeybinds[action] = normalized;
+
+    const nextSettings: UserSettings = {
+      ...state.settings,
+      keybinds: nextKeybinds,
+    };
+    saveUserSettings(nextSettings);
+    set({ settings: nextSettings });
+    return true;
+  },
+
+  resetKeybinds: () =>
+    set((state) => {
+      const nextSettings: UserSettings = {
+        ...state.settings,
+        keybinds: { ...DEFAULT_KEYBINDS },
+      };
+      saveUserSettings(nextSettings);
+      return {
+        settings: nextSettings,
+        toastMessage: 'Keybinds reset to defaults.',
+      };
+    }),
+
+  importSaveData: (jsonText) => {
+    const parsed = parseSaveExportBundle(jsonText);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error };
+    }
+    saveMetaProfile(parsed.meta);
+    saveUserSettings(parsed.settings);
+    applyRuntimeSettings(parsed.settings);
+    set({
+      meta: parsed.meta,
+      settings: parsed.settings,
+      toastMessage: 'Save data imported successfully!',
+    });
+    return { ok: true };
+  },
+
+  resetAllProgress: () => {
+    const state = get();
+    const freshMeta = createDefaultMetaProfile();
+    saveMetaProfile(freshMeta);
+    clearSavedRun();
+    resetDailyRngStreams();
+    const fresh = createInitialGameState('twilight_road', 0, freshMeta, null);
+    set({
+      ...fresh,
+      screen: 'title',
+      isSettingsOpen: false,
+      settings: state.settings,
+      devModeEnabled: state.devModeEnabled,
+      savedRun: null,
+      toastMessage: 'All progress has been reset.',
+    });
+  },
+
+  setToastMessage: (message) => set({ toastMessage: message }),
+
   markTutorialSeen: () => {
     const state = get();
     if (state.meta.hasSeenTutorial) return;
     const nextMeta: MetaProfile = { ...state.meta, hasSeenTutorial: true };
     saveMetaProfile(nextMeta);
     set({ meta: nextMeta });
+  },
+
+  selectRoadChoice: (choiceId, rng) => {
+    const state = get();
+    const effectiveRng = resolveRunRng(state, 'roads', rng);
+    if (state.combat.status !== 'wave_clear') return false;
+    const choice = state.roadChoices.find((entry) => entry.id === choiceId);
+    if (!choice) return false;
+    if (state.roadChoiceLocked && state.selectedRoadChoice?.id !== choice.id) {
+      return false;
+    }
+    if (state.selectedRoadChoice?.id === choice.id) {
+      return true;
+    }
+
+    if (choice.kind === 'blood_shrine') {
+      if (choice.immediateRareRelic) {
+        const relic = rollBloodShrineRelic(effectiveRng, `shrine_relic_${state.nextIdSeq}`);
+        set({
+          selectedRoadChoice: choice,
+          roadChoiceLocked: true,
+          lootTray: [...state.lootTray, relic],
+          trayRotations: { ...state.trayRotations, [relic.instanceId]: 0 },
+          runStats: {
+            ...state.runStats,
+            highestRarity: maxRarity(state.runStats.highestRarity, relic.rarity),
+          },
+          nextIdSeq: state.nextIdSeq + 1,
+          toastMessage: `Blood Shrine Pact: Rare ${relic.name} dropped! (Next wave starts at 75% HP)`,
+        });
+      } else {
+        const bonusScrap = choice.immediateScrap ?? 45;
+        set({
+          selectedRoadChoice: choice,
+          roadChoiceLocked: true,
+          scrap: state.scrap + bonusScrap,
+          toastMessage: `Blood Shrine Pact: +${bonusScrap} Scrap! (Next wave starts at 75% HP)`,
+        });
+      }
+      sfx.playChestPop();
+      vibrateDefendSuccess();
+      persistBetweenWavesIfClear(get, set);
+      return true;
+    }
+
+    if (choice.kind === 'wandering_tinker') {
+      set({
+        selectedRoadChoice: choice,
+        roadChoiceLocked: true,
+        tinkerDiscountActive: true,
+        toastMessage: 'Wandering Tinker: 50% off your next Forge craft or Companion Box!',
+      });
+      sfx.playSalvageClink();
+      vibrateLight();
+      persistBetweenWavesIfClear(get, set);
+      return true;
+    }
+
+    set({
+      selectedRoadChoice: choice,
+      toastMessage:
+        choice.kind === 'elite_ambush'
+          ? 'Road Chosen: Elite Ambush (+20% HP / +10% ATK for bonus spoils!)'
+          : 'Road Chosen: Standard Road.',
+    });
+    sfx.playGridSnap();
+    persistBetweenWavesIfClear(get, set);
+    return true;
   },
 
   toggleBag: (open) =>
@@ -565,7 +903,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       return {
         isBagOpen: nextBagOpen,
-        isCombatPaused: nextBagOpen || state.isManualPaused,
+        isCombatPaused: nextBagOpen || state.isManualPaused || state.isSettingsOpen,
         combat: nextBagOpen ? clearPlayerHeldInputs(state.combat) : state.combat,
       };
     }),
@@ -573,7 +911,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   toggleManualPause: (paused) =>
     set((state) => {
       const nextManualPaused = paused !== undefined ? paused : !state.isManualPaused;
-      const nextPaused = state.isBagOpen || nextManualPaused;
+      const nextPaused = state.isBagOpen || nextManualPaused || state.isSettingsOpen;
       return {
         isManualPaused: nextManualPaused,
         isCombatPaused: nextPaused,
@@ -641,43 +979,59 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const state = get();
     const instanceId = `comp_${state.nextIdSeq}`;
     const rolled = rollGachaCompanion(STARTER_COMPANIONS, rng, instanceId);
-    const nextCompanions = addCompanionToSystem(state.companions, rolled);
+    const fusion = addOrFuseCompanion(state.companions, rolled);
 
     set({
-      ...deriveAndSyncCombat(state.grid, nextCompanions, state.combat),
+      ...deriveAndSyncCombat(state.grid, fusion.state, state.combat),
       nextIdSeq: state.nextIdSeq + 1,
-      toastMessage: `Recruited ${rolled.name} (${rolled.type.toUpperCase()} • ${capitalize(rolled.rarity)})!`,
+      toastMessage: fusion.fused
+        ? `Companion Fused! ${fusion.companion.name} Lv.${fusion.companion.level} (${capitalize(fusion.companion.rarity)})`
+        : `Recruited ${rolled.name} (${rolled.type.toUpperCase()} • ${capitalize(rolled.rarity)})!`,
     });
-    return rolled;
+    if (fusion.fused) {
+      sfx.playMergeChime(fusion.companion.rarity);
+      vibrateDefendSuccess();
+    }
+    return fusion.companion;
   },
 
-  claimRewardCompanionBox: (rng = Math.random) => {
+  claimRewardCompanionBox: (rng) => {
     const state = get();
+    const effectiveRng = resolveRunRng(state, 'companion', rng);
     if (state.pendingCompanionBoxes <= 0) {
       return null;
     }
+
+    const instanceId = `comp_${state.nextIdSeq}`;
+    const rolled = rollGachaCompanion(STARTER_COMPANIONS, effectiveRng, instanceId);
+    const canFuse = state.companions.companions.some(
+      (entry) => entry.companion.id === rolled.id && entry.companion.level < MAX_COMPANION_LEVEL,
+    );
     const maxPets = getCampBonuses(state.meta).maxCompanions;
-    if (state.companions.companions.length >= maxPets) {
+    if (!canFuse && state.companions.companions.length >= maxPets) {
       set({
         toastMessage: `Companion roster full (${maxPets}/${maxPets}) — upgrade Beastmaster Whistle at Camp!`,
       });
       return null;
     }
 
-    const instanceId = `comp_${state.nextIdSeq}`;
-    const rolled = rollGachaCompanion(STARTER_COMPANIONS, rng, instanceId);
-    const nextCompanions = addCompanionToSystem(state.companions, rolled);
-
+    const fusion = addOrFuseCompanion(state.companions, rolled);
     set({
-      ...deriveAndSyncCombat(state.grid, nextCompanions, state.combat),
+      ...deriveAndSyncCombat(state.grid, fusion.state, state.combat),
       pendingCompanionBoxes: state.pendingCompanionBoxes - 1,
       nextIdSeq: state.nextIdSeq + 1,
-      toastMessage: `Companion Box Opened: ${rolled.name} (${rolled.type.toUpperCase()} • ${capitalize(rolled.rarity)})!`,
+      toastMessage: fusion.fused
+        ? `Companion Fused! ${fusion.companion.name} Lv.${fusion.companion.level} (${capitalize(fusion.companion.rarity)})`
+        : `Companion Box Opened: ${rolled.name} (${rolled.type.toUpperCase()} • ${capitalize(rolled.rarity)})!`,
     });
-    sfx.playChestPop();
+    if (fusion.fused) {
+      sfx.playMergeChime(fusion.companion.rarity);
+    } else {
+      sfx.playChestPop();
+    }
     vibrateDefendSuccess();
     persistBetweenWavesIfClear(get, set);
-    return rolled;
+    return fusion.companion;
   },
 
   placeFromTray: (instanceId, row, col, rotation) => {
@@ -704,7 +1058,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : state.selectedItem;
 
     set({
-      ...deriveAndSyncCombat(nextGrid, state.companions, state.combat),
+      ...deriveAndSyncCombat(nextGrid, state.companions, state.combat, state.dailyConfig?.mutator),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: nextSelection,
@@ -717,6 +1071,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   mergeFromTray: (trayInstanceId, targetGridInstanceId, rng = Math.random) => {
     const state = get();
+    const effectiveRng = resolveRunRng(state, 'merge', rng);
     const trayItem = state.lootTray.find((entry) => entry.instanceId === trayInstanceId);
     const targetItem = state.grid.items[targetGridInstanceId];
     if (!trayItem || !targetItem || !canMergeItems(trayItem, targetItem)) {
@@ -725,7 +1080,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const mergedId = `merged_${state.nextIdSeq}`;
     const result = mergeItemIntoGridTarget(state.grid, trayItem, targetGridInstanceId, {
-      rng,
+      rng: effectiveRng,
       newInstanceId: mergedId,
     });
 
@@ -734,7 +1089,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     delete nextTrayRotations[trayInstanceId];
 
     set({
-      ...deriveAndSyncCombat(result.grid, state.companions, state.combat),
+      ...deriveAndSyncCombat(result.grid, state.companions, state.combat, state.dailyConfig?.mutator),
       lootTray: nextTray,
       trayRotations: nextTrayRotations,
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
@@ -771,8 +1126,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return true;
   },
 
-  mergeGridItems: (sourceId, targetId, rng = Math.random) => {
+  mergeGridItems: (sourceId, targetId, rng) => {
     const state = get();
+    const effectiveRng = resolveRunRng(state, 'merge', rng);
     const source = state.grid.items[sourceId];
     const target = state.grid.items[targetId];
     if (!source || !target || !canMergeItems(source, target)) {
@@ -781,12 +1137,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const mergedId = `merged_${state.nextIdSeq}`;
     const result = mergeItems(state.grid, sourceId, targetId, {
-      rng,
+      rng: effectiveRng,
       newInstanceId: mergedId,
     });
 
     set({
-      ...deriveAndSyncCombat(result.grid, state.companions, state.combat),
+      ...deriveAndSyncCombat(result.grid, state.companions, state.combat, state.dailyConfig?.mutator),
       selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
       runStats: {
         ...state.runStats,
@@ -976,10 +1332,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return gain;
   },
 
-  forgeItem: (category, rng = Math.random) => {
+  forgeItem: (category, rng) => {
     const state = get();
-    const discountRatio = getCampBonuses(state.meta).forgeDiscountRatio;
-    const res = forgeTargetedItem(state.scrap, category, state.combat.waveNumber, rng, {
+    const effectiveRng = resolveRunRng(state, 'forge', rng);
+    const campDiscount = getCampBonuses(state.meta).forgeDiscountRatio;
+    const discountRatio = state.tinkerDiscountActive
+      ? 1 - (1 - campDiscount) * (1 - WANDERING_TINKER_DISCOUNT_RATIO)
+      : campDiscount;
+    const res = forgeTargetedItem(state.scrap, category, state.combat.waveNumber, effectiveRng, {
       instanceId: `forged_${category}_${state.nextIdSeq}`,
       discountRatio,
     });
@@ -991,6 +1351,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set({
       scrap: res.scrap,
+      tinkerDiscountActive: false,
       lootTray: [...state.lootTray, res.item],
       trayRotations: { ...state.trayRotations, [res.item.instanceId]: 0 },
       runStats: {
@@ -1006,10 +1367,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return res.item;
   },
 
-  rerollGridItemAffix: (instanceId, rng = Math.random) => {
+  rerollGridItemAffix: (instanceId, rng) => {
     const state = get();
+    const effectiveRng = resolveRunRng(state, 'forge', rng);
     const discountRatio = getCampBonuses(state.meta).forgeDiscountRatio;
-    const res = rerollBonusAffix(state.scrap, state.grid, instanceId, rng, {
+    const res = rerollBonusAffix(state.scrap, state.grid, instanceId, effectiveRng, {
       discountRatio,
     });
     if (!res.ok) {
@@ -1032,36 +1394,52 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return true;
   },
 
-  purchaseCompanionBox: (rng = Math.random) => {
+  purchaseCompanionBox: (rng) => {
     const state = get();
+    const effectiveRng = resolveRunRng(state, 'companion', rng);
     const bonuses = getCampBonuses(state.meta);
-    if (state.companions.companions.length >= bonuses.maxCompanions) {
-      set({
-        toastMessage: `Companion roster full (${bonuses.maxCompanions}/${bonuses.maxCompanions}) — upgrade Beastmaster Whistle at Camp!`,
-      });
-      return null;
-    }
+    const effectiveDiscount = state.tinkerDiscountActive
+      ? 1 - (1 - bonuses.forgeDiscountRatio) * (1 - WANDERING_TINKER_DISCOUNT_RATIO)
+      : bonuses.forgeDiscountRatio;
 
-    const res = buyCompanionBox(state.scrap, rng, {
+    const res = buyCompanionBox(state.scrap, effectiveRng, {
       instanceId: `comp_${state.nextIdSeq}`,
-      discountRatio: bonuses.forgeDiscountRatio,
+      discountRatio: effectiveDiscount,
     });
     if (!res.ok) {
       set({ toastMessage: `Need ${res.cost} Scrap to buy Companion Box.` });
       return null;
     }
 
-    const nextCompanions = addCompanionToSystem(state.companions, res.companion);
+    const canFuse = state.companions.companions.some(
+      (entry) =>
+        entry.companion.id === res.companion.id && entry.companion.level < MAX_COMPANION_LEVEL,
+    );
+    if (!canFuse && state.companions.companions.length >= bonuses.maxCompanions) {
+      set({
+        toastMessage: `Companion roster full (${bonuses.maxCompanions}/${bonuses.maxCompanions}) — upgrade Beastmaster Whistle at Camp!`,
+      });
+      return null;
+    }
+
+    const fusion = addOrFuseCompanion(state.companions, res.companion);
     set({
-      ...deriveAndSyncCombat(state.grid, nextCompanions, state.combat),
+      ...deriveAndSyncCombat(state.grid, fusion.state, state.combat),
       scrap: res.scrap,
+      tinkerDiscountActive: false,
       nextIdSeq: state.nextIdSeq + 1,
-      toastMessage: `Forged Companion Box: ${res.companion.name} (${capitalize(res.companion.rarity)}) (-${res.cost} Scrap)`,
+      toastMessage: fusion.fused
+        ? `Companion Fused! ${fusion.companion.name} Lv.${fusion.companion.level} (-${res.cost} Scrap)`
+        : `Forged Companion Box: ${res.companion.name} (${capitalize(res.companion.rarity)}) (-${res.cost} Scrap)`,
     });
-    sfx.playChestPop();
+    if (fusion.fused) {
+      sfx.playMergeChime(fusion.companion.rarity);
+    } else {
+      sfx.playChestPop();
+    }
     vibrateDefendSuccess();
     persistBetweenWavesIfClear(get, set);
-    return res.companion;
+    return fusion.companion;
   },
 
   discardItem: (source, instanceId) => {
@@ -1108,7 +1486,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
-  stepCombat: (dt, rng = Math.random) => {
+  stepCombat: (dt, rng) => {
     const state = get();
     const canStepStatus =
       state.combat.status === 'fighting' || state.combat.status === 'wave_outro';
@@ -1116,8 +1494,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return [];
     }
 
+    const combatRng = resolveRunRng(state, 'combat', rng);
     const prevStatus = state.combat.status;
-    const res = tickCombat(state.combat, dt, rng);
+    const res = tickCombat(state.combat, dt, combatRng);
     const updatedStats = accumulateCombatEvents(state.runStats, res.events);
 
     if (
@@ -1125,11 +1504,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       res.state.status === 'run_victory' &&
       state.rewardedWaveNumber !== res.state.waveNumber
     ) {
+      const rewardRng = resolveRunRng(state, 'rewards', rng);
       const campBonuses = getCampBonuses(state.meta);
       const ascMods = getAscensionModifiers(state.ascensionLevel);
-      const bossReward = generateWaveRewards(res.state.waveNumber, rng, {
+      const bossReward = generateWaveRewards(res.state.waveNumber, rewardRng, {
         idPrefix: `boss_w${res.state.waveNumber}_r${state.nextIdSeq}`,
         bonusItemCount: campBonuses.extraLootChoice,
+        bonusRelicCount: state.dailyConfig?.mutator.bonusRelicsPerWave ?? 0,
         guaranteedMinRarity: state.ascensionLevel > 0 ? 'epic' : 'rare',
         rarityBoost: ascMods.rarityBoost,
       });
@@ -1147,12 +1528,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
         highestRarity: bestRarity,
         ascensionKeysEarned: updatedStats.ascensionKeysEarned + 1,
       };
-      const nextMeta = recordRunVictory(
+      let nextMeta = recordRunVictory(
         state.meta,
         state.biomeId,
         state.ascensionLevel,
         finalRunStats,
       );
+      if (state.isDailyRun && state.dailyConfig) {
+        nextMeta = recordDailyHistoryEntry(nextMeta, {
+          dateKey: state.dailyConfig.dateKey,
+          biomeId: state.dailyConfig.biomeId,
+          ascensionLevel: state.dailyConfig.ascensionLevel,
+          mutatorId: state.dailyConfig.mutator.id,
+          cleared: true,
+          wavesCleared: finalRunStats.wavesCleared,
+          perfectParries: finalRunStats.perfectParries,
+          perfectDodges: finalRunStats.perfectDodges,
+          highestRarity: finalRunStats.highestRarity,
+        });
+      }
       saveMetaProfile(nextMeta);
       clearSavedRun();
 
@@ -1178,12 +1572,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
       res.state.status === 'wave_clear' &&
       state.rewardedWaveNumber !== res.state.waveNumber
     ) {
+      const rewardRng = resolveRunRng(state, 'rewards', rng);
+      const roadRng = resolveRunRng(state, 'roads', rng);
       const campBonuses = getCampBonuses(state.meta);
       const ascMods = getAscensionModifiers(state.ascensionLevel);
+      const activeRoad = state.activeWaveRoadChoice;
       const isEvenWave = res.state.waveNumber % 2 === 0;
-      const rewardBundle = generateWaveRewards(res.state.waveNumber, rng, {
+      const isEndlessBossClear = res.state.waveNumber >= 10 && res.state.waveNumber % 5 === 0;
+      const roadBonusItems = activeRoad?.bonusClearItems ?? 0;
+      const roadBonusScrap = (activeRoad?.bonusClearScrap ?? 0) + (isEndlessBossClear ? 40 : 0);
+      const rewardBundle = generateWaveRewards(res.state.waveNumber, rewardRng, {
         idPrefix: `w${res.state.waveNumber}_r${state.nextIdSeq}`,
-        bonusItemCount: isEvenWave ? campBonuses.extraLootChoice : 0,
+        bonusItemCount:
+          (isEvenWave ? campBonuses.extraLootChoice : 0) +
+          roadBonusItems +
+          (isEndlessBossClear ? 1 : 0),
+        bonusRelicCount: state.dailyConfig?.mutator.bonusRelicsPerWave ?? 0,
+        guaranteedMinRarity: isEndlessBossClear
+          ? 'epic'
+          : activeRoad?.bonusClearMinRarity,
         rarityBoost: ascMods.rarityBoost,
       });
       const nextTray = [...state.lootTray, ...rewardBundle.items];
@@ -1198,6 +1605,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         rewardBundle.companionBoxCount > 0
           ? ` + ${rewardBundle.companionBoxCount} Companion Box!`
           : '';
+      const scrapSuffix = roadBonusScrap > 0 ? ` +${roadBonusScrap} Scrap` : '';
 
       const nextRunStats: RunStats = {
         ...updatedStats,
@@ -1206,6 +1614,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
       };
       const nextPendingBoxes = state.pendingCompanionBoxes + rewardBundle.companionBoxCount;
       const nextSeq = state.nextIdSeq + rewardBundle.items.length;
+      const nextScrap = state.scrap + roadBonusScrap;
+      const nextRoadChoices = generateRoadChoices(res.state.waveNumber + 1, state.biomeId, roadRng);
+
+      let nextMeta = state.meta;
+      if (res.state.waveNumber >= 6 && res.state.waveNumber > state.meta.lifetimeStats.highestEndlessWave) {
+        nextMeta = {
+          ...state.meta,
+          lifetimeStats: {
+            ...state.meta.lifetimeStats,
+            highestEndlessWave: res.state.waveNumber,
+          },
+        };
+        saveMetaProfile(nextMeta);
+      }
 
       const snapshot: SavedRunSnapshot = {
         version: RUN_SNAPSHOT_VERSION,
@@ -1216,8 +1638,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
         lootTray: nextTray,
         trayRotations: nextTrayRotations,
         companions: state.companions,
-        scrap: state.scrap,
+        scrap: nextScrap,
         pendingCompanionBoxes: nextPendingBoxes,
+        roadChoices: nextRoadChoices,
+        selectedRoadChoice: null,
+        roadChoiceLocked: false,
+        tinkerDiscountActive: false,
+        dailyConfig: state.dailyConfig,
+        isEndlessMode: state.isEndlessMode || res.state.waveNumber >= 6,
         runStats: nextRunStats,
         nextIdSeq: nextSeq,
         savedAtIso: new Date().toISOString(),
@@ -1225,19 +1653,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
       saveActiveRun(snapshot);
 
       set({
+        meta: nextMeta,
         savedRun: snapshot,
         combat: res.state,
         lootTray: nextTray,
         trayRotations: nextTrayRotations,
+        scrap: nextScrap,
         lastWaveReward: rewardBundle,
         pendingChestReveal: rewardBundle,
         rewardedWaveNumber: res.state.waveNumber,
         pendingCompanionBoxes: nextPendingBoxes,
+        roadChoices: nextRoadChoices,
+        selectedRoadChoice: null,
+        activeWaveRoadChoice: null,
+        roadChoiceLocked: false,
+        tinkerDiscountActive: false,
         runStats: nextRunStats,
         isBagOpen: true,
         isCombatPaused: true,
         nextIdSeq: nextSeq,
-        toastMessage: `Wave ${res.state.waveNumber} Cleared! +${rewardBundle.items.length} Items Dropped${boxSuffix}`,
+        toastMessage: `Wave ${res.state.waveNumber} Cleared! +${rewardBundle.items.length} Items Dropped${scrapSuffix}${boxSuffix}`,
       });
     } else {
       set({
@@ -1250,10 +1685,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return res.events;
   },
 
-  combatAttack: (rng = Math.random) => {
+  combatAttack: (rng) => {
     const state = get();
     if (state.isCombatPaused) return [];
-    const res = triggerPlayerAttack(state.combat, rng);
+    const res = triggerPlayerAttack(state.combat, resolveRunRng(state, 'combat', rng));
     if (res.state !== state.combat) {
       set({ combat: res.state });
     }
@@ -1282,10 +1717,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return res.events;
   },
 
-  setAttackHeld: (held, rng = Math.random) => {
+  setAttackHeld: (held, rng) => {
     const state = get();
     if (held && state.isCombatPaused) return [];
-    const res = setPlayerAttackHeld(state.combat, held, rng);
+    const res = setPlayerAttackHeld(state.combat, held, resolveRunRng(state, 'combat', rng));
     if (res.state !== state.combat) {
       set({ combat: res.state });
     }
@@ -1301,10 +1736,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
-  combatSpecial: (rng = Math.random) => {
+  combatSpecial: (rng) => {
     const state = get();
     if (state.isCombatPaused) return [];
-    const res = triggerPlayerSpecial(state.combat, rng);
+    const res = triggerPlayerSpecial(state.combat, resolveRunRng(state, 'combat', rng));
     if (res.state !== state.combat) {
       set({ combat: res.state });
     }
@@ -1312,10 +1747,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return res.events;
   },
 
-  combatUltimate: (rng = Math.random) => {
+  combatUltimate: (rng) => {
     const state = get();
     if (state.isCombatPaused) return [];
-    const res = triggerPlayerUltimate(state.combat, rng);
+    const res = triggerPlayerUltimate(state.combat, resolveRunRng(state, 'combat', rng));
     if (res.state !== state.combat) {
       set({ combat: res.state });
     }
@@ -1326,12 +1761,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   restartWave: (waveNumber) => {
     const state = get();
     const targetWave = waveNumber ?? state.combat.waveNumber;
-    const nextCombat = createCombatState(
-      state.loadout,
-      state.companions,
-      targetWave,
+    const enemies = applyDailyMutatorToEnemies(
       getBiomeWaveEnemies(state.biomeId, targetWave, state.ascensionLevel),
+      state.dailyConfig?.mutator,
     );
+    const nextCombat = createCombatState(state.loadout, state.companions, targetWave, enemies);
     set({
       combat: nextCombat,
       isBagOpen: false,
@@ -1347,12 +1781,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
   startNextWave: () => {
     const state = get();
     const targetWave = state.combat.waveNumber + 1;
-    const nextCombat = createNextWaveCombatState(
+    const chosenRoad = state.selectedRoadChoice ?? createStandardRoadChoice(targetWave);
+    const baseEnemies = applyDailyMutatorToEnemies(
+      getBiomeWaveEnemies(state.biomeId, targetWave, state.ascensionLevel),
+      state.dailyConfig?.mutator,
+    );
+    const roadScaledEnemies = applyRoadChoiceToEnemies(baseEnemies, chosenRoad);
+    const rawNextCombat = createNextWaveCombatState(
       state.combat,
       state.loadout,
       state.companions,
-      getBiomeWaveEnemies(state.biomeId, targetWave, state.ascensionLevel),
+      roadScaledEnemies,
     );
+    const nextCombat = applyRoadChoiceToCombatState(rawNextCombat, chosenRoad);
+
+    const isNextBoss = targetWave % 5 === 0;
+    const roadLabel = isNextBoss
+      ? `BOSS FIGHT — Wave ${targetWave}!`
+      : chosenRoad.kind === 'elite_ambush'
+        ? `Wave ${targetWave} — Elite Ambush!`
+        : chosenRoad.kind === 'blood_shrine'
+          ? `Wave ${targetWave} — Blood Pact (75% HP)!`
+          : `Advancing to Wave ${targetWave}!`;
+
     set({
       combat: nextCombat,
       isBagOpen: false,
@@ -1361,7 +1812,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       lastWaveReward: null,
       pendingChestReveal: null,
       rewardedWaveNumber: null,
-      toastMessage: targetWave >= 5 ? `BOSS FIGHT — Wave ${targetWave}!` : `Advancing to Wave ${targetWave}!`,
+      roadChoices: [],
+      selectedRoadChoice: null,
+      activeWaveRoadChoice: isNextBoss ? null : chosenRoad,
+      roadChoiceLocked: false,
+      tinkerDiscountActive: false,
+      toastMessage: roadLabel,
     });
   },
 

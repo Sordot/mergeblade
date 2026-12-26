@@ -50,6 +50,15 @@ export const STARTER_WEAPONS: readonly ItemDefinition[] = [
     baseStats: { damage: 7, critChance: 0.12, attackSpeed: 1.2 },
     description: 'Quick twin-edged blade with high critical chance.',
   },
+  {
+    id: 'iron_warhammer',
+    name: 'Iron Warhammer',
+    category: 'weapon',
+    archetype: 'warhammer',
+    shape: SHAPES['1x2'],
+    baseStats: { damage: 17, critChance: 0.04 },
+    description: 'Heavy crushing maul (0.46s swing). Cracks enemy armor in 2 hits without a Parry.',
+  },
 ] as const;
 
 /**
@@ -82,6 +91,15 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     shape: SHAPES['1x2'],
     baseStats: { armor: 7, maxHp: 12, blockWindow: 0.05 },
     description: 'Iron-rimmed wooden buckler that widens Perfect Parry timing.',
+  },
+  {
+    id: 'parry_buckler',
+    name: 'Duelist Buckler',
+    category: 'armor',
+    archetype: 'buckler',
+    shape: SHAPES['1x2'],
+    baseStats: { armor: 6, maxHp: 10, blockWindow: 0.06 },
+    description: 'Agile parry shield granting +60ms Parry window and +15% Punish damage.',
   },
 ] as const;
 
@@ -133,7 +151,7 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'storm_relic',
     shape: SHAPES.T,
-    baseStats: { damage: 13, critChance: 0.08, attackSpeed: 1.12, dodgeWindow: 0.02 },
+    baseStats: { damage: 8, critChance: 0.08, attackSpeed: 1.12, dodgeWindow: 0.02 },
     description: 'T-shaped conducting crest. +6% Crit Chance per adjacent Weapon.',
   },
   {
@@ -142,8 +160,26 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'blood_relic',
     shape: SHAPES.hook,
-    baseStats: { damage: 16, critChance: 0.1, dodgeWindow: 0.03 },
+    baseStats: { damage: 10, critChance: 0.1, dodgeWindow: 0.03 },
     description: 'Hooked obsidian talisman. +12% weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor.',
+  },
+  {
+    id: 'chrono_prism',
+    name: 'Chrono Prism',
+    category: 'relic',
+    archetype: 'chrono_prism',
+    shape: SHAPES.Z,
+    baseStats: { damage: 8, critChance: 0.07, dodgeWindow: 0.025, attackSpeed: 1.1 },
+    description: 'Z-shaped temporal crystal. Applies Chill & Shock; +0.15x Punish & +4% Crit per adjacent Gear.',
+  },
+  {
+    id: 'titan_core',
+    name: 'Titan Core',
+    category: 'relic',
+    archetype: 'titan_core',
+    shape: SHAPES['2x2'],
+    baseStats: { damage: 7, armor: 11, maxHp: 28, blockWindow: 0.04 },
+    description: 'Dense 2x2 relic anchor. +12% Weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor.',
   },
 ] as const;
 

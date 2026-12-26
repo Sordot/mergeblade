@@ -2,11 +2,13 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { MAX_CHARGE } from '../engine';
 import { useGameStore } from '../store/gameStore';
+import { formatKeybindLabel } from '../store/persistence';
 
 const WEAPON_LABELS = {
   sword: 'Sword',
   axe: 'Axe',
   dagger: 'Dagger',
+  warhammer: 'Hammer',
   unarmed: 'Fist',
 } as const;
 
@@ -31,6 +33,8 @@ export function CombatHUD() {
     weaponArchetype,
     gridItemsCount,
     trayCount,
+    keybinds,
+    highContrastTelegraphs,
   } = useGameStore(
     useShallow((state) => {
       const { combat } = state;
@@ -61,6 +65,8 @@ export function CombatHUD() {
         weaponArchetype: loadout.weaponArchetype,
         gridItemsCount: Object.keys(state.grid.items).length,
         trayCount: state.lootTray.length,
+        keybinds: state.settings.keybinds,
+        highContrastTelegraphs: state.settings.highContrastTelegraphs,
       };
     }),
   );
@@ -98,9 +104,9 @@ export function CombatHUD() {
   } else if (defendHeld) {
     defendSubLabel = 'GUARDING';
   } else if (telegraphType === 'block_only') {
-    defendSubLabel = 'HOLD BLOCK';
+    defendSubLabel = highContrastTelegraphs ? '■ HOLD BLOCK' : 'HOLD BLOCK';
   } else if (telegraphType === 'dodge_only') {
-    defendSubLabel = 'TAP DODGE!';
+    defendSubLabel = highContrastTelegraphs ? '▲ TAP DODGE!' : 'TAP DODGE!';
   } else if (isAttackCommitted) {
     defendSubLabel = 'SWINGING';
   } else if (defendOnCooldown) {
@@ -122,6 +128,7 @@ export function CombatHUD() {
               defendHeld ? 'thumb-btn--defend-active' : '',
               !isGuardCrushed && telegraphType === 'block_only' ? 'thumb-btn--telegraph-block' : '',
               !isGuardCrushed && telegraphType === 'dodge_only' ? 'thumb-btn--telegraph-dodge' : '',
+              highContrastTelegraphs ? 'thumb-btn--high-contrast' : '',
               defendOnCooldown || isAttackCommitted ? 'thumb-btn--cooling' : '',
             ]
               .filter(Boolean)
@@ -132,7 +139,7 @@ export function CombatHUD() {
             onPointerCancel={() => releaseDefend()}
             onPointerLeave={() => releaseDefend()}
           >
-            <kbd className="keycap-badge">SHIFT</kbd>
+            <kbd className="keycap-badge">{formatKeybindLabel(keybinds.defend)}</kbd>
             <span className="thumb-btn-title">DEFEND</span>
             <span className="thumb-btn-sub">{defendSubLabel}</span>
           </button>
@@ -160,7 +167,9 @@ export function CombatHUD() {
               <span className="bag-pill-counts">
                 {gridItemsCount} • {trayCount}
               </span>
-              <kbd className="keycap-badge keycap-badge--inline">B</kbd>
+              <kbd className="keycap-badge keycap-badge--inline">
+                {formatKeybindLabel(keybinds.backpack)}
+              </kbd>
             </button>
           )}
         </div>
@@ -181,7 +190,9 @@ export function CombatHUD() {
                 style={{ height: `${Math.min(100, specialCharge)}%` }}
                 aria-hidden="true"
               />
-              <kbd className="keycap-badge keycap-badge--sm">E</kbd>
+              <kbd className="keycap-badge keycap-badge--sm">
+                {formatKeybindLabel(keybinds.special)}
+              </kbd>
               <span className="thumb-btn-title thumb-btn-title--sm">SPEC</span>
               <span className="thumb-btn-sub">
                 {specialReady ? 'READY' : `${specialCharge}%`}
@@ -201,7 +212,9 @@ export function CombatHUD() {
                 style={{ height: `${Math.min(100, ultimateCharge)}%` }}
                 aria-hidden="true"
               />
-              <kbd className="keycap-badge keycap-badge--sm">Q</kbd>
+              <kbd className="keycap-badge keycap-badge--sm">
+                {formatKeybindLabel(keybinds.ultimate)}
+              </kbd>
               <span className="thumb-btn-title thumb-btn-title--sm">ULT</span>
               <span className="thumb-btn-sub">
                 {ultimateReady ? 'READY' : `${ultimateCharge}%`}
@@ -232,7 +245,7 @@ export function CombatHUD() {
               style={{ transform: `scaleY(${attackCdRatio})` }}
               aria-hidden="true"
             />
-            <kbd className="keycap-badge">SPACE</kbd>
+            <kbd className="keycap-badge">{formatKeybindLabel(keybinds.attack)}</kbd>
             <span className="thumb-btn-title">ATTACK</span>
             <span className="thumb-btn-sub">
               {isPunishActive ? `PUNISH x${punishMultiplier.toFixed(2)}` : WEAPON_LABELS[weaponArchetype]}

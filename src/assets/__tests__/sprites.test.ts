@@ -31,7 +31,7 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       expect(entry.dataUrl).toMatch(/^\/assets\/enemies\/.*\.json$/);
     }
 
-    for (const weapon of ['sword', 'axe', 'dagger', 'unarmed'] as const) {
+    for (const weapon of ['sword', 'axe', 'dagger', 'warhammer', 'unarmed'] as const) {
       expect(WEAPON_SPRITE_MANIFEST[weapon]).toMatch(/^\/assets\/weapons\/.*\.png$/);
     }
   });

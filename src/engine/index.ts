@@ -9,3 +9,5 @@ export * from './combat';
 export * from './rewards';
 export * from './forge';
 export * from './meta';
+export * from './roadEvents';
+export * from './daily';

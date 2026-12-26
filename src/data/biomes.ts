@@ -1,7 +1,8 @@
 import type { BiomeDefinition, BiomeId, EnemyDefinition } from '../engine/types';
-import { ENEMIES_BY_ID, STARTER_ENEMIES } from './enemies';
+import { ADVANCED_ENEMIES, BOSS_ENEMIES, ENEMIES_BY_ID, STARTER_ENEMIES } from './enemies';
 
 export const WAVES_PER_BIOME_RUN = 5;
+export const ENDLESS_WAVE_EXPONENTIAL_BASE = 1.12;
 
 export const BIOMES: readonly BiomeDefinition[] = [
   {
@@ -33,8 +34,8 @@ export const BIOMES: readonly BiomeDefinition[] = [
     wavesPerRun: WAVES_PER_BIOME_RUN,
     standardEnemyIds: ['dire_boar', 'shadow_stalker', 'road_bandit', 'shieldbearer', 'iron_brute'],
     bossId: 'cinder_behemoth',
-    hpMultiplier: 1.22,
-    damageMultiplier: 1.15,
+    hpMultiplier: 1.32,
+    damageMultiplier: 1.25,
     unlockRequiresBiomeId: 'twilight_road',
     palette: {
       skyTop: '#180907',
@@ -56,8 +57,8 @@ export const BIOMES: readonly BiomeDefinition[] = [
     wavesPerRun: WAVES_PER_BIOME_RUN,
     standardEnemyIds: ['shieldbearer', 'iron_brute', 'shadow_stalker', 'road_bandit'],
     bossId: 'obsidian_warden',
-    hpMultiplier: 1.45,
-    damageMultiplier: 1.28,
+    hpMultiplier: 1.65,
+    damageMultiplier: 1.45,
     unlockRequiresBiomeId: 'ashen_wastes',
     palette: {
       skyTop: '#090915',
@@ -81,10 +82,12 @@ export const BIOMES_BY_ID: Readonly<Record<BiomeId, BiomeDefinition>> = {
 };
 
 /**
- * Builds the enemy roster for a given Biome, Wave (1..5), and Ascension Level (0..N).
+ * Builds the enemy roster for a given Biome, Wave (1..5 or Endless 6+), and Ascension Level (0..N).
  * - Wave 1 of Twilight Road at Ascension 0 keeps the exact starter trio for benchmark parity.
  * - Waves 2–4 mix in Shieldbearer and Shadow Stalker scaled by wave, biome, and ascension.
- * - Wave 5 spawns the single Biome Road Boss.
+ * - Wave 5 spawns the Biome's signature Road Boss.
+ * - Wave 6+ (Endless Mode): smooth exponential scaling (`1.12^(wave - 5)`), rotating all
+ *   standard archetypes on non-boss waves and a scaled Road Boss every 5th wave (10, 15, 20...).
  */
 export function getBiomeWaveEnemies(
   biomeId: BiomeId,
@@ -98,8 +101,8 @@ export function getBiomeWaveEnemies(
   const ascHpScale = 1 + safeAscension * 0.15;
   const ascDmgScale = 1 + safeAscension * 0.1;
 
-  // Wave 5: Single Road Boss encounter
-  if (safeWave >= biome.wavesPerRun) {
+  // Wave 5: Biome's signature Road Boss
+  if (safeWave === biome.wavesPerRun) {
     const boss = ENEMIES_BY_ID[biome.bossId] ?? ENEMIES_BY_ID.iron_warlord;
     return [
       {
@@ -109,6 +112,36 @@ export function getBiomeWaveEnemies(
         moves: boss.moves.map((m) => ({ ...m })),
       },
     ];
+  }
+
+  // Endless Mode (Wave 6+): Exponential scaling & rotating Road Boss every 5 waves (10, 15, 20...)
+  if (safeWave > biome.wavesPerRun) {
+    const endlessExp = Math.pow(ENDLESS_WAVE_EXPONENTIAL_BASE, safeWave - biome.wavesPerRun);
+
+    if (safeWave % biome.wavesPerRun === 0) {
+      const bossRotationIndex = (Math.floor(safeWave / biome.wavesPerRun) - 1) % BOSS_ENEMIES.length;
+      const boss = BOSS_ENEMIES[bossRotationIndex] ?? ENEMIES_BY_ID.iron_warlord;
+      return [
+        {
+          ...boss,
+          maxHp: Math.round(boss.maxHp * endlessExp * ascHpScale),
+          attackDamage: Math.round(boss.attackDamage * endlessExp * ascDmgScale),
+          moves: boss.moves.map((m) => ({ ...m })),
+        },
+      ];
+    }
+
+    const allStandard: readonly EnemyDefinition[] = [...STARTER_ENEMIES, ...ADVANCED_ENEMIES];
+    const rotated = allStandard.map((_, idx) => allStandard[(idx + safeWave) % allStandard.length]);
+    const wave4BaseHp = (1 + 3 * 0.18) * biome.hpMultiplier;
+    const wave4BaseDmg = (1 + 3 * 0.12) * biome.damageMultiplier;
+
+    return rotated.map((enemy) => ({
+      ...enemy,
+      maxHp: Math.round(enemy.maxHp * wave4BaseHp * endlessExp * ascHpScale),
+      attackDamage: Math.round(enemy.attackDamage * wave4BaseDmg * endlessExp * ascDmgScale),
+      moves: enemy.moves.map((m) => ({ ...m })),
+    }));
   }
 
   // Wave 1 on Twilight Road uses classic starter trio; deeper waves & biomes introduce full roster

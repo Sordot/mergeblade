@@ -112,14 +112,19 @@ export function generateWaveRewards(
 
   // 2–3 items per wave, gently increasing 3-item frequency on deeper waves (+ optional bonus items)
   const thirdItemChance = Math.min(0.75, 0.4 + (safeWave - 1) * 0.08);
-  const itemCount =
+  const baseCount =
     (clampUnit(rng()) < thirdItemChance ? 3 : 2) + Math.max(0, options.bonusItemCount ?? 0);
+  const bonusRelicCount = Math.max(0, options.bonusRelicCount ?? 0);
+  const itemCount = baseCount + bonusRelicCount;
 
   const items: ItemInstance[] = [];
 
   for (let i = 0; i < itemCount; i++) {
     let pool: readonly ItemDefinition[];
-    if (i === 0) {
+    if (i >= baseCount) {
+      // Dedicated bonus Relic slot (e.g. Daily Relic Surge mutator)
+      pool = STARTER_RELICS;
+    } else if (i === 0) {
       // Slot 1: always a weapon or armor piece
       pool = GEAR_REWARD_POOL;
     } else if (i === 1) {

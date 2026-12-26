@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
   BUY_COMPANION_BOX_BASE_COST,
   FORGE_ITEM_BASE_COST,
+  WANDERING_TINKER_DISCOUNT_RATIO,
   canMergeItems,
   canPlaceItem,
   getCampBonuses,
@@ -23,6 +24,7 @@ import { useGameStore } from '../store/gameStore';
 import { BackpackGrid } from './BackpackGrid';
 import { ItemInspector } from './ItemInspector';
 import { LootTray } from './LootTray';
+import { RoadForkBar } from './RoadForkBar';
 
 const DRAG_THRESHOLD_PX = 6;
 
@@ -62,10 +64,14 @@ export function getArchetypeShortCode(archetype: string): string {
       return 'AXE';
     case 'dagger':
       return 'DAG';
+    case 'warhammer':
+      return 'HAM';
     case 'chestplate':
       return 'ARM';
     case 'shield':
       return 'SHD';
+    case 'buckler':
+      return 'BCK';
     case 'flame_relic':
       return 'FLM';
     case 'frost_relic':
@@ -76,6 +82,10 @@ export function getArchetypeShortCode(archetype: string): string {
       return 'STM';
     case 'blood_relic':
       return 'BLD';
+    case 'chrono_prism':
+      return 'CHR';
+    case 'titan_core':
+      return 'TTN';
     default:
       return archetype.slice(0, 3).toUpperCase();
   }
@@ -154,6 +164,7 @@ export function BackpackDrawer() {
   const loadout = useGameStore((state) => state.loadout);
   const scrap = useGameStore((state) => state.scrap);
   const meta = useGameStore((state) => state.meta);
+  const tinkerDiscountActive = useGameStore((state) => state.tinkerDiscountActive);
   const isBagOpen = useGameStore((state) => state.isBagOpen);
   const combatStatus = useGameStore((state) => state.combat.status);
   const waveNumber = useGameStore((state) => state.combat.waveNumber);
@@ -390,13 +401,13 @@ export function BackpackDrawer() {
   );
 
   const campBonuses = useMemo(() => getCampBonuses(meta), [meta]);
-  const forgeItemCost = getDiscountedForgeCost(
-    FORGE_ITEM_BASE_COST,
-    campBonuses.forgeDiscountRatio,
-  );
+  const effectiveForgeDiscount = tinkerDiscountActive
+    ? 1 - (1 - campBonuses.forgeDiscountRatio) * (1 - WANDERING_TINKER_DISCOUNT_RATIO)
+    : campBonuses.forgeDiscountRatio;
+  const forgeItemCost = getDiscountedForgeCost(FORGE_ITEM_BASE_COST, effectiveForgeDiscount);
   const companionBoxCost = getDiscountedForgeCost(
     BUY_COMPANION_BOX_BASE_COST,
-    campBonuses.forgeDiscountRatio,
+    effectiveForgeDiscount,
   );
 
   const occupiedCells = useMemo(() => getOccupiedCellCount(grid), [grid]);
@@ -475,14 +486,53 @@ export function BackpackDrawer() {
             >
               SYN {loadout.activeSynergies.length}
             </span>
+            {loadout.statusProfile.burnChance > 0 && (
+              <span className="drawer-stat-pill">
+                🔥 {Math.round(loadout.statusProfile.burnChance * 100)}%
+              </span>
+            )}
+            {loadout.statusProfile.chillChance > 0 && (
+              <span className="drawer-stat-pill">
+                ❄️ {Math.round(loadout.statusProfile.chillChance * 100)}%
+              </span>
+            )}
+            {loadout.statusProfile.bleedChance > 0 && (
+              <span className="drawer-stat-pill">
+                🩸 {Math.round(loadout.statusProfile.bleedChance * 100)}%
+              </span>
+            )}
+            {loadout.statusProfile.shockChance > 0 && (
+              <span className="drawer-stat-pill">
+                ⚡ {Math.round(loadout.statusProfile.shockChance * 100)}%
+              </span>
+            )}
           </div>
+
+          {loadout.activeSetBonuses.length > 0 && (
+            <div className="drawer-set-bonuses" aria-label="Active Set Bonuses">
+              {loadout.activeSetBonuses.map((bonus) => (
+                <span
+                  key={bonus.id}
+                  className="set-bonus-pill"
+                  title={`${bonus.name}: ${bonus.description}`}
+                >
+                  ★ {bonus.name} ({bonus.description})
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="drawer-body">
           {activeTab === 'forge' ? (
             <section className="scrap-forge-panel" aria-label="Scrap Forge crafting">
               <div className="forge-intro">
-                <h3 className="forge-heading">Scrap Forge</h3>
+                <div className="forge-heading-row">
+                  <h3 className="forge-heading">Scrap Forge</h3>
+                  {tinkerDiscountActive && (
+                    <span className="tinker-discount-pill">WANDERING TINKER -50% (1×)</span>
+                  )}
+                </div>
                 <p className="forge-desc">
                   Salvage unwanted gear from your grid or tray, then craft targeted pieces or
                   reroll Epic+ affixes in the Inspector.
@@ -624,6 +674,7 @@ export function BackpackDrawer() {
 
         {(combatStatus === 'wave_clear' || combatStatus === 'defeated') && (
           <div className="drawer-footer-cta">
+            {combatStatus === 'wave_clear' && <RoadForkBar />}
             {combatStatus === 'wave_clear' ? (
               <button
                 type="button"

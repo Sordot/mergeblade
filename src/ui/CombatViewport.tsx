@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { CombatCanvasRenderer } from '../renderer/combatCanvas';
 import { subscribeCombatEvents, useGameStore } from '../store/gameStore';
+import { matchesKeybind, type KeybindMap } from '../store/persistence';
 import { AudioToggleButton } from './AudioToggleButton';
 import { CombatHUD } from './CombatHUD';
 import { CompanionBar } from './CompanionBar';
@@ -79,6 +80,7 @@ export function CombatViewport() {
   );
 
   const toggleBag = useGameStore((state) => state.toggleBag);
+  const openSettings = useGameStore((state) => state.openSettings);
   const startNextWave = useGameStore((state) => state.startNextWave);
   const restartWave = useGameStore((state) => state.restartWave);
   const endRunToSummary = useGameStore((state) => state.endRunToSummary);
@@ -129,6 +131,11 @@ export function CombatViewport() {
           latest.combat,
           latest.isCombatPaused,
           BIOMES_BY_ID[latest.biomeId]?.palette,
+          {
+            biomeId: latest.biomeId,
+            reducedMotion: latest.settings.reducedMotion,
+            highContrastTelegraphs: latest.settings.highContrastTelegraphs,
+          },
         );
       });
       resizeObserver.observe(canvasEl);
@@ -166,6 +173,11 @@ export function CombatViewport() {
           latest.combat,
           latest.isCombatPaused,
           BIOMES_BY_ID[latest.biomeId]?.palette,
+          {
+            biomeId: latest.biomeId,
+            reducedMotion: latest.settings.reducedMotion,
+            highContrastTelegraphs: latest.settings.highContrastTelegraphs,
+          },
         );
       }
 
@@ -181,16 +193,47 @@ export function CombatViewport() {
     };
   }, []);
 
-  // Desktop keyboard bindings (unified press/release parity + stuck-key blur safety)
+  // Desktop keyboard bindings (custom keybinds + ergonomic secondary aliases + blur safety)
   useEffect(() => {
-    const isAttackKey = (event: KeyboardEvent) => {
+    const isBoundElsewhere = (kb: KeybindMap, currentAction: keyof KeybindMap, alias: string) =>
+      (Object.keys(kb) as (keyof KeybindMap)[]).some(
+        (act) => act !== currentAction && kb[act].toLowerCase() === alias.toLowerCase(),
+      );
+
+    const isAttackKey = (event: KeyboardEvent, kb: KeybindMap) => {
+      if (matchesKeybind(event, kb.attack)) return true;
       const lower = event.key.toLowerCase();
-      return event.code === 'Space' || event.key === ' ' || lower === 'j' || lower === 'd';
+      return (
+        (lower === 'j' && !isBoundElsewhere(kb, 'attack', 'j')) ||
+        (lower === 'd' && !isBoundElsewhere(kb, 'attack', 'd'))
+      );
     };
 
-    const isDefendKey = (event: KeyboardEvent) => {
+    const isDefendKey = (event: KeyboardEvent, kb: KeybindMap) => {
+      if (matchesKeybind(event, kb.defend)) return true;
       const lower = event.key.toLowerCase();
-      return event.key === 'Shift' || lower === 'a' || lower === 'k';
+      return (
+        (lower === 'a' && !isBoundElsewhere(kb, 'defend', 'a')) ||
+        (lower === 'k' && !isBoundElsewhere(kb, 'defend', 'k'))
+      );
+    };
+
+    const isSpecialKey = (event: KeyboardEvent, kb: KeybindMap) => {
+      if (matchesKeybind(event, kb.special)) return true;
+      const lower = event.key.toLowerCase();
+      return (
+        (event.key === '1' && !isBoundElsewhere(kb, 'special', '1')) ||
+        (lower === 'l' && !isBoundElsewhere(kb, 'special', 'l'))
+      );
+    };
+
+    const isUltimateKey = (event: KeyboardEvent, kb: KeybindMap) => {
+      if (matchesKeybind(event, kb.ultimate)) return true;
+      const lower = event.key.toLowerCase();
+      return (
+        (event.key === '2' && !isBoundElsewhere(kb, 'ultimate', '2')) ||
+        (lower === 'u' && !isBoundElsewhere(kb, 'ultimate', 'u'))
+      );
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -201,13 +244,17 @@ export function CombatViewport() {
         return;
       }
 
-      const key = event.key;
-      const lower = key.toLowerCase();
       const state = useGameStore.getState();
+      if (state.isSettingsOpen) {
+        return;
+      }
+
+      const key = event.key;
+      const kb = state.settings.keybinds;
       const inActiveCombat =
         state.combat.status === 'fighting' || state.combat.status === 'wave_outro';
 
-      if (lower === 'b') {
+      if (matchesKeybind(event, kb.backpack)) {
         if (inActiveCombat) {
           return;
         }
@@ -236,8 +283,8 @@ export function CombatViewport() {
         return;
       }
 
-      // Attack (Hold-to-Attack parity): Space (primary) | aliases: J, D
-      if (isAttackKey(event)) {
+      // Attack (Hold-to-Attack parity)
+      if (isAttackKey(event, kb)) {
         event.preventDefault();
         if (!event.repeat) {
           state.setAttackHeld(true);
@@ -245,8 +292,8 @@ export function CombatViewport() {
         return;
       }
 
-      // Defend (Hold Block / Fresh Tap Dodge): Shift (primary) | aliases: A, K
-      if (isDefendKey(event)) {
+      // Defend (Hold Block / Fresh Tap Dodge)
+      if (isDefendKey(event, kb)) {
         event.preventDefault();
         if (!event.repeat) {
           state.pressDefend();
@@ -254,8 +301,8 @@ export function CombatViewport() {
         return;
       }
 
-      // Special: E (primary) | aliases: 1, L (strictly discrete)
-      if (lower === 'e' || key === '1' || lower === 'l') {
+      // Special (strictly discrete)
+      if (isSpecialKey(event, kb)) {
         event.preventDefault();
         if (!event.repeat) {
           state.combatSpecial();
@@ -263,8 +310,8 @@ export function CombatViewport() {
         return;
       }
 
-      // Ultimate: Q (primary) | aliases: 2, U (strictly discrete)
-      if (lower === 'q' || key === '2' || lower === 'u') {
+      // Ultimate (strictly discrete)
+      if (isUltimateKey(event, kb)) {
         event.preventDefault();
         if (!event.repeat) {
           state.combatUltimate();
@@ -274,11 +321,12 @@ export function CombatViewport() {
 
     const handleKeyUp = (event: KeyboardEvent) => {
       const state = useGameStore.getState();
-      if (isAttackKey(event)) {
+      const kb = state.settings.keybinds;
+      if (isAttackKey(event, kb)) {
         state.setAttackHeld(false);
         return;
       }
-      if (isDefendKey(event)) {
+      if (isDefendKey(event, kb)) {
         state.releaseDefend();
       }
     };
@@ -348,6 +396,15 @@ export function CombatViewport() {
                 <AudioToggleButton />
                 <button
                   type="button"
+                  className="hud-settings-btn"
+                  onClick={() => openSettings(true)}
+                  aria-label="Open Settings"
+                  title="Settings & Keybinds"
+                >
+                  ⚙
+                </button>
+                <button
+                  type="button"
                   className="hud-menu-btn"
                   onClick={() => returnToTitle()}
                   title="Return to Road Select"
@@ -358,7 +415,9 @@ export function CombatViewport() {
             ) : (
               <div className="wave-bar-row">
                 <span className="wave-badge">
-                  {biome.name.toUpperCase()} • W{waveNumber}/{biome.wavesPerRun}
+                  {waveNumber >= 6
+                    ? `ENDLESS • W${waveNumber}`
+                    : `${biome.name.toUpperCase()} • W${waveNumber}/${biome.wavesPerRun}`}
                   {ascensionLevel > 0 ? ` • A${ascensionLevel}` : ''}
                 </span>
                 <div className="wave-progress-track" aria-label="Wave timer progress">
@@ -378,6 +437,15 @@ export function CombatViewport() {
                 )}
                 <span className="wave-ko-pill">KO {enemiesDefeated}</span>
                 <AudioToggleButton />
+                <button
+                  type="button"
+                  className="hud-settings-btn"
+                  onClick={() => openSettings(true)}
+                  aria-label="Open Settings"
+                  title="Settings & Keybinds"
+                >
+                  ⚙
+                </button>
                 <button
                   type="button"
                   className="hud-menu-btn"
