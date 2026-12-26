@@ -5,11 +5,18 @@ import {
   BASE_PLAYER_ATTACK_DAMAGE,
   BASE_PLAYER_CRIT_CHANCE,
   BASE_PLAYER_MAX_HP,
+  BASE_PUNISH_DAMAGE_MULTIPLIER,
+  FIRST_OFFHAND_WEAPON_WEIGHT,
+  FROST_RELIC_PUNISH_PER_NEIGHBOR,
+  MAX_BLOCK_WINDOW_BONUS_SEC,
+  MAX_DODGE_WINDOW_BONUS_SEC,
   MAX_PLAYER_CRIT_CHANCE,
+  STORM_RELIC_CRIT_PER_WEAPON,
   computePlayerLoadout,
   createEmptyGrid,
   createItemInstance,
   mergeItems,
+  moveItem,
   placeItem,
 } from '../index';
 
@@ -22,7 +29,12 @@ function createSequenceRng(values: number[]): () => number {
   };
 }
 
-describe('computePlayerLoadout', () => {
+function computeEffectiveDps(loadout: ReturnType<typeof computePlayerLoadout>): number {
+  const avgCritMult = 1 + loadout.critChance * 0.75;
+  return (loadout.totalAttackDamage * avgCritMult) / loadout.attackCooldownSec;
+}
+
+describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
   it('returns bare-handed baseline stats on an empty 7x7 grid', () => {
     const loadout = computePlayerLoadout(createEmptyGrid());
 
@@ -34,73 +46,218 @@ describe('computePlayerLoadout', () => {
     expect(loadout.armorMitigation).toBe(0);
     expect(loadout.critChance).toBe(BASE_PLAYER_CRIT_CHANCE);
     expect(loadout.blockWindowBonusSec).toBe(0);
+    expect(loadout.dodgeWindowBonusSec).toBe(0);
+    expect(loadout.punishDamageMultiplier).toBe(BASE_PUNISH_DAMAGE_MULTIPLIER);
     expect(loadout.defendWindowSec).toBe(BASE_DEFEND_WINDOW_SEC);
     expect(loadout.weaponArchetype).toBe('unarmed');
     expect(loadout.weaponRarity).toBeNull();
+    expect(loadout.activeSynergies).toHaveLength(0);
   });
 
-  it('aggregates weapon damage, selects highest-rarity weapon archetype, and scales armor HP & mitigation', () => {
+  it('aggregates tiered weapon stacking (100% / 25% / 10%), selects highest-rarity weapon, and scales armor HP & mitigation', () => {
     let grid = createEmptyGrid();
-    const commonSword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_1');
+    const commonSword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_1'); // dmg 10
     const rareAxe = createItemInstance(ITEMS_BY_ID.war_cleaver, 'rare', 'axe_1'); // dmg 25
+    const thirdDagger = createItemInstance(ITEMS_BY_ID.rogue_dagger, 'common', 'dag_1'); // dmg 7
     const chestplate = createItemInstance(ITEMS_BY_ID.iron_chestplate, 'uncommon', 'chest_1');
     const buckler = createItemInstance(ITEMS_BY_ID.oak_buckler, 'common', 'buckler_1');
 
     grid = placeItem(grid, commonSword, 0, 0, 0);
     grid = placeItem(grid, rareAxe, 0, 1, 0);
-    grid = placeItem(grid, chestplate, 0, 2, 0);
-    grid = placeItem(grid, buckler, 0, 3, 0);
+    grid = placeItem(grid, thirdDagger, 0, 2, 0);
+    grid = placeItem(grid, chestplate, 0, 3, 0);
+    grid = placeItem(grid, buckler, 0, 4, 0);
 
     const loadout = computePlayerLoadout(grid);
 
-    // Primary weapon = rare axe (25) + 20% offhand sword (10 * 0.2 = 2) + base (10) = 37
-    expect(loadout.attackDamage).toBe(37);
+    const expectedWeaponBonus =
+      rareAxe.stats.damage! +
+      Math.floor(commonSword.stats.damage! * FIRST_OFFHAND_WEAPON_WEIGHT) +
+      Math.floor(thirdDagger.stats.damage! * 0.1);
+    expect(loadout.attackDamage).toBe(BASE_PLAYER_ATTACK_DAMAGE + expectedWeaponBonus);
     expect(loadout.weaponArchetype).toBe('axe');
     expect(loadout.weaponRarity).toBe('rare');
 
-    // Armor aggregates maxHp + armor*2 and positive damage mitigation
     const expectedArmor = chestplate.stats.armor! + buckler.stats.armor!;
     expect(loadout.totalArmor).toBe(expectedArmor);
     expect(loadout.maxHp).toBe(
-      BASE_PLAYER_MAX_HP + chestplate.stats.maxHp! + expectedArmor * 2,
+      BASE_PLAYER_MAX_HP +
+        chestplate.stats.maxHp! +
+        buckler.stats.maxHp! +
+        expectedArmor * 2,
     );
     expect(loadout.armorMitigation).toBeGreaterThan(0);
     expect(loadout.armorMitigation).toBeLessThanOrEqual(0.6);
-
-    // Buckler blockWindow extends defend timing window
     expect(loadout.blockWindowBonusSec).toBeCloseTo(buckler.stats.blockWindow!, 3);
-    expect(loadout.defendWindowSec).toBeCloseTo(
-      BASE_DEFEND_WINDOW_SEC + buckler.stats.blockWindow!,
+  });
+
+  it('activates T-relic adjacency synergy next to a Weapon and removes it when moved 1 cell away', () => {
+    let grid = createEmptyGrid();
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_1');
+    const storm = createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'storm_1');
+
+    // Storm Sigil T-shape at (0, 2) occupies (0,2),(0,3),(0,4),(1,3).
+    // Placing Sword (1x2) at (0, 1) occupies (0,1),(1,1) -> orthogonally adjacent at (0,1)-(0,2)!
+    grid = placeItem(grid, storm, 0, 2, 0);
+    grid = placeItem(grid, sword, 0, 1, 0);
+
+    const adjacentLoadout = computePlayerLoadout(grid);
+    expect(adjacentLoadout.activeSynergies.length).toBeGreaterThan(0);
+    expect(
+      adjacentLoadout.activeSynergies.some(
+        (link) => link.sourceId === 'storm_1' && link.targetId === 'sword_1',
+      ),
+    ).toBe(true);
+
+    // Move Sword 1 column left to (0, 0) -> no longer orthogonally adjacent to Storm Sigil
+    const separatedGrid = moveItem(grid, 'sword_1', 0, 0, 0);
+    const separatedLoadout = computePlayerLoadout(separatedGrid);
+    expect(separatedLoadout.activeSynergies).toHaveLength(0);
+    expect(adjacentLoadout.critChance).toBeCloseTo(
+      separatedLoadout.critChance + STORM_RELIC_CRIT_PER_WEAPON,
       3,
     );
   });
 
-  it('stacks relic passives and Epic+ bonus affixes while capping critChance cleanly', () => {
-    let grid = createEmptyGrid();
-    const emberStone = createItemInstance(ITEMS_BY_ID.ember_stone, 'rare', 'relic_1', [
-      { type: 'bonusDamage', value: 12, label: '+Bonus Damage' },
-      { type: 'blockWindow', value: 0.14, label: '+Block Window' },
-    ]);
-    const epicDagger = createItemInstance(ITEMS_BY_ID.rogue_dagger, 'legendary', 'dag_1', [
-      { type: 'critChance', value: 0.45, label: '+Crit Chance' },
-      { type: 'critChance', value: 0.45, label: '+Crit Chance' },
-    ]);
+  it('beats equal-rarity 1x1 Ember Stone spam with a well-packed mixed polyomino synergy build', () => {
+    // Grid A: 1 common Sword + 12 common 1x1 Ember Stones stuffed across the grid (14 cells total)
+    let spamGrid = createEmptyGrid();
+    spamGrid = placeItem(
+      spamGrid,
+      createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'spam_swd'),
+      0,
+      0,
+      0,
+    );
+    let stoneIdx = 0;
+    for (let r = 0; r < 3 && stoneIdx < 12; r++) {
+      for (let c = 1; c < 6 && stoneIdx < 12; c++) {
+        spamGrid = placeItem(
+          spamGrid,
+          createItemInstance(ITEMS_BY_ID.ember_stone, 'common', `spam_ember_${stoneIdx++}`),
+          r,
+          c,
+          0,
+        );
+      }
+    }
+    const spamLoadout = computePlayerLoadout(spamGrid);
 
-    grid = placeItem(grid, emberStone, 0, 0, 0);
-    grid = placeItem(grid, epicDagger, 0, 1, 0);
+    // Grid B: Same rarity (common), compact 14-cell mixed build:
+    // Sword (2) + Offhand Axe (2) + Iron Chestplate (2) + Storm Sigil T (4) + Reaper Hook (4) = 14 cells!
+    let mixedGrid = createEmptyGrid();
+    // T-shape at (0, 1): (0,1),(0,2),(0,3),(1,2)
+    mixedGrid = placeItem(
+      mixedGrid,
+      createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'mix_storm'),
+      0,
+      1,
+      0,
+    );
+    // Sword nestled right against T's left notch at (0, 0): (0,0),(1,0)
+    mixedGrid = placeItem(
+      mixedGrid,
+      createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'mix_swd'),
+      0,
+      0,
+      0,
+    );
+    // Axe nestled right against T's right notch at (0, 4): (0,4),(1,4)
+    mixedGrid = placeItem(
+      mixedGrid,
+      createItemInstance(ITEMS_BY_ID.war_cleaver, 'common', 'mix_axe'),
+      0,
+      4,
+      0,
+    );
+    // Reaper Hook at (2, 0): (2,0),(2,1),(3,1),(4,1) — touches Sword at (1,0)-(2,0)
+    mixedGrid = placeItem(
+      mixedGrid,
+      createItemInstance(ITEMS_BY_ID.reaper_hook, 'common', 'mix_hook'),
+      2,
+      0,
+      0,
+    );
+    // Iron Chestplate at (2, 2): (2,2),(3,2) — touches Reaper Hook at (2,1)-(2,2) & (3,1)-(3,2)
+    mixedGrid = placeItem(
+      mixedGrid,
+      createItemInstance(ITEMS_BY_ID.iron_chestplate, 'common', 'mix_armor'),
+      2,
+      2,
+      0,
+    );
+
+    const mixedLoadout = computePlayerLoadout(mixedGrid);
+
+    // Mixed polyomino synergy build strictly outperforms 1x1 spam on DPS, Max HP, Armor, AND synergies
+    expect(mixedLoadout.activeSynergies.length).toBeGreaterThanOrEqual(4);
+    expect(computeEffectiveDps(mixedLoadout)).toBeGreaterThan(computeEffectiveDps(spamLoadout));
+    expect(mixedLoadout.totalAttackDamage).toBeGreaterThan(spamLoadout.totalAttackDamage);
+    expect(mixedLoadout.maxHp).toBeGreaterThan(spamLoadout.maxHp);
+    expect(mixedLoadout.totalArmor).toBeGreaterThan(spamLoadout.totalArmor);
+  });
+
+  it('strictly enforces hard caps on blockWindowBonusSec (<= 0.15s), dodgeWindowBonusSec (<= 0.05s), and critChance (<= 0.75)', () => {
+    let grid = createEmptyGrid();
+    // Stack 12 items packed with huge blockWindow, dodgeWindow, and critChance affixes
+    for (let i = 0; i < 12; i++) {
+      const r = Math.floor(i / 6);
+      const c = i % 6;
+      const item = createItemInstance(ITEMS_BY_ID.ember_stone, 'legendary', `cap_item_${i}`, [
+        { type: 'blockWindow', value: 0.18, label: '+Block Window' },
+        { type: 'dodgeWindow', value: 0.12, label: '+Dodge Window' },
+        { type: 'critChance', value: 0.25, label: '+Crit Chance' },
+      ]);
+      grid = placeItem(grid, item, r, c, 0);
+    }
 
     const loadout = computePlayerLoadout(grid);
-
-    // Relic damage + bonusDamage affix
-    expect(loadout.bonusDamage).toBe(emberStone.stats.damage! + 12);
-    expect(loadout.totalAttackDamage).toBe(loadout.attackDamage + loadout.bonusDamage);
-    // Block window affix stacked
-    expect(loadout.blockWindowBonusSec).toBeCloseTo(0.14, 3);
-    // Massive crit chance capped cleanly at MAX_PLAYER_CRIT_CHANCE (0.75)
+    expect(loadout.blockWindowBonusSec).toBe(MAX_BLOCK_WINDOW_BONUS_SEC);
+    expect(loadout.blockWindowBonusSec).toBeLessThanOrEqual(0.15);
+    expect(loadout.dodgeWindowBonusSec).toBe(MAX_DODGE_WINDOW_BONUS_SEC);
+    expect(loadout.dodgeWindowBonusSec).toBeLessThanOrEqual(0.05);
     expect(loadout.critChance).toBe(MAX_PLAYER_CRIT_CHANCE);
   });
 
-  it('shows an immediate stat jump after merging items on the grid (including Epic bonus affix)', () => {
+  it('scales punishDamageMultiplier with Frost Hook adjacent to Weapon and Armor and caps cleanly', () => {
+    let grid = createEmptyGrid();
+    // Frost Hook L-shape at (0, 1): (0,1),(1,1),(1,2)
+    grid = placeItem(
+      grid,
+      createItemInstance(ITEMS_BY_ID.frost_hook, 'common', 'frost_1'),
+      0,
+      1,
+      0,
+    );
+    const soloFrost = computePlayerLoadout(grid);
+    expect(soloFrost.punishDamageMultiplier).toBe(BASE_PUNISH_DAMAGE_MULTIPLIER);
+
+    // Place Sword at (0, 0) adjacent to (0,1) and Chestplate at (0, 2) adjacent to (0,1)/(1,2)
+    grid = placeItem(
+      grid,
+      createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd_1'),
+      0,
+      0,
+      0,
+    );
+    grid = placeItem(
+      grid,
+      createItemInstance(ITEMS_BY_ID.iron_chestplate, 'common', 'arm_1'),
+      0,
+      3,
+      0,
+    );
+    // Move armor to (1, 3) so it touches (1, 2) orthogonally
+    grid = moveItem(grid, 'arm_1', 1, 3, 0);
+
+    const boosted = computePlayerLoadout(grid);
+    expect(boosted.punishDamageMultiplier).toBeCloseTo(
+      BASE_PUNISH_DAMAGE_MULTIPLIER + 2 * FROST_RELIC_PUNISH_PER_NEIGHBOR,
+      3,
+    );
+  });
+
+  it('shows a strict ATK jump after merging two matching weapons on the grid (including Epic bonus affix)', () => {
     let grid = createEmptyGrid();
     const axeA = createItemInstance(ITEMS_BY_ID.woodcutter_axe, 'rare', 'axe_a');
     const axeB = createItemInstance(ITEMS_BY_ID.war_cleaver, 'rare', 'axe_b');
@@ -109,7 +266,6 @@ describe('computePlayerLoadout', () => {
     grid = placeItem(grid, axeB, 0, 1, 0);
 
     const before = computePlayerLoadout(grid);
-    // Roll +Bonus Damage (+7) on Rare -> Epic merge
     const merged = mergeItems(grid, 'axe_a', 'axe_b', {
       rng: createSequenceRng([0.4, 0.5]),
       newInstanceId: 'axe_epic',

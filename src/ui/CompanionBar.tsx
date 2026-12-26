@@ -1,3 +1,4 @@
+import { spriteAtlas } from '../assets/sprites';
 import { calculateCompanionEffectivePower } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
@@ -8,28 +9,38 @@ const ROLE_LABELS = {
 } as const;
 
 export function CompanionBar() {
-  const companionEntries = useGameStore((state) => state.combat.companions.companions);
-  const elapsedSec = useGameStore((state) => state.combat.companions.elapsedSec);
+  // Stable roster metadata reference (only changes when recruiting/leveling companions)
+  const roster = useGameStore((state) => state.companions.companions);
+
+  // Primitive quantized signature (~10-15Hz bar steps + immediate trigger pulse toggle)
+  const progressSignature = useGameStore((state) => {
+    const { companions, elapsedSec } = state.combat.companions;
+    return companions
+      .map(({ companion, cooldownRemainingSec, lastTriggeredAtSec }) => {
+        const rawPct =
+          ((companion.cooldownSec - cooldownRemainingSec) / Math.max(0.01, companion.cooldownSec)) *
+          100;
+        const bucketPct = Math.min(100, Math.max(0, Math.round(rawPct / 5) * 5));
+        const pulse =
+          lastTriggeredAtSec !== null && Math.abs(elapsedSec - lastTriggeredAtSec) < 0.35 ? 1 : 0;
+        return `${bucketPct}:${pulse}`;
+      })
+      .join('|');
+  });
+
+  const progressParts = progressSignature ? progressSignature.split('|') : [];
 
   return (
     <section className="companion-bar" aria-label="Active companions">
       <div className="companion-strip">
-        {companionEntries.length === 0 ? (
+        {roster.length === 0 ? (
           <div className="companion-empty">Open a Companion Box to recruit allies</div>
         ) : (
-          companionEntries.map(({ companion, cooldownRemainingSec, lastTriggeredAtSec }) => {
+          roster.map(({ companion }, idx) => {
             const effectivePower = calculateCompanionEffectivePower(companion);
-            const readinessPct = Math.min(
-              100,
-              Math.max(
-                0,
-                ((companion.cooldownSec - cooldownRemainingSec) /
-                  Math.max(0.01, companion.cooldownSec)) *
-                  100,
-              ),
-            );
-            const justTriggered =
-              lastTriggeredAtSec !== null && Math.abs(elapsedSec - lastTriggeredAtSec) < 0.35;
+            const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
+            const readinessPct = Number(pctStr);
+            const justTriggered = pulseStr === '1';
 
             return (
               <div
@@ -43,9 +54,18 @@ export function CompanionBar() {
                   .join(' ')}
                 title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${effectivePower} power / ${companion.cooldownSec}s)`}
               >
-                <span className={`companion-role-badge companion-role-badge--${companion.type}`}>
-                  {ROLE_LABELS[companion.type]}
-                </span>
+                {spriteAtlas.getCompanionIconUrl(companion.id) ? (
+                  <img
+                    src={spriteAtlas.getCompanionIconUrl(companion.id)!}
+                    alt=""
+                    className={`companion-portrait companion-portrait--${companion.type}`}
+                    draggable={false}
+                  />
+                ) : (
+                  <span className={`companion-role-badge companion-role-badge--${companion.type}`}>
+                    {ROLE_LABELS[companion.type]}
+                  </span>
+                )}
                 <div className="companion-meta">
                   <span className="companion-name">{companion.name}</span>
                   <span className="companion-stats">

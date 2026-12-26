@@ -218,29 +218,128 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().toastMessage).toContain('Legendary');
   });
 
-  it('pauses combat automatically when opening the backpack and resumes on close', () => {
+  it('rejects toggleBag(true) during active combat (fighting & wave_outro) and supports manual pause', () => {
     // Combat advances while bag is closed
     useGameStore.getState().stepCombat(0.1);
-    const elapsedOpen = useGameStore.getState().combat.waveElapsedSec;
-    expect(elapsedOpen).toBeCloseTo(0.1, 4);
+    const elapsedBefore = useGameStore.getState().combat.waveElapsedSec;
+    expect(elapsedBefore).toBeCloseTo(0.1, 4);
 
-    // Opening backpack auto-pauses combat
+    // Attempting to open backpack during fighting is rejected
     useGameStore.getState().toggleBag(true);
-    expect(useGameStore.getState().isBagOpen).toBe(true);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+    expect(useGameStore.getState().isCombatPaused).toBe(false);
+
+    // Attempting to open backpack during wave_outro is also rejected
+    useGameStore.getState().instantClearWave();
+    expect(useGameStore.getState().combat.status).toBe('wave_outro');
+    useGameStore.getState().toggleBag(true);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+
+    // Manual pause pauses/resumes combat cleanly
+    useGameStore.getState().restartWave(1);
+    useGameStore.getState().toggleManualPause(true);
     expect(useGameStore.getState().isCombatPaused).toBe(true);
-
     useGameStore.getState().stepCombat(0.1);
-    useGameStore.getState().stepCombat(0.1);
-    expect(useGameStore.getState().combat.waveElapsedSec).toBe(elapsedOpen);
+    expect(useGameStore.getState().combat.waveElapsedSec).toBe(0);
 
-    // Closing backpack resumes combat immediately
-    useGameStore.getState().toggleBag(false);
+    useGameStore.getState().toggleManualPause(false);
     expect(useGameStore.getState().isCombatPaused).toBe(false);
     useGameStore.getState().stepCombat(0.1);
-    expect(useGameStore.getState().combat.waveElapsedSec).toBeCloseTo(0.2, 4);
+    expect(useGameStore.getState().combat.waveElapsedSec).toBeCloseTo(0.1, 4);
   });
 
-  it('restarts and advances waves cleanly via restartWave and nextWave', () => {
+  it('completes wave_outro into wave_clear, drops generated rewards into lootTray, opens bag, and resets HP on startNextWave', () => {
+    // Seed 1 existing leftover tray item to verify overflow-safe appending
+    useGameStore.getState().spawnRandomGear(createSequenceRng([0.0, 0.1]));
+    expect(useGameStore.getState().lootTray).toHaveLength(1);
+
+    // Damage player and give temporary shield before finishing Wave 1
+    useGameStore.setState({
+      combat: {
+        ...useGameStore.getState().combat,
+        player: {
+          ...useGameStore.getState().combat.player,
+          hp: 25,
+          shield: 30,
+          attackCooldownRemainingSec: 0.25,
+        },
+      },
+    });
+
+    // Trigger wave_outro via instantClearWave
+    const outroEvents = useGameStore.getState().instantClearWave();
+    expect(outroEvents.some((e) => e.type === 'wave_outro_start')).toBe(true);
+    expect(useGameStore.getState().combat.status).toBe('wave_outro');
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+
+    // Advance through the 1.2s outro beat
+    const rng = createSequenceRng([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, rng);
+    }
+
+    const cleared = useGameStore.getState();
+    expect(cleared.combat.status).toBe('wave_clear');
+    expect(cleared.isBagOpen).toBe(true);
+    expect(cleared.lastWaveReward).not.toBeNull();
+    expect(cleared.lastWaveReward!.waveNumber).toBe(1);
+    expect(cleared.lastWaveReward!.items.length).toBeGreaterThanOrEqual(2);
+    expect(cleared.lootTray).toHaveLength(1 + cleared.lastWaveReward!.items.length);
+
+    // Extra ticks after wave_clear must NOT duplicate rewards
+    const trayCountAfterClear = cleared.lootTray.length;
+    useGameStore.getState().stepCombat(0.1, rng);
+    expect(useGameStore.getState().lootTray).toHaveLength(trayCountAfterClear);
+
+    // Calling startNextWave() closes the bag, increments waveNumber, and resets HP to maxHp with 0 shield
+    useGameStore.getState().startNextWave();
+    const wave2 = useGameStore.getState();
+    expect(wave2.isBagOpen).toBe(false);
+    expect(wave2.isCombatPaused).toBe(false);
+    expect(wave2.combat.waveNumber).toBe(2);
+    expect(wave2.combat.status).toBe('fighting');
+    expect(wave2.combat.player.hp).toBe(wave2.loadout.maxHp);
+    expect(wave2.combat.player.shield).toBe(0);
+    expect(wave2.combat.player.attackCooldownRemainingSec).toBe(0);
+    expect(wave2.lastWaveReward).toBeNull();
+
+    // Clearing Wave 2 awards a milestone Companion Box that can be claimed via claimRewardCompanionBox
+    wave2.instantClearWave();
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, rng);
+    }
+    const wave2Cleared = useGameStore.getState();
+    expect(wave2Cleared.combat.status).toBe('wave_clear');
+    expect(wave2Cleared.pendingCompanionBoxes).toBe(1);
+
+    const petsBefore = wave2Cleared.companions.companions.length;
+    const claimed = wave2Cleared.claimRewardCompanionBox(createSequenceRng([0.5, 0.2]));
+    expect(claimed).not.toBeNull();
+    expect(useGameStore.getState().pendingCompanionBoxes).toBe(0);
+    expect(useGameStore.getState().companions.companions).toHaveLength(petsBefore + 1);
+  });
+
+  it('allows opening the backpack on defeated status and closes bag + resets HP on restartWave', () => {
+    useGameStore.setState({
+      combat: {
+        ...useGameStore.getState().combat,
+        status: 'defeated',
+        player: { ...useGameStore.getState().combat.player, hp: 0, shield: 12 },
+      },
+    });
+
+    useGameStore.getState().toggleBag(true);
+    expect(useGameStore.getState().isBagOpen).toBe(true);
+
+    useGameStore.getState().restartWave();
+    const restarted = useGameStore.getState();
+    expect(restarted.isBagOpen).toBe(false);
+    expect(restarted.combat.status).toBe('fighting');
+    expect(restarted.combat.player.hp).toBe(restarted.loadout.maxHp);
+    expect(restarted.combat.player.shield).toBe(0);
+  });
+
+  it('restarts and advances waves cleanly via restartWave and startNextWave', () => {
     // Advance combat & damage player slightly
     for (let i = 0; i < 10; i++) {
       useGameStore.getState().stepCombat(0.1);
@@ -250,7 +349,7 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     useGameStore.setState({
       combat: {
         ...useGameStore.getState().combat,
-        player: { ...useGameStore.getState().combat.player, hp: 20, specialCharge: 80 },
+        player: { ...useGameStore.getState().combat.player, hp: 20, shield: 15, specialCharge: 80 },
       },
     });
 
@@ -260,24 +359,69 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(restarted.waveElapsedSec).toBe(0);
     expect(restarted.status).toBe('fighting');
     expect(restarted.player.hp).toBe(restarted.player.maxHp);
+    expect(restarted.player.shield).toBe(0);
     expect(restarted.player.specialCharge).toBe(0);
 
-    useGameStore.getState().nextWave();
+    useGameStore.getState().startNextWave();
     expect(useGameStore.getState().combat.waveNumber).toBe(2);
     expect(useGameStore.getState().isBagOpen).toBe(false);
   });
 
-  it('stays in overtime fighting at 60fps when the 25s timer ends mid-fight and only clears on final kill', () => {
+  it('clears held attack and defend inputs cleanly on pause, bag open, and explicit blur reset', () => {
+    // Hold Attack and verify attackHeld becomes true
+    useGameStore.getState().setAttackHeld(true, () => 0.99);
+    expect(useGameStore.getState().combat.player.attackHeld).toBe(true);
+
+    // Manual pause clears held combat inputs immediately
+    useGameStore.getState().toggleManualPause(true);
+    expect(useGameStore.getState().combat.player.attackHeld).toBe(false);
+    expect(useGameStore.getState().combat.player.defendHeld).toBe(false);
+    useGameStore.getState().toggleManualPause(false);
+
+    // Hold Defend (after commit expires) and verify clearHeldCombatInputs() releases both cleanly
+    useGameStore.getState().stepCombat(0.1, () => 0.99);
+    useGameStore.getState().stepCombat(0.1, () => 0.99);
+    useGameStore.getState().pressDefend();
+    expect(useGameStore.getState().combat.player.defendHeld).toBe(true);
+
+    useGameStore.getState().clearHeldCombatInputs();
+    expect(useGameStore.getState().combat.player.defendHeld).toBe(false);
+    expect(useGameStore.getState().combat.player.attackHeld).toBe(false);
+
+    // Opening bag between waves also ensures held inputs are cleared
+    useGameStore.setState({
+      combat: {
+        ...useGameStore.getState().combat,
+        status: 'defeated',
+        player: {
+          ...useGameStore.getState().combat.player,
+          attackHeld: true,
+          defendHeld: true,
+        },
+      },
+    });
+    useGameStore.getState().toggleBag(true);
+    expect(useGameStore.getState().isBagOpen).toBe(true);
+    expect(useGameStore.getState().combat.player.attackHeld).toBe(false);
+    expect(useGameStore.getState().combat.player.defendHeld).toBe(false);
+  });
+
+  it('stays in overtime fighting at 60fps when the 25s timer ends mid-fight, enters wave_outro on final kill, then opens bag with rewards', () => {
     const dt = 1 / 60;
-    // Step through 25+ seconds at 60fps while blocking incoming telegraphs so player survives
+    // Step through 25+ seconds at 60fps while defending incoming telegraphs cleanly so player survives
     for (let frame = 0; frame < 60 * 26; frame++) {
       const state = useGameStore.getState();
       const enemy = state.combat.enemy;
       if (
         enemy?.phase === 'telegraph' &&
+        enemy.feintRemainingSec <= 0 &&
         enemy.phaseDurationSec - enemy.phaseElapsedSec <= 0.14
       ) {
-        state.combatDefend();
+        if (!state.combat.player.defendHeld) {
+          state.pressDefend();
+        }
+      } else if (state.combat.player.defendHeld) {
+        state.releaseDefend();
       }
       state.stepCombat(dt, () => 0.99);
     }
@@ -295,22 +439,37 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
       const enemy = state.combat.enemy;
       if (
         enemy?.phase === 'telegraph' &&
+        enemy.feintRemainingSec <= 0 &&
         enemy.phaseDurationSec - enemy.phaseElapsedSec <= 0.14
       ) {
-        state.combatDefend();
+        if (!state.combat.player.defendHeld) {
+          state.pressDefend();
+        }
+      } else if (state.combat.player.defendHeld) {
+        state.releaseDefend();
       }
       state.stepCombat(dt, () => 0.99);
       expect(useGameStore.getState().combat.status).toBe('fighting');
     }
 
-    // Finish off the active enemy -> wave clears ONLY after enemy HP reaches 0
+    // Release guard & finish off the active enemy -> enters wave_outro ONLY after enemy HP reaches 0
+    useGameStore.getState().releaseDefend();
     while (useGameStore.getState().combat.status === 'fighting') {
       useGameStore.getState().combatAttack(() => 0.99);
       useGameStore.getState().stepCombat(0.05, () => 0.99);
     }
-    const cleared = useGameStore.getState().combat;
-    expect(cleared.status).toBe('wave_clear');
-    expect(cleared.enemy).toBeNull();
+    expect(useGameStore.getState().combat.status).toBe('wave_outro');
+    expect(useGameStore.getState().combat.enemy).toBeNull();
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+
+    // Finish the 1.2s outro beat -> transitions to wave_clear, populates lootTray, opens bag
+    while (useGameStore.getState().combat.status === 'wave_outro') {
+      useGameStore.getState().stepCombat(0.05, () => 0.5);
+    }
+    const cleared = useGameStore.getState();
+    expect(cleared.combat.status).toBe('wave_clear');
+    expect(cleared.isBagOpen).toBe(true);
+    expect(cleared.lootTray.length).toBeGreaterThanOrEqual(2);
   });
 
   it('supports discardItem and clearGrid cleanly', () => {
@@ -324,5 +483,34 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(Object.keys(useGameStore.getState().grid.items)).toHaveLength(0);
     expect(getOccupiedCellCount(useGameStore.getState().grid)).toBe(0);
     expect(useGameStore.getState().loadout.weaponArchetype).toBe('unarmed');
+  });
+
+  it('manages Title/Playing screen flow, RunSummary transitions, tutorial flag, and gated devMode', () => {
+    const initial = useGameStore.getState();
+    expect(initial.screen).toBe('title');
+    expect(initial.devModeEnabled).toBe(false);
+    expect(initial.showRunSummary).toBe(false);
+
+    // Toggle dev mode and launch a biome run -> enters playing screen
+    initial.setDevMode(true);
+    initial.startBiomeRun('twilight_road', 0);
+    const playing = useGameStore.getState();
+    expect(playing.screen).toBe('playing');
+    expect(playing.devModeEnabled).toBe(true);
+    expect(playing.showRunSummary).toBe(false);
+
+    // Tutorial completion flag persists into meta
+    expect(playing.meta.hasSeenTutorial).toBe(false);
+    playing.markTutorialSeen();
+    expect(useGameStore.getState().meta.hasSeenTutorial).toBe(true);
+
+    // Ending a run opens RunSummaryModal; returning goes back to Title
+    useGameStore.getState().endRunToSummary();
+    expect(useGameStore.getState().showRunSummary).toBe(true);
+    expect(useGameStore.getState().isCombatPaused).toBe(true);
+
+    useGameStore.getState().returnToTitle();
+    expect(useGameStore.getState().screen).toBe('title');
+    expect(useGameStore.getState().showRunSummary).toBe(false);
   });
 });

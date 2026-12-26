@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
+  BUY_COMPANION_BOX_BASE_COST,
+  FORGE_ITEM_BASE_COST,
   canMergeItems,
   canPlaceItem,
+  getCampBonuses,
+  getDiscountedForgeCost,
   getItemAtCell,
   getOccupiedCellCount,
   getOccupiedCells,
@@ -64,6 +68,8 @@ export function getArchetypeShortCode(archetype: string): string {
       return 'SHD';
     case 'flame_relic':
       return 'FLM';
+    case 'frost_relic':
+      return 'FRS';
     case 'bastion_relic':
       return 'BST';
     case 'storm_relic':
@@ -145,7 +151,14 @@ function computeGridDropPreview(
 
 export function BackpackDrawer() {
   const grid = useGameStore((state) => state.grid);
+  const loadout = useGameStore((state) => state.loadout);
+  const scrap = useGameStore((state) => state.scrap);
+  const meta = useGameStore((state) => state.meta);
   const isBagOpen = useGameStore((state) => state.isBagOpen);
+  const combatStatus = useGameStore((state) => state.combat.status);
+  const waveNumber = useGameStore((state) => state.combat.waveNumber);
+  const lastWaveReward = useGameStore((state) => state.lastWaveReward);
+  const pendingCompanionBoxes = useGameStore((state) => state.pendingCompanionBoxes);
   const toggleBag = useGameStore((state) => state.toggleBag);
   const selectItem = useGameStore((state) => state.selectItem);
   const placeFromTray = useGameStore((state) => state.placeFromTray);
@@ -153,6 +166,14 @@ export function BackpackDrawer() {
   const moveGridItem = useGameStore((state) => state.moveGridItem);
   const mergeGridItems = useGameStore((state) => state.mergeGridItems);
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
+  const forgeItem = useGameStore((state) => state.forgeItem);
+  const purchaseCompanionBox = useGameStore((state) => state.purchaseCompanionBox);
+  const startNextWave = useGameStore((state) => state.startNextWave);
+  const restartWave = useGameStore((state) => state.restartWave);
+  const claimRewardCompanionBox = useGameStore((state) => state.claimRewardCompanionBox);
+  const markTutorialSeen = useGameStore((state) => state.markTutorialSeen);
+
+  const [activeTab, setActiveTab] = useState<'backpack' | 'forge'>('backpack');
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
@@ -310,10 +331,12 @@ export function BackpackDrawer() {
 
       if (preview) {
         if (preview.kind === 'merge') {
-          if (finalSession.source === 'grid') {
-            mergeGridItems(finalSession.item.instanceId, preview.targetId);
-          } else {
-            mergeFromTray(finalSession.item.instanceId, preview.targetId);
+          const mergedOk =
+            finalSession.source === 'grid'
+              ? mergeGridItems(finalSession.item.instanceId, preview.targetId)
+              : mergeFromTray(finalSession.item.instanceId, preview.targetId);
+          if (mergedOk && !meta.hasSeenTutorial) {
+            markTutorialSeen();
           }
         } else if (preview.kind === 'valid') {
           if (finalSession.source === 'grid') {
@@ -338,8 +361,10 @@ export function BackpackDrawer() {
     },
     [
       grid,
+      markTutorialSeen,
       mergeFromTray,
       mergeGridItems,
+      meta.hasSeenTutorial,
       moveGridItem,
       placeFromTray,
       selectItem,
@@ -364,6 +389,16 @@ export function BackpackDrawer() {
     [grid, dragSession],
   );
 
+  const campBonuses = useMemo(() => getCampBonuses(meta), [meta]);
+  const forgeItemCost = getDiscountedForgeCost(
+    FORGE_ITEM_BASE_COST,
+    campBonuses.forgeDiscountRatio,
+  );
+  const companionBoxCost = getDiscountedForgeCost(
+    BUY_COMPANION_BOX_BASE_COST,
+    campBonuses.forgeDiscountRatio,
+  );
+
   const occupiedCells = useMemo(() => getOccupiedCellCount(grid), [grid]);
   const totalCells = grid.size * grid.size;
 
@@ -386,43 +421,228 @@ export function BackpackDrawer() {
         inert={!isBagOpen}
       >
         <div className="drawer-header">
-          <div className="drawer-title-group">
-            <h2 className="drawer-title">7x7 Backpack</h2>
-            <span className="drawer-capacity-pill">
-              {occupiedCells}/{totalCells} Cells
-            </span>
+          <div className="drawer-header-top">
+            <div className="drawer-title-group">
+              <h2 className="drawer-title">7x7 Backpack</h2>
+              <span className="drawer-capacity-pill">
+                {occupiedCells}/{totalCells}
+              </span>
+              <span className="drawer-scrap-pill" aria-label="Available scrap">
+                ⚙ {scrap} Scrap
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="drawer-close-btn"
+              onClick={() => toggleBag(false)}
+            >
+              Hide ▾
+            </button>
           </div>
 
-          <button
-            type="button"
-            className="drawer-close-btn"
-            onClick={() => toggleBag(false)}
-          >
-            Hide ▾
-          </button>
+          <div className="drawer-tab-bar" role="tablist" aria-label="Backpack sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'backpack'}
+              className={`drawer-tab-btn ${activeTab === 'backpack' ? 'drawer-tab-btn--active' : ''}`}
+              onClick={() => setActiveTab('backpack')}
+            >
+              Backpack
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'forge'}
+              className={`drawer-tab-btn ${activeTab === 'forge' ? 'drawer-tab-btn--active' : ''}`}
+              onClick={() => setActiveTab('forge')}
+            >
+              Scrap Forge
+            </button>
+          </div>
+
+          <div className="drawer-loadout-strip" aria-label="Live loadout stats summary">
+            <span className="drawer-stat-pill">ATK {loadout.totalAttackDamage}</span>
+            <span className="drawer-stat-pill">HP {loadout.maxHp}</span>
+            <span className="drawer-stat-pill">CRIT {Math.round(loadout.critChance * 100)}%</span>
+            <span className="drawer-stat-pill">ARM {loadout.totalArmor}</span>
+            <span className="drawer-stat-pill">PUNISH {loadout.punishDamageMultiplier.toFixed(2)}x</span>
+            <span
+              className={`drawer-stat-pill ${
+                loadout.activeSynergies.length > 0 ? 'drawer-stat-pill--synergy' : ''
+              }`}
+            >
+              SYN {loadout.activeSynergies.length}
+            </span>
+          </div>
         </div>
 
         <div className="drawer-body">
-          <BackpackGrid
-            gridRef={gridRef}
-            dragSession={dragSession}
-            preview={preview}
-            onStartGridDrag={startGridDrag}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerCancel}
-          />
+          {activeTab === 'forge' ? (
+            <section className="scrap-forge-panel" aria-label="Scrap Forge crafting">
+              <div className="forge-intro">
+                <h3 className="forge-heading">Scrap Forge</h3>
+                <p className="forge-desc">
+                  Salvage unwanted gear from your grid or tray, then craft targeted pieces or
+                  reroll Epic+ affixes in the Inspector.
+                </p>
+              </div>
 
-          <ItemInspector />
+              <div className="forge-grid">
+                <button
+                  type="button"
+                  className="forge-card"
+                  disabled={scrap < forgeItemCost}
+                  onClick={() => forgeItem('weapon')}
+                >
+                  <span className="forge-card-title">Forge Weapon</span>
+                  <span className="forge-card-sub">Random 1x2 Sword, Axe, or Dagger</span>
+                  <span className="forge-card-cost">⚙ {forgeItemCost} Scrap</span>
+                </button>
 
-          <LootTray
-            dragSession={dragSession}
-            onStartTrayDrag={startTrayDrag}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerCancel}
-          />
+                <button
+                  type="button"
+                  className="forge-card"
+                  disabled={scrap < forgeItemCost}
+                  onClick={() => forgeItem('armor')}
+                >
+                  <span className="forge-card-title">Forge Armor</span>
+                  <span className="forge-card-sub">Random 1x2 Vest, Chestplate, or Buckler</span>
+                  <span className="forge-card-cost">⚙ {forgeItemCost} Scrap</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="forge-card"
+                  disabled={scrap < forgeItemCost}
+                  onClick={() => forgeItem('relic')}
+                >
+                  <span className="forge-card-title">Forge Relic</span>
+                  <span className="forge-card-sub">Polyomino Synergy Relic (1x1 / L / T / Hook)</span>
+                  <span className="forge-card-cost">⚙ {forgeItemCost} Scrap</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="forge-card forge-card--accent"
+                  disabled={scrap < companionBoxCost}
+                  onClick={() => purchaseCompanionBox()}
+                >
+                  <span className="forge-card-title">Buy Companion Box</span>
+                  <span className="forge-card-sub">Recruit a new Attack, Defend, or Heal pet</span>
+                  <span className="forge-card-cost">⚙ {companionBoxCost} Scrap</span>
+                </button>
+              </div>
+
+              <LootTray
+                dragSession={dragSession}
+                onStartTrayDrag={startTrayDrag}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+              />
+            </section>
+          ) : (
+            <>
+              {!meta.hasSeenTutorial && combatStatus === 'wave_clear' && (
+                <div className="bag-onboarding-hint" role="status">
+                  <span>Tip: Drag matching gear together to Merge into higher rarities!</span>
+                  <button
+                    type="button"
+                    className="bag-onboarding-btn"
+                    onClick={() => markTutorialSeen()}
+                  >
+                    Got it
+                  </button>
+                </div>
+              )}
+
+              {combatStatus === 'wave_clear' && (lastWaveReward || pendingCompanionBoxes > 0) && (
+                <section className="wave-reward-banner" aria-label="Wave clear rewards">
+                  <div className="wave-reward-banner-top">
+                    <div className="wave-reward-headline">
+                      <span className="wave-reward-title">
+                        {lastWaveReward
+                          ? `Wave ${lastWaveReward.waveNumber} Cleared! +${lastWaveReward.items.length} Items Dropped`
+                          : `Wave ${waveNumber} Cleared!`}
+                      </span>
+                      <span className="wave-reward-sub">
+                        Drag or merge your loot into the 7x7 grid before the next wave.
+                      </span>
+                    </div>
+
+                    {pendingCompanionBoxes > 0 && (
+                      <button
+                        type="button"
+                        className="wave-reward-box-btn"
+                        onClick={() => claimRewardCompanionBox()}
+                      >
+                        Open Companion Box
+                        {pendingCompanionBoxes > 1 ? ` (${pendingCompanionBoxes})` : ''}
+                      </button>
+                    )}
+                  </div>
+
+                  {lastWaveReward && lastWaveReward.items.length > 0 && (
+                    <div className="wave-reward-chips">
+                      {lastWaveReward.items.map((item) => (
+                        <span
+                          key={item.instanceId}
+                          className={`wave-reward-chip rarity--${item.rarity}`}
+                        >
+                          {item.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              <BackpackGrid
+                gridRef={gridRef}
+                dragSession={dragSession}
+                preview={preview}
+                onStartGridDrag={startGridDrag}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+              />
+
+              <ItemInspector />
+
+              <LootTray
+                dragSession={dragSession}
+                onStartTrayDrag={startTrayDrag}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+              />
+            </>
+          )}
         </div>
+
+        {(combatStatus === 'wave_clear' || combatStatus === 'defeated') && (
+          <div className="drawer-footer-cta">
+            {combatStatus === 'wave_clear' ? (
+              <button
+                type="button"
+                className="drawer-start-wave-btn"
+                onClick={() => startNextWave()}
+              >
+                Start Wave {waveNumber + 1} ▸
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="drawer-start-wave-btn drawer-start-wave-btn--retry"
+                onClick={() => restartWave()}
+              >
+                Retry Wave {waveNumber} ↻
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {dragSession && dragSession.isDragging && floatingGhostCells && (

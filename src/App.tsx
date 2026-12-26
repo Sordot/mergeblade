@@ -1,13 +1,42 @@
 import { useEffect } from 'react';
-import { useGameStore } from './store/gameStore';
+import { spriteAtlas } from './assets/sprites';
+import { playCombatHaptics } from './audio/haptics';
+import { sfx } from './audio/sfx';
+import { subscribeCombatEvents, useGameStore } from './store/gameStore';
 import { BackpackDrawer } from './ui/BackpackDrawer';
+import { ChestRevealOverlay } from './ui/ChestRevealOverlay';
 import { CombatViewport } from './ui/CombatViewport';
+import { RunSummaryModal } from './ui/RunSummaryModal';
 import { SandboxToolbar } from './ui/SandboxToolbar';
+import { TitleScreen } from './ui/TitleScreen';
 import './ui/styles.css';
 
 export function App() {
+  const screen = useGameStore((state) => state.screen);
+  const devModeEnabled = useGameStore((state) => state.devModeEnabled);
   const toastMessage = useGameStore((state) => state.toastMessage);
   const clearToast = useGameStore((state) => state.clearToast);
+
+  useEffect(() => {
+    void spriteAtlas.preloadAll();
+
+    const unlockAudio = () => {
+      sfx.unlock();
+    };
+    window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+    window.addEventListener('keydown', unlockAudio, { once: true });
+
+    const unsubscribeAudio = subscribeCombatEvents((events) => {
+      sfx.playCombatEvents(events);
+      playCombatHaptics(events);
+    });
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+      unsubscribeAudio();
+    };
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -20,7 +49,7 @@ export function App() {
   return (
     <div className="app-viewport">
       <main className="app-shell">
-        <SandboxToolbar />
+        {devModeEnabled && screen === 'playing' && <SandboxToolbar />}
 
         <div className="stage-shell">
           {toastMessage && (
@@ -37,8 +66,16 @@ export function App() {
             </div>
           )}
 
-          <CombatViewport />
-          <BackpackDrawer />
+          {screen === 'title' ? (
+            <TitleScreen />
+          ) : (
+            <>
+              <CombatViewport />
+              <BackpackDrawer />
+              <ChestRevealOverlay />
+              <RunSummaryModal />
+            </>
+          )}
         </div>
       </main>
     </div>

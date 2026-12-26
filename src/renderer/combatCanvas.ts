@@ -1,10 +1,26 @@
+import { spriteAtlas, type EnemySpriteTag } from '../assets/sprites';
 import type {
   ActiveEnemy,
+  BiomePalette,
   CombatEvent,
   CombatState,
+  EnemyArchetype,
   Rarity,
   WeaponVisualArchetype,
 } from '../engine';
+
+const DEFAULT_BIOME_PALETTE: BiomePalette = {
+  skyTop: '#070b16',
+  skyMid: '#111c36',
+  skyBottom: '#26314c',
+  mountainColor: '#0d1527',
+  groundTop: '#131926',
+  groundBottom: '#080b12',
+  roadColor: '#252d3f',
+  roadEdgeColor: 'rgba(148, 163, 184, 0.34)',
+  laneColor: 'rgba(226, 232, 240, 0.22)',
+  accentColor: '#fbbf24',
+};
 
 interface FloatingText {
   text: string;
@@ -44,6 +60,12 @@ interface ScreenFlashState {
   maxAlpha: number;
 }
 
+interface DyingEnemyVfx {
+  archetype: EnemyArchetype;
+  elapsed: number;
+  duration: number;
+}
+
 const RARITY_GLOW: Record<Rarity, string> = {
   common: '#cbd5e1',
   uncommon: '#34d399',
@@ -60,7 +82,10 @@ const RARITY_GLOW: Record<Rarity, string> = {
  * exported Aseprite sprite sheets cleanly.
  */
 export class CombatCanvasRenderer {
+  private cachedCanvas: HTMLCanvasElement | null = null;
+  private cachedCtx: CanvasRenderingContext2D | null = null;
   private hitstopRemainingSec = 0;
+  private outroSlowMoRemainingSec = 0;
   private shakeElapsed = 0;
   private shakeDuration = 0;
   private shakeMagnitude = 0;
@@ -68,17 +93,20 @@ export class CombatCanvasRenderer {
   private bobClock = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
   private screenFlash: ScreenFlashState | null = null;
+  private dyingEnemy: DyingEnemyVfx | null = null;
   private floatingTexts: FloatingText[] = [];
   private particles: HitParticle[] = [];
 
   public resetVfx(): void {
     this.hitstopRemainingSec = 0;
+    this.outroSlowMoRemainingSec = 0;
     this.shakeElapsed = 0;
     this.shakeDuration = 0;
     this.shakeMagnitude = 0;
     this.enemyFlashRemainingSec = 0;
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.screenFlash = null;
+    this.dyingEnemy = null;
     this.floatingTexts = [];
     this.particles = [];
   }
@@ -102,12 +130,35 @@ export class CombatCanvasRenderer {
               this.triggerHitstop(0.06);
               this.triggerShake(9, 0.28);
               this.spawnBurst(0.5, 0.47, '#fbbf24', 18);
-              this.spawnText(`ULT -${event.damage}!`, 0.5 + jitterX, 0.4, '#fde047', 1.3);
+              this.spawnText(
+                event.isPunish ? `PUNISH ULT -${event.damage}!` : `ULT -${event.damage}!`,
+                0.5 + jitterX,
+                0.4,
+                '#fde047',
+                1.32,
+              );
             } else if (event.kind === 'special') {
               this.triggerHitstop(0.05);
               this.triggerShake(6.5, 0.22);
-              this.spawnBurst(0.5, 0.47, '#60a5fa', 12);
-              this.spawnText(`SPECIAL -${event.damage}!`, 0.5 + jitterX, 0.41, '#93c5fd', 1.18);
+              this.spawnBurst(0.5, 0.47, event.isPunish ? '#fde047' : '#60a5fa', 14);
+              this.spawnText(
+                event.isPunish ? `PUNISH SPEC -${event.damage}!` : `SPECIAL -${event.damage}!`,
+                0.5 + jitterX,
+                0.41,
+                event.isPunish ? '#fde047' : '#93c5fd',
+                event.isPunish ? 1.26 : 1.18,
+              );
+            } else if (event.isPunish) {
+              this.triggerHitstop(0.044);
+              this.triggerShake(5.2, 0.16);
+              this.spawnBurst(0.5, 0.48, '#fde047', 12);
+              this.spawnText(
+                event.crit ? `PUNISH CRIT -${event.damage}!` : `PUNISH -${event.damage}!`,
+                0.5 + jitterX,
+                0.41,
+                '#fde047',
+                1.2,
+              );
             } else if (event.crit) {
               this.triggerHitstop(0.048);
               this.triggerShake(5.5, 0.18);
@@ -122,30 +173,34 @@ export class CombatCanvasRenderer {
           break;
         }
 
+        case 'player_defend_start': {
+          this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.18 };
+          break;
+        }
+
         case 'player_blocked': {
           this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.26 };
-          this.triggerShake(event.perfect ? 6 : 3.5, 0.18);
+          this.triggerShake(event.perfect ? 6.5 : 3.5, 0.2);
           if (event.perfect) {
-            this.triggerHitstop(0.05);
+            this.triggerHitstop(0.055);
           }
           this.screenFlash = {
             color: event.perfect ? '#fde047' : '#38bdf8',
             style: 'edge',
             elapsed: 0,
-            duration: 0.28,
-            maxAlpha: 0.52,
+            duration: event.perfect ? 0.34 : 0.26,
+            maxAlpha: event.perfect ? 0.58 : 0.46,
           };
-          this.spawnBurst(0.5, 0.55, event.perfect ? '#fde047' : '#38bdf8', 12);
+          this.spawnBurst(0.5, 0.55, event.perfect ? '#fde047' : '#38bdf8', event.perfect ? 18 : 10);
           this.spawnText(
-            event.perfect ? 'PERFECT BLOCK!' : 'BLOCKED!',
+            event.perfect ? 'PERFECT PARRY!' : 'BLOCKED!',
             0.5,
             0.35,
             event.perfect ? '#fde047' : '#7dd3fc',
-            event.perfect ? 1.24 : 1.08,
+            event.perfect ? 1.28 : 1.08,
           );
-          if (event.counterDamage > 0) {
-            this.enemyFlashRemainingSec = 0.12;
-            this.spawnText(`COUNTER -${event.counterDamage}`, 0.54, 0.44, '#fbbf24', 1.02);
+          if (event.perfect && event.punishWindowSec) {
+            this.spawnText('PUNISH x1.5!', 0.5, 0.43, '#fef08a', 1.08);
           }
           break;
         }
@@ -153,22 +208,44 @@ export class CombatCanvasRenderer {
         case 'player_dodged': {
           this.weaponAnim = { kind: 'dodge', elapsed: 0, duration: 0.28 };
           if (event.perfect) {
-            this.triggerHitstop(0.042);
+            this.triggerHitstop(0.044);
           }
           this.screenFlash = {
-            color: '#38bdf8',
+            color: '#fb7185',
             style: 'edge',
             elapsed: 0,
             duration: 0.25,
-            maxAlpha: 0.45,
+            maxAlpha: 0.44,
           };
+          this.spawnBurst(0.5, 0.52, event.perfect ? '#fef08a' : '#67e8f9', 10);
           this.spawnText(
-            event.perfect ? 'PERFECT DODGE!' : 'DODGE!',
+            event.perfect ? 'PERFECT DODGE!' : 'CLEAN DODGE!',
             0.5,
             0.35,
-            '#67e8f9',
+            event.perfect ? '#fde047' : '#67e8f9',
             event.perfect ? 1.24 : 1.08,
           );
+          break;
+        }
+
+        case 'guard_crushed': {
+          this.triggerHitstop(0.065);
+          this.triggerShake(11, 0.34);
+          this.screenFlash = {
+            color: '#ef4444',
+            style: 'vignette',
+            elapsed: 0,
+            duration: 0.42,
+            maxAlpha: 0.72,
+          };
+          this.spawnBurst(0.5, 0.56, '#f87171', 20);
+          this.spawnBurst(0.5, 0.56, '#fbbf24', 12);
+          this.spawnText('GUARD CRUSH!', 0.5, 0.36, '#f87171', 1.32);
+          const dmgLabel =
+            event.hpDamage > 0
+              ? `-${event.hpDamage} HP`
+              : `SHIELD -${event.shieldAbsorbed}`;
+          this.spawnText(dmgLabel, 0.5, 0.64, '#fca5a5', 1.15);
           break;
         }
 
@@ -198,6 +275,11 @@ export class CombatCanvasRenderer {
         case 'enemy_defeated': {
           this.triggerHitstop(0.06);
           this.triggerShake(7.5, 0.26);
+          this.dyingEnemy = {
+            archetype: event.archetype,
+            elapsed: 0,
+            duration: 0.36,
+          };
           this.spawnBurst(0.5, 0.46, '#fbbf24', 20);
           this.spawnText(`${event.enemyName} KO!`, 0.5, 0.34, '#fde68a', 1.2);
           break;
@@ -217,15 +299,56 @@ export class CombatCanvasRenderer {
           break;
         }
 
-        case 'wave_clear': {
+        case 'wave_outro_start': {
+          this.triggerHitstop(0.085);
+          this.outroSlowMoRemainingSec = 0.42;
+          this.triggerShake(8.5, 0.3);
+          this.screenFlash = {
+            color: '#fbbf24',
+            style: 'edge',
+            elapsed: 0,
+            duration: 0.65,
+            maxAlpha: 0.56,
+          };
+          this.spawnBurst(0.5, 0.46, '#fde047', 26);
+          this.spawnBurst(0.5, 0.48, '#fb923c', 16);
+          break;
+        }
+
+        case 'armor_cracked': {
+          this.triggerHitstop(0.055);
+          this.triggerShake(7.5, 0.24);
+          this.spawnBurst(0.5, 0.45, '#38bdf8', 16);
+          this.spawnBurst(0.5, 0.45, '#fde047', 10);
+          this.spawnText('ARMOR CRACKED!', 0.5, 0.32, '#7dd3fc', 1.24);
+          break;
+        }
+
+        case 'boss_enraged': {
+          this.triggerHitstop(0.075);
+          this.triggerShake(11, 0.38);
+          this.screenFlash = {
+            color: '#ef4444',
+            style: 'edge',
+            elapsed: 0,
+            duration: 0.55,
+            maxAlpha: 0.62,
+          };
+          this.spawnBurst(0.5, 0.46, '#ef4444', 22);
+          this.spawnBurst(0.5, 0.46, '#fbbf24', 14);
+          this.spawnText('BOSS ENRAGED!', 0.5, 0.3, '#f87171', 1.38);
+          break;
+        }
+
+        case 'wave_clear':
+        case 'run_victory': {
           this.screenFlash = {
             color: '#fbbf24',
             style: 'edge',
             elapsed: 0,
             duration: 0.45,
-            maxAlpha: 0.45,
+            maxAlpha: 0.42,
           };
-          this.spawnText('WAVE CLEAR!', 0.5, 0.36, '#fde047', 1.35);
           break;
         }
 
@@ -243,10 +366,16 @@ export class CombatCanvasRenderer {
       return;
     }
 
+    let vfxDt = safeDt;
+    if (this.outroSlowMoRemainingSec > 0) {
+      this.outroSlowMoRemainingSec = Math.max(0, this.outroSlowMoRemainingSec - safeDt);
+      vfxDt = safeDt * 0.45;
+    }
+
     if (isMarching) {
-      this.bobClock += safeDt * 7.2;
+      this.bobClock += vfxDt * 7.2;
     } else {
-      this.bobClock += safeDt * 1.8;
+      this.bobClock += vfxDt * 1.8;
     }
 
     if (this.enemyFlashRemainingSec > 0) {
@@ -262,7 +391,7 @@ export class CombatCanvasRenderer {
     }
 
     if (this.weaponAnim.kind !== 'idle') {
-      this.weaponAnim.elapsed += safeDt;
+      this.weaponAnim.elapsed += vfxDt;
       if (this.weaponAnim.elapsed >= this.weaponAnim.duration) {
         this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
       }
@@ -275,10 +404,17 @@ export class CombatCanvasRenderer {
       }
     }
 
+    if (this.dyingEnemy) {
+      this.dyingEnemy.elapsed += vfxDt;
+      if (this.dyingEnemy.elapsed >= this.dyingEnemy.duration) {
+        this.dyingEnemy = null;
+      }
+    }
+
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
-      ft.elapsed += safeDt;
-      ft.yNorm += ft.vyNorm * safeDt;
+      ft.elapsed += vfxDt;
+      ft.yNorm += ft.vyNorm * vfxDt;
       if (ft.elapsed >= ft.duration) {
         this.floatingTexts.splice(i, 1);
       }
@@ -286,21 +422,27 @@ export class CombatCanvasRenderer {
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
-      p.elapsed += safeDt;
-      p.xNorm += p.vxNorm * safeDt;
-      p.yNorm += p.vyNorm * safeDt;
-      p.vyNorm += 0.55 * safeDt;
+      p.elapsed += vfxDt;
+      p.xNorm += p.vxNorm * vfxDt;
+      p.yNorm += p.vyNorm * vfxDt;
+      p.vyNorm += 0.55 * vfxDt;
       if (p.elapsed >= p.duration) {
         this.particles.splice(i, 1);
       }
     }
   }
 
-  public render(canvas: HTMLCanvasElement, combat: CombatState, isPaused: boolean): void {
+  public render(
+    canvas: HTMLCanvasElement,
+    combat: CombatState,
+    isPaused: boolean,
+    biomePalette?: BiomePalette,
+  ): void {
     const cssW = canvas.clientWidth;
     const cssH = canvas.clientHeight;
     if (cssW <= 0 || cssH <= 0) return;
 
+    const palette = biomePalette ?? DEFAULT_BIOME_PALETTE;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const backingW = Math.round(cssW * dpr);
     const backingH = Math.round(cssH * dpr);
@@ -310,7 +452,11 @@ export class CombatCanvasRenderer {
       canvas.height = backingH;
     }
 
-    const ctx = canvas.getContext('2d');
+    if (this.cachedCanvas !== canvas) {
+      this.cachedCanvas = canvas;
+      this.cachedCtx = canvas.getContext('2d');
+    }
+    const ctx = this.cachedCtx;
     if (!ctx) return;
 
     ctx.save();
@@ -321,16 +467,28 @@ export class CombatCanvasRenderer {
     ctx.translate(shakeX, shakeY);
 
     // 1. Sky, moon & distant mountain horizon
-    this.drawSkyAndHorizon(ctx, cssW, cssH);
+    this.drawSkyAndHorizon(ctx, cssW, cssH, palette);
 
     // 2. First-person perspective road with scrolling dashes & roadside pillars
-    this.drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance);
+    this.drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette);
 
-    // 3. Active enemy scaled along perspective road
+    // 3. Dying enemy knockback/collapse sprite (during brief post-KO fade)
+    if (this.dyingEnemy) {
+      this.drawDyingEnemySprite(ctx, cssW, cssH, this.dyingEnemy);
+    }
+
+    // 3b. Active enemy scaled along perspective road
     if (combat.enemy) {
-      this.drawEnemy(ctx, cssW, cssH, combat.enemy);
+      this.drawEnemy(
+        ctx,
+        cssW,
+        cssH,
+        combat.enemy,
+        combat.player.punishWindowRemainingSec > 0,
+        combat.loadout.punishDamageMultiplier,
+      );
 
-      // 4. High-contrast Block / Dodge telegraph ring & badge
+      // 4. High-contrast Block-Only / Dodge-Only telegraph emblems, rings & move label
       if (combat.enemy.phase === 'telegraph') {
         this.drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy);
       }
@@ -343,7 +501,7 @@ export class CombatCanvasRenderer {
       cssH,
       combat.loadout.weaponArchetype,
       combat.loadout.weaponRarity,
-      combat.player.defendActiveRemainingSec > 0,
+      combat.player.defendHeld,
       combat.enemy?.phase === 'approaching',
     );
 
@@ -351,6 +509,11 @@ export class CombatCanvasRenderer {
     this.drawParticles(ctx, cssW, cssH);
     this.drawFloatingTexts(ctx, cssW, cssH);
     this.drawScreenFlash(ctx, cssW, cssH);
+
+    // 7. Bold celebratory WAVE CLEAR! outro banner during the 1.2s outro beat
+    if (combat.status === 'wave_outro') {
+      this.drawWaveOutroBanner(ctx, cssW, cssH, combat);
+    }
 
     // Subtle dim overlay when paused (e.g. backpack open or manual pause)
     if (isPaused && combat.status === 'fighting') {
@@ -431,25 +594,30 @@ export class CombatCanvasRenderer {
     return Math.min(1.45, Math.max(0.75, h / 640));
   }
 
-  private drawSkyAndHorizon(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  private drawSkyAndHorizon(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    palette: BiomePalette,
+  ): void {
     const horizonY = h * 0.36;
     const refScale = this.getRefScale(h);
     const cx = w * 0.5;
 
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-    skyGrad.addColorStop(0, '#070b16');
-    skyGrad.addColorStop(0.55, '#111c36');
-    skyGrad.addColorStop(1, '#26314c');
+    skyGrad.addColorStop(0, palette.skyTop);
+    skyGrad.addColorStop(0.55, palette.skyMid);
+    skyGrad.addColorStop(1, palette.skyBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(-16, -16, w + 32, horizonY + 20);
 
-    // Moon glow anchored proportionally near upper-right horizon
+    // Moon / celestial disc anchored proportionally near upper-right horizon
     const moonX = cx + Math.min(w * 0.34, h * 0.38);
     const moonY = h * 0.16;
     const moonGlowR = 64 * refScale;
     const moonGlow = ctx.createRadialGradient(moonX, moonY, 4 * refScale, moonX, moonY, moonGlowR);
     moonGlow.addColorStop(0, 'rgba(226, 232, 240, 0.38)');
-    moonGlow.addColorStop(0.45, 'rgba(96, 165, 250, 0.14)');
+    moonGlow.addColorStop(0.45, `${palette.accentColor}26`);
     moonGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
     ctx.fillStyle = moonGlow;
     ctx.beginPath();
@@ -462,7 +630,7 @@ export class CombatCanvasRenderer {
     ctx.fill();
 
     // Distant jagged mountain range spanning full viewport width
-    ctx.fillStyle = '#0d1527';
+    ctx.fillStyle = palette.mountainColor;
     ctx.beginPath();
     ctx.moveTo(-16, horizonY);
     const peaks = [
@@ -484,9 +652,9 @@ export class CombatCanvasRenderer {
 
     // Ground plane
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-    groundGrad.addColorStop(0, '#131926');
-    groundGrad.addColorStop(0.5, '#0f141e');
-    groundGrad.addColorStop(1, '#080b12');
+    groundGrad.addColorStop(0, palette.groundTop);
+    groundGrad.addColorStop(0.55, palette.groundTop);
+    groundGrad.addColorStop(1, palette.groundBottom);
     ctx.fillStyle = groundGrad;
     ctx.fillRect(-16, horizonY, w + 32, h - horizonY + 20);
   }
@@ -496,6 +664,7 @@ export class CombatCanvasRenderer {
     w: number,
     h: number,
     scrollDistance: number,
+    palette: BiomePalette,
   ): void {
     const cx = w * 0.5;
     const horizonY = h * 0.36;
@@ -508,9 +677,9 @@ export class CombatCanvasRenderer {
 
     // Road trapezoid body
     const roadGrad = ctx.createLinearGradient(0, horizonY, 0, bottomY);
-    roadGrad.addColorStop(0, '#1e2638');
-    roadGrad.addColorStop(0.45, '#252d3f');
-    roadGrad.addColorStop(1, '#181e2c');
+    roadGrad.addColorStop(0, palette.groundTop);
+    roadGrad.addColorStop(0.45, palette.roadColor);
+    roadGrad.addColorStop(1, palette.groundBottom);
 
     ctx.fillStyle = roadGrad;
     ctx.beginPath();
@@ -522,7 +691,7 @@ export class CombatCanvasRenderer {
     ctx.fill();
 
     // Crisp road edges
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    ctx.strokeStyle = palette.roadEdgeColor;
     ctx.lineWidth = Math.max(1.5, 2 * refScale);
     ctx.beginPath();
     ctx.moveTo(cx - topHalfW, horizonY);
@@ -544,7 +713,7 @@ export class CombatCanvasRenderer {
       // Dashed center road stone marker
       const dashLen = (4 + perspT * 24) * refScale;
       const dashW = (1.5 + perspT * 5) * refScale;
-      ctx.fillStyle = `rgba(226, 232, 240, ${0.08 + perspT * 0.24})`;
+      ctx.fillStyle = palette.laneColor;
       ctx.fillRect(cx - dashW * 0.5, y, dashW, dashLen);
 
       // Roadside stone ruin pillars / wayposts
@@ -562,7 +731,7 @@ export class CombatCanvasRenderer {
       if (outerOffset < w * 0.55) {
         const treeH = (16 + perspT * 84) * refScale;
         const treeW = (8 + perspT * 30) * refScale;
-        ctx.fillStyle = `rgba(9, 15, 29, ${0.45 + perspT * 0.45})`;
+        ctx.fillStyle = palette.mountainColor;
 
         // Left outer silhouette
         ctx.beginPath();
@@ -581,10 +750,12 @@ export class CombatCanvasRenderer {
         ctx.fill();
       }
 
-      // Subtle warm torch / rune highlight on every second pair
+      // Biome-accented torch / rune highlight on every second pair
       if (i % 2 === 0 && perspT > 0.12) {
         const glowR = (2 + perspT * 6) * refScale;
-        ctx.fillStyle = `rgba(251, 191, 36, ${0.25 + perspT * 0.45})`;
+        ctx.save();
+        ctx.globalAlpha = 0.35 + perspT * 0.5;
+        ctx.fillStyle = palette.accentColor;
         ctx.beginPath();
         ctx.arc(
           cx - halfW - margin - pillarW * 0.5,
@@ -601,6 +772,7 @@ export class CombatCanvasRenderer {
           Math.PI * 2,
         );
         ctx.fill();
+        ctx.restore();
       }
     }
   }
@@ -620,8 +792,11 @@ export class CombatCanvasRenderer {
     w: number,
     h: number,
     enemy: ActiveEnemy,
+    isPunishActive: boolean,
+    punishMultiplier: number,
   ): void {
     const { x, footY, scale } = this.getEnemyScreenAnchor(w, h, enemy.distance);
+    const refScale = this.getRefScale(h);
     const strideBob =
       enemy.phase === 'approaching' ? Math.abs(Math.sin(this.bobClock * 1.4)) * 7 * scale : 0;
     const staggerOffset =
@@ -636,6 +811,45 @@ export class CombatCanvasRenderer {
     const ex = x + staggerOffset;
     const ey = footY - strideBob + telegraphLean;
 
+    // Enraged Boss fiery crimson aura behind sprite in Phase 2
+    if (enemy.isEnraged) {
+      const enragePulse = 0.5 + 0.5 * Math.sin(this.bobClock * 16);
+      const enrageGrad = ctx.createRadialGradient(
+        ex,
+        ey - 64 * scale,
+        14 * scale,
+        ex,
+        ey - 64 * scale,
+        96 * scale,
+      );
+      enrageGrad.addColorStop(0, `rgba(239, 68, 68, ${0.34 + enragePulse * 0.18})`);
+      enrageGrad.addColorStop(0.55, `rgba(249, 115, 22, ${0.18 + enragePulse * 0.12})`);
+      enrageGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = enrageGrad;
+      ctx.beginPath();
+      ctx.arc(ex, ey - 64 * scale, 96 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle golden shimmer aura behind enemy while Perfect Parry Punish x1.5 is active
+    if (isPunishActive && enemy.distance <= 0.01) {
+      const shimmerPulse = 0.5 + 0.5 * Math.sin(this.bobClock * 14);
+      const auraGrad = ctx.createRadialGradient(
+        ex,
+        ey - 56 * scale,
+        12 * scale,
+        ex,
+        ey - 56 * scale,
+        84 * scale,
+      );
+      auraGrad.addColorStop(0, `rgba(253, 224, 71, ${0.26 + shimmerPulse * 0.16})`);
+      auraGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(ex, ey - 56 * scale, 84 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Ground contact shadow
     ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
     ctx.beginPath();
@@ -648,39 +862,170 @@ export class CombatCanvasRenderer {
 
     const flash = this.enemyFlashRemainingSec > 0;
     const isStaggered = enemy.phase === 'staggered';
+    const enemySprite = spriteAtlas.getEnemySprite(enemy.archetype);
 
-    // Distinct stylized placeholder silhouettes per archetype
-    switch (enemy.archetype) {
-      case 'bandit':
-        this.drawBanditSilhouette(ctx, flash, isStaggered);
-        break;
-      case 'boar':
-        this.drawBoarSilhouette(ctx, flash, isStaggered);
-        break;
-      case 'brute':
-        this.drawBruteSilhouette(ctx, flash, isStaggered);
-        break;
+    if (enemySprite) {
+      let tag: EnemySpriteTag = 'idle';
+      let frameIndex = enemySprite.tags.idle.from;
+
+      if (flash) {
+        tag = 'hit';
+        frameIndex = enemySprite.tags.hit.from;
+      } else if (enemy.phase === 'telegraph') {
+        tag = 'telegraph';
+        const tTag = enemySprite.tags.telegraph;
+        const progress = enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec);
+        frameIndex = progress >= 0.48 || enemy.feintRemainingSec > 0 ? tTag.to : tTag.from;
+      } else {
+        const iTag = enemySprite.tags.idle;
+        const span = Math.max(1, iTag.to - iTag.from + 1);
+        frameIndex = iTag.from + (Math.floor(this.bobClock * 0.75) % span);
+      }
+
+      const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
+      const spriteDrawSize = enemy.isBoss ? 182 : 156;
+      const feintJitterX =
+        tag === 'telegraph' && enemy.feintRemainingSec > 0
+          ? Math.sin(this.bobClock * 42) * 3.5
+          : 0;
+
+      ctx.imageSmoothingEnabled = false;
+      if (isStaggered) {
+        ctx.globalAlpha = 0.84;
+      }
+      ctx.drawImage(
+        enemySprite.image,
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        -spriteDrawSize * 0.5 + feintJitterX,
+        -spriteDrawSize + 10,
+        spriteDrawSize,
+        spriteDrawSize,
+      );
+    } else {
+      // Graceful procedural silhouette fallback while sprites preload
+      switch (enemy.archetype) {
+        case 'bandit':
+        case 'stalker':
+          this.drawBanditSilhouette(ctx, flash, isStaggered);
+          break;
+        case 'boar':
+          this.drawBoarSilhouette(ctx, flash, isStaggered);
+          break;
+        case 'brute':
+        case 'shieldbearer':
+        case 'warlord_boss':
+        case 'behemoth_boss':
+        case 'warden_boss':
+          this.drawBruteSilhouette(ctx, flash, isStaggered);
+          break;
+      }
     }
 
     ctx.restore();
 
     // Overhead enemy nameplate & HP bar
-    const barW = Math.max(66, 124 * scale);
-    const barH = Math.max(5, 8 * scale);
+    const barW = Math.max(enemy.isBoss ? 108 : 66, (enemy.isBoss ? 168 : 124) * scale);
+    const barH = Math.max(5, (enemy.isBoss ? 10 : 8) * scale);
     const barX = ex - barW * 0.5;
-    const barY = ey - 128 * scale;
+    const barY = ey - (enemy.isBoss ? 148 : 128) * scale;
 
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
     ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
 
     const hpRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
-    ctx.fillStyle = hpRatio > 0.35 ? '#ef4444' : '#f97316';
+    ctx.fillStyle = isPunishActive
+      ? '#fbbf24'
+      : enemy.isEnraged
+        ? '#dc2626'
+        : enemy.armorIntact
+          ? '#38bdf8'
+          : hpRatio > 0.35
+            ? '#ef4444'
+            : '#f97316';
     ctx.fillRect(barX, barY, barW * hpRatio, barH);
 
-    ctx.font = `700 ${Math.max(9, Math.round(12 * scale))}px system-ui, sans-serif`;
+    // Boss 50% Phase 2 enrage tick mark
+    if (enemy.isBoss && !enemy.isEnraged) {
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(barX + barW * 0.5 - 1, barY - 1, 2, barH + 2);
+    }
+
+    ctx.font = `700 ${Math.max(9, Math.round((enemy.isBoss ? 13 : 12) * scale))}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(enemy.name, ex, barY - 6);
+    ctx.fillStyle = enemy.isBoss ? '#fde047' : '#f8fafc';
+    const statusSuffix = enemy.isEnraged
+      ? ' • ENRAGED'
+      : enemy.armorIntact
+        ? ' • ARMORED'
+        : '';
+    ctx.fillText(`${enemy.name}${statusSuffix}`, ex, barY - 6);
+
+    // Crisp PUNISH pill above enemy HP bar during Perfect Parry window (lightweight multi-stroke glow)
+    if (isPunishActive) {
+      const pillW = 104 * refScale;
+      const pillH = 20 * refScale;
+      const pillX = ex - pillW * 0.5;
+      const pillY = barY - 38 * refScale;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.34)';
+      ctx.lineWidth = 5 * refScale;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.94)';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.8 * refScale;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.round(10 * refScale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(`PUNISH x${punishMultiplier.toFixed(2)}!`, ex, pillY + pillH * 0.5);
+      ctx.restore();
+    }
+  }
+
+  private drawDyingEnemySprite(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    vfx: DyingEnemyVfx,
+  ): void {
+    const enemySprite = spriteAtlas.getEnemySprite(vfx.archetype);
+    if (!enemySprite) return;
+
+    const progress = Math.min(1, vfx.elapsed / Math.max(0.01, vfx.duration));
+    const { x, footY, scale } = this.getEnemyScreenAnchor(w, h, progress * 0.14);
+    const deathFrameIdx = enemySprite.tags.death.from;
+    const rect = enemySprite.frames[deathFrameIdx] ?? enemySprite.frames[enemySprite.frames.length - 1];
+    const spriteDrawSize = 156;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - progress);
+    ctx.translate(x, footY - progress * 10 * scale);
+    ctx.scale(scale, scale);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      enemySprite.image,
+      rect.x,
+      rect.y,
+      rect.w,
+      rect.h,
+      -spriteDrawSize * 0.5,
+      -spriteDrawSize + 10,
+      spriteDrawSize,
+      spriteDrawSize,
+    );
+    ctx.restore();
   }
 
   private drawBanditSilhouette(
@@ -827,6 +1172,96 @@ export class CombatCanvasRenderer {
     ctx.fill();
   }
 
+  private drawShieldLockEmblem(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    refScale: number,
+    isFeinting: boolean,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(refScale, refScale);
+
+    // Shield polygon (cyan fill + crisp gold border)
+    ctx.fillStyle = isFeinting ? 'rgba(245, 158, 11, 0.92)' : 'rgba(14, 116, 144, 0.92)';
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(12, -9);
+    ctx.lineTo(10, 4);
+    ctx.lineTo(0, 14);
+    ctx.lineTo(-10, 4);
+    ctx.lineTo(-12, -9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner lock emblem
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, -3.5, 3.2, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.roundRect(-4.5, -3.5, 9, 7.5, 1.5);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawShatteredShieldEmblem(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    refScale: number,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(refScale, refScale);
+
+    // Left shattered half
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.94)';
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-2, -14);
+    ctx.lineTo(-12, -9);
+    ctx.lineTo(-10, 4);
+    ctx.lineTo(-2, 13);
+    ctx.lineTo(-4, 2);
+    ctx.lineTo(-1, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Right shattered half (slightly offset outward to read as broken/unblockable)
+    ctx.beginPath();
+    ctx.moveTo(3, -13);
+    ctx.lineTo(13, -8);
+    ctx.lineTo(11, 5);
+    ctx.lineTo(3, 14);
+    ctx.lineTo(1, 3);
+    ctx.lineTo(4, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bright crimson-white crack slash through center
+    ctx.strokeStyle = '#fecdd3';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-7, -12);
+    ctx.lineTo(1, -2);
+    ctx.lineTo(-2, 3);
+    ctx.lineTo(8, 13);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   private drawTelegraphOverlay(
     ctx: CanvasRenderingContext2D,
     w: number,
@@ -836,59 +1271,108 @@ export class CombatCanvasRenderer {
     const { x, footY, scale } = this.getEnemyScreenAnchor(w, h, enemy.distance);
     const refScale = this.getRefScale(h);
     const centerY = footY - 58 * scale;
-    const progress = Math.min(1, enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec));
-    const isBlock = enemy.currentDefenseType === 'block';
-    const isPerfectZone = progress >= 0.78;
+    const duration = Math.max(0.01, enemy.phaseDurationSec);
+    const progress = Math.min(1, enemy.phaseElapsedSec / duration);
+    const remainingSec = Math.max(0, duration - enemy.phaseElapsedSec);
+    const isBlockOnly = enemy.currentDefenseType === 'block_only';
+    const isFeinting = enemy.feintRemainingSec > 0;
+    const isSweetSpot =
+      !isFeinting && (isBlockOnly ? remainingSec <= 0.18 : remainingSec <= 0.2);
 
-    const ringColor = isBlock ? '#38bdf8' : '#fb7185';
-    const accentColor = isBlock ? '#fde047' : '#fb923c';
+    // Subtle horizontal shudder + amber flash while a heavy move holds its mid-telegraph feint
+    const feintPulse = isFeinting ? 0.5 + 0.5 * Math.sin(this.bobClock * 26) : 0;
+    const feintShudderX = isFeinting ? Math.sin(this.bobClock * 42) * 3.5 * refScale : 0;
+    const drawX = x + feintShudderX;
+
+    const ringColor = isFeinting ? '#f59e0b' : isBlockOnly ? '#38bdf8' : '#f43f5e';
+    const accentColor = isFeinting ? '#fef08a' : isBlockOnly ? '#fde047' : '#fda4af';
     const targetRadius = 32 * refScale;
-    const outerRadius = targetRadius + (1 - progress) * 44 * refScale;
+    const outerRadius = targetRadius + (1 - progress) * 46 * refScale;
 
     ctx.save();
 
-    // Inner static impact ring
-    ctx.strokeStyle = isPerfectZone ? '#ffffff' : accentColor;
-    ctx.lineWidth = (isPerfectZone ? 4 : 2.5) * refScale;
+    // Inner core ring: lightweight multi-stroke glow replaces costly shadowBlur on mobile GPUs
+    if (isSweetSpot) {
+      ctx.strokeStyle = isBlockOnly ? 'rgba(253, 224, 71, 0.38)' : 'rgba(251, 113, 133, 0.42)';
+      ctx.lineWidth = 9 * refScale;
+      ctx.beginPath();
+      ctx.arc(drawX, centerY, targetRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = isSweetSpot ? '#ffffff' : isBlockOnly ? '#fde047' : '#fb7185';
+    ctx.lineWidth = (isSweetSpot ? 4.2 : isFeinting ? 3.2 : 2.8) * refScale;
     ctx.beginPath();
-    ctx.arc(x, centerY, targetRadius, 0, Math.PI * 2);
+    ctx.arc(drawX, centerY, targetRadius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Shrinking timing ring
-    ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 4 * refScale;
+    // Contracting outer ring: solid thick cyan for block_only, sharp dashed crimson for dodge_only
+    if (isFeinting) {
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.26 + feintPulse * 0.24})`;
+      ctx.lineWidth = 11 * refScale;
+      ctx.beginPath();
+      ctx.arc(drawX, centerY, outerRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = isFeinting && feintPulse > 0.55 ? '#fef08a' : ringColor;
+    ctx.lineWidth = (isFeinting ? 5.0 : isBlockOnly ? 4.6 : 4.2) * refScale;
+    if (!isBlockOnly) {
+      ctx.setLineDash([10 * refScale, 6 * refScale]);
+    }
     ctx.beginPath();
-    ctx.arc(x, centerY, outerRadius, 0, Math.PI * 2);
+    ctx.arc(drawX, centerY, outerRadius, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.setLineDash([]);
 
     // Translucent danger pulse fill
-    ctx.fillStyle = isBlock
-      ? `rgba(56, 189, 248, ${0.12 + progress * 0.22})`
-      : `rgba(251, 113, 133, ${0.14 + progress * 0.24})`;
+    ctx.fillStyle = isFeinting
+      ? `rgba(245, 158, 11, ${0.18 + feintPulse * 0.22})`
+      : isBlockOnly
+        ? `rgba(56, 189, 248, ${0.12 + progress * 0.22})`
+        : `rgba(244, 63, 94, ${0.15 + progress * 0.28})`;
     ctx.beginPath();
-    ctx.arc(x, centerY, targetRadius, 0, Math.PI * 2);
+    ctx.arc(drawX, centerY, targetRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp high-contrast label badge
-    const badgeLabel = isBlock ? 'SHIELD • BLOCK' : 'EVADE • DODGE';
-    const badgeW = 132 * refScale;
+    // Unmistakable defense emblem centered inside/above the ring
+    if (isBlockOnly) {
+      this.drawShieldLockEmblem(ctx, drawX, centerY, refScale * 1.05, isFeinting);
+    } else {
+      this.drawShatteredShieldEmblem(ctx, drawX, centerY, refScale * 1.08);
+    }
+
+    // Crisp explicit instruction badge
+    const badgeLabel = isBlockOnly ? 'BLOCK ONLY • HOLD' : 'DODGE ONLY • LATE TAP';
+    const badgeW = (isBlockOnly ? 148 : 168) * refScale;
     const badgeH = 24 * refScale;
-    const badgeX = x - badgeW * 0.5;
+    const badgeX = drawX - badgeW * 0.5;
     const badgeY = centerY + targetRadius + 12 * refScale;
 
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
-    ctx.strokeStyle = isPerfectZone ? '#ffffff' : ringColor;
+    ctx.fillStyle = isBlockOnly ? 'rgba(8, 30, 48, 0.94)' : 'rgba(54, 10, 18, 0.94)';
+    ctx.strokeStyle = isSweetSpot ? '#ffffff' : ringColor;
     ctx.lineWidth = 2 * refScale;
     ctx.beginPath();
     ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 999);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = `800 ${Math.round(11 * refScale)}px system-ui, sans-serif`;
+    ctx.font = `900 ${Math.round(10.5 * refScale)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isPerfectZone ? '#ffffff' : accentColor;
-    ctx.fillText(badgeLabel, x, badgeY + badgeH * 0.5);
+    ctx.fillStyle = isSweetSpot ? '#ffffff' : accentColor;
+    ctx.fillText(badgeLabel, drawX, badgeY + badgeH * 0.5);
+
+    // Move identity label directly beneath the defense badge
+    const moveName = enemy.activeMove?.name;
+    if (moveName) {
+      const moveLabel = moveName.toUpperCase();
+      const moveY = badgeY + badgeH + 12 * refScale;
+      ctx.font = `800 ${Math.round(10 * refScale)}px system-ui, sans-serif`;
+      ctx.lineWidth = 3.2 * refScale;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.strokeText(moveLabel, drawX, moveY);
+      ctx.fillStyle = isFeinting ? '#fde047' : '#e2e8f0';
+      ctx.fillText(moveLabel, drawX, moveY);
+    }
 
     ctx.restore();
   }
@@ -904,8 +1388,12 @@ export class CombatCanvasRenderer {
   ): void {
     const cx = w * 0.5;
     const refScale = this.getRefScale(h);
-    const baseX = cx + Math.min(w * 0.26, h * 0.26);
-    const baseY = h * 0.87;
+    // Raise & subtly center weapon on narrow portrait viewports so it clears the right-thumb cluster
+    const isMobilePortrait = w < 768;
+    const baseX = isMobilePortrait
+      ? cx + Math.min(w * 0.18, h * 0.22)
+      : cx + Math.min(w * 0.26, h * 0.26);
+    const baseY = isMobilePortrait ? h * 0.76 : h * 0.87;
     const bobX = Math.cos(this.bobClock) * (isMarching ? 7 : 2) * refScale;
     const bobY = Math.abs(Math.sin(this.bobClock)) * (isMarching ? 9 : 2.5) * refScale;
 
@@ -971,8 +1459,31 @@ export class CombatCanvasRenderer {
     ctx.rotate(angle);
     ctx.scale(refScale, refScale);
 
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = rarity && rarity !== 'common' ? 14 : 4;
+    // Lightweight translucent rarity aura behind weapon instead of costly shadowBlur
+    if (rarity && rarity !== 'common') {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = glowColor;
+      ctx.beginPath();
+      ctx.ellipse(0, -56, 20, 62, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const weaponSprite = spriteAtlas.getWeaponSprite(archetype);
+    if (weaponSprite) {
+      const drawSize = archetype === 'unarmed' ? 116 : 148;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        weaponSprite.image,
+        -drawSize * 0.5,
+        -drawSize + 24,
+        drawSize,
+        drawSize,
+      );
+      ctx.restore();
+      return;
+    }
 
     switch (archetype) {
       case 'sword': {
@@ -1103,6 +1614,79 @@ export class CombatCanvasRenderer {
       ctx.fillText(ft.text, drawX, drawY);
       ctx.restore();
     }
+  }
+
+  private drawWaveOutroBanner(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    combat: CombatState,
+  ): void {
+    const refScale = this.getRefScale(h);
+    const totalSec = 1.2;
+    const elapsed = Math.max(0, totalSec - combat.outroRemainingSec);
+    const progress = Math.min(1, elapsed / totalSec);
+
+    // Snappy elastic pop-in during the first 0.2s, steady hold, subtle fade at tail
+    const popT = Math.min(1, elapsed / 0.18);
+    const bannerScale = 0.8 + 0.2 * (1 - Math.pow(1 - popT, 3));
+    const alpha = progress > 0.88 ? Math.max(0.2, 1 - (progress - 0.88) / 0.12) : 1;
+
+    const cy = h * 0.44;
+    const ribbonH = 88 * refScale;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(w * 0.5, cy);
+    ctx.scale(bannerScale, bannerScale);
+
+    // Full-width dramatic translucent dark-gold ribbon
+    const ribbonGrad = ctx.createLinearGradient(-w * 0.48, 0, w * 0.48, 0);
+    ribbonGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+    ribbonGrad.addColorStop(0.18, 'rgba(15, 23, 42, 0.86)');
+    ribbonGrad.addColorStop(0.5, 'rgba(30, 22, 10, 0.94)');
+    ribbonGrad.addColorStop(0.82, 'rgba(15, 23, 42, 0.86)');
+    ribbonGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+
+    ctx.fillStyle = ribbonGrad;
+    ctx.fillRect(-w * 0.5, -ribbonH * 0.5, w, ribbonH);
+
+    // Crisp gold accent lines top & bottom
+    const lineGrad = ctx.createLinearGradient(-w * 0.36, 0, w * 0.36, 0);
+    lineGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+    lineGrad.addColorStop(0.25, '#fbbf24');
+    lineGrad.addColorStop(0.5, '#fef08a');
+    lineGrad.addColorStop(0.75, '#fbbf24');
+    lineGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+
+    ctx.fillStyle = lineGrad;
+    ctx.fillRect(-w * 0.4, -ribbonH * 0.5, w * 0.8, 2.5 * refScale);
+    ctx.fillRect(-w * 0.4, ribbonH * 0.5 - 2.5 * refScale, w * 0.8, 2.5 * refScale);
+
+    // Bold title with lightweight double-stroke gold glow (no shadowBlur)
+    const headline = combat.isBossWave ? 'BOSS DEFEATED!' : 'WAVE CLEAR!';
+    const subline = combat.isBossWave
+      ? 'ROAD CONQUERED • +1 ASCENSION KEY'
+      : `WAVE ${combat.waveNumber} COMPLETE • COLLECTING LOOT`;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.round(32 * refScale)}px system-ui, sans-serif`;
+    ctx.lineWidth = 10 * refScale;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.3)';
+    ctx.strokeText(headline, 0, -9 * refScale);
+    ctx.lineWidth = 6 * refScale;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.94)';
+    ctx.strokeText(headline, 0, -9 * refScale);
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(headline, 0, -9 * refScale);
+
+    // Sublabel
+    ctx.font = `800 ${Math.round(12 * refScale)}px system-ui, sans-serif`;
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText(subline, 0, 21 * refScale);
+
+    ctx.restore();
   }
 
   private drawScreenFlash(ctx: CanvasRenderingContext2D, w: number, h: number): void {

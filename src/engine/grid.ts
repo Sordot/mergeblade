@@ -1,4 +1,4 @@
-import { rotateShapeByDegrees } from './shapes';
+import { getOccupiedCells, rotateShapeByDegrees } from './shapes';
 import {
   GRID_SIZE,
   type GridState,
@@ -270,6 +270,48 @@ export function getItemAtCell(grid: GridState, row: number, col: number): Placed
 
   const id = grid.cells[row][col];
   return id ? (grid.items[id] ?? null) : null;
+}
+
+/**
+ * Returns all unique placed items sharing at least one cardinal orthogonal edge
+ * `(r±1, c)` or `(r, c±1)` with any cell occupied by `instanceId`.
+ */
+export function getOrthogonallyAdjacentItems(
+  grid: GridState,
+  instanceId: string,
+): PlacedItem[] {
+  const source = grid.items[instanceId];
+  if (!source) {
+    return [];
+  }
+
+  const occupied = getOccupiedCells(source.shape, source.row, source.col, source.rotation);
+  const seenIds = new Set<string>();
+  const neighbors: PlacedItem[] = [];
+  const deltas: readonly [number, number][] = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  for (const [r, c] of occupied) {
+    for (const [dr, dc] of deltas) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr < 0 || nr >= grid.size || nc < 0 || nc >= grid.size) continue;
+      const occupantId = grid.cells[nr][nc];
+      if (!occupantId || occupantId === instanceId || seenIds.has(occupantId)) continue;
+      const neighbor = grid.items[occupantId];
+      if (neighbor) {
+        seenIds.add(occupantId);
+        neighbors.push(neighbor);
+      }
+    }
+  }
+
+  neighbors.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  return neighbors;
 }
 
 /**

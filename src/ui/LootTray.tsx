@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { spriteAtlas } from '../assets/sprites';
 import {
   getShapeDimensions,
   rotateShapeByDegrees,
@@ -67,17 +68,19 @@ export function LootTray({
       ? dragSession.item.instanceId
       : null;
 
+  const totalSlots = Math.max(MAX_LOOT_TRAY_SIZE, lootTray.length);
+
   return (
     <section className="loot-tray" aria-label="Loot holding tray">
       <div className="loot-tray-header">
         <span>Loot Tray (Drag onto Grid)</span>
         <span>
-          {lootTray.length}/{MAX_LOOT_TRAY_SIZE}
+          {lootTray.length}/{totalSlots}
         </span>
       </div>
 
       <div className="loot-tray-slots">
-        {Array.from({ length: MAX_LOOT_TRAY_SIZE }, (_, slotIndex) => {
+        {Array.from({ length: totalSlots }, (_, slotIndex) => {
           const item = lootTray[slotIndex];
           if (!item) {
             return <div key={`empty_${slotIndex}`} className="tray-slot" aria-hidden="true" />;
@@ -105,7 +108,17 @@ export function LootTray({
                 onPointerCancel={onPointerCancel}
                 aria-label={`${item.rarity} ${item.name} in loot tray`}
               >
-                <MiniPolyomino item={item} rotation={rotation} />
+                <div className="tray-item-visual">
+                  {spriteAtlas.getItemIconUrl(item.archetype) && (
+                    <img
+                      src={spriteAtlas.getItemIconUrl(item.archetype)!}
+                      alt=""
+                      className="tray-item-icon"
+                      draggable={false}
+                    />
+                  )}
+                  <MiniPolyomino item={item} rotation={rotation} />
+                </div>
                 <span className="tray-item-label">{getArchetypeShortCode(item.archetype)}</span>
               </div>
             </div>

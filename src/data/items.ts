@@ -62,8 +62,8 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     category: 'armor',
     archetype: 'chestplate',
     shape: SHAPES['1x2'],
-    baseStats: { armor: 8, maxHp: 20 },
-    description: 'Supple boiled leather offering light protection.',
+    baseStats: { armor: 8, maxHp: 22, dodgeWindow: 0.015 },
+    description: 'Supple boiled leather offering agile protection.',
   },
   {
     id: 'iron_chestplate',
@@ -71,7 +71,7 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     category: 'armor',
     archetype: 'chestplate',
     shape: SHAPES['1x2'],
-    baseStats: { armor: 10, maxHp: 25 },
+    baseStats: { armor: 11, maxHp: 28 },
     description: 'Riveted iron cuirass built to turn heavy blows.',
   },
   {
@@ -80,14 +80,15 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     category: 'armor',
     archetype: 'shield',
     shape: SHAPES['1x2'],
-    baseStats: { armor: 6, blockWindow: 0.08 },
-    description: 'Iron-rimmed wooden buckler that widens block timing.',
+    baseStats: { armor: 7, maxHp: 12, blockWindow: 0.05 },
+    description: 'Iron-rimmed wooden buckler that widens Perfect Parry timing.',
   },
 ] as const;
 
 /**
- * Starter relics — use varied polyomino shapes (`1x1`, `L`, `T`, `hook`)
- * to create spatial puzzle tension on the 7x7 grid.
+ * Starter relics — stat-value-per-cell scales UP with shape complexity:
+ * - 1x1 flame relics: low flat stats, act as gap fillers & weapon adjacency activators (diminishing returns past 2).
+ * - L, T, and hook relics: high base density + strong orthogonal adjacency synergies.
  */
 export const STARTER_RELICS: readonly ItemDefinition[] = [
   {
@@ -96,8 +97,8 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'flame_relic',
     shape: SHAPES['1x1'],
-    baseStats: { damage: 4, critChance: 0.04 },
-    description: 'Compact smoldering gem that slips into tight gaps.',
+    baseStats: { damage: 2, critChance: 0.01 },
+    description: 'Compact ember gem. +10% weapon DMG when adjacent to a Weapon (diminishes past 2 copies).',
   },
   {
     id: 'cinder_shard',
@@ -105,8 +106,17 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'flame_relic',
     shape: SHAPES['1x1'],
-    baseStats: { damage: 5, critChance: 0.03 },
-    description: 'Jagged ember fragment radiating dry heat.',
+    baseStats: { damage: 2, critChance: 0.02 },
+    description: 'Jagged cinder filler. +10% weapon DMG when adjacent to a Weapon (diminishes past 2 copies).',
+  },
+  {
+    id: 'frost_hook',
+    name: 'Frost Hook',
+    category: 'relic',
+    archetype: 'frost_relic',
+    shape: SHAPES.L,
+    baseStats: { armor: 8, maxHp: 24, blockWindow: 0.04 },
+    description: 'L-shaped rime ward. +0.15x Punish DMG per adjacent Weapon or Armor (max +0.60x).',
   },
   {
     id: 'bastion_idol',
@@ -114,8 +124,8 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'bastion_relic',
     shape: SHAPES.L,
-    baseStats: { armor: 7, maxHp: 15, blockWindow: 0.06 },
-    description: 'L-shaped stone ward carved for resolute defenders.',
+    baseStats: { armor: 7, maxHp: 18, blockWindow: 0.04 },
+    description: 'L-shaped stone ward. +15% Armor & Max HP per adjacent Armor piece.',
   },
   {
     id: 'storm_sigil',
@@ -123,8 +133,8 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'storm_relic',
     shape: SHAPES.T,
-    baseStats: { damage: 9, critChance: 0.08, attackSpeed: 1.1 },
-    description: 'T-shaped conducting crest crackling with static.',
+    baseStats: { damage: 13, critChance: 0.08, attackSpeed: 1.12, dodgeWindow: 0.02 },
+    description: 'T-shaped conducting crest. +6% Crit Chance per adjacent Weapon.',
   },
   {
     id: 'reaper_hook',
@@ -132,8 +142,8 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'blood_relic',
     shape: SHAPES.hook,
-    baseStats: { damage: 11, critChance: 0.09 },
-    description: 'Hooked obsidian talisman demanding clever pack placement.',
+    baseStats: { damage: 16, critChance: 0.1, dodgeWindow: 0.03 },
+    description: 'Hooked obsidian talisman. +12% weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor.',
   },
 ] as const;
 

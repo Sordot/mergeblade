@@ -289,6 +289,7 @@ export function tickCompanions(
   }
 
   const effectiveDt = Math.min(deltaSec, maxStep);
+  const allowAttack = options.allowAttack ?? true;
   const startElapsed = state.elapsedSec;
   const endElapsed = roundTime(startElapsed + effectiveDt);
 
@@ -299,7 +300,9 @@ export function tickCompanions(
     let triggerCount = entry.triggerCount;
     let lastTriggeredAtSec = entry.lastTriggeredAtSec;
 
-    if (effectiveDt + TIME_EPSILON >= cd) {
+    if (entry.companion.type === 'attack' && !allowAttack) {
+      cd = roundTime(Math.max(0, cd - effectiveDt));
+    } else if (effectiveDt + TIME_EPSILON >= cd) {
       const triggerTime = roundTime(startElapsed + cd);
       const overflow = Math.max(0, effectiveDt - cd);
 

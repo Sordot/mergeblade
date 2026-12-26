@@ -10,6 +10,7 @@ import {
   findFirstFit,
   getItemAtCell,
   getOccupiedCellCount,
+  getOrthogonallyAdjacentItems,
   getShapeDimensions,
   moveItem,
   normalizeShape,
@@ -224,6 +225,22 @@ describe('7x7 Grid Operations & Bounds', () => {
     expect(grid).toEqual(beforeSnapshot);
     expect(grid.cells).toEqual(beforeSnapshot.cells);
     expect(grid.items).toEqual(beforeSnapshot.items);
+  });
+
+  it('finds unique orthogonally adjacent neighbors while ignoring diagonal-only items', () => {
+    let grid = createEmptyGrid();
+    // Center 1x1 at (2, 2)
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'center'), 2, 2, 0);
+    // Orthogonal neighbor to the left: 1x2 sword at (1, 1) -> occupies (1,1),(2,1)
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'ortho_left'), 1, 1, 0);
+    // Orthogonal neighbor below: 1x2 chestplate at (3, 2) -> occupies (3,2),(4,2)
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_chestplate, 'common', 'ortho_down'), 3, 2, 0);
+    // Diagonal-only item at (1, 3) -> NOT orthogonally adjacent to (2, 2)
+    grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'diag_only'), 1, 3, 0);
+
+    const neighbors = getOrthogonallyAdjacentItems(grid, 'center');
+    expect(neighbors.map((n) => n.instanceId)).toEqual(['ortho_down', 'ortho_left']);
+    expect(getOrthogonallyAdjacentItems(grid, 'missing_id')).toEqual([]);
   });
 });
 

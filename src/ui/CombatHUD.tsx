@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { MAX_CHARGE } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
@@ -10,36 +11,77 @@ const WEAPON_LABELS = {
 } as const;
 
 export function CombatHUD() {
-  const player = useGameStore((state) => state.combat.player);
-  const loadout = useGameStore((state) => state.combat.loadout);
-  const enemy = useGameStore((state) => state.combat.enemy);
-  const status = useGameStore((state) => state.combat.status);
-  const isCombatPaused = useGameStore((state) => state.isCombatPaused);
-  const isBagOpen = useGameStore((state) => state.isBagOpen);
-  const gridItemsCount = useGameStore((state) => Object.keys(state.grid.items).length);
-  const trayCount = useGameStore((state) => state.lootTray.length);
+  // Primitive discrete selectors (0ms immediate) + quantized continuous cooldown sweep (~15Hz)
+  const {
+    status,
+    isCombatPaused,
+    isBagOpen,
+    inMelee,
+    attackCdRatio,
+    isGuardCrushed,
+    isPunishActive,
+    punishMultiplier,
+    defendHeld,
+    defendOnCooldown,
+    isAttackCommitted,
+    attackHeld,
+    telegraphType,
+    specialCharge,
+    ultimateCharge,
+    weaponArchetype,
+    gridItemsCount,
+    trayCount,
+  } = useGameStore(
+    useShallow((state) => {
+      const { combat } = state;
+      const { player, loadout, enemy } = combat;
+      const rawCdRatio =
+        loadout.attackCooldownSec > 0
+          ? Math.min(1, player.attackCooldownRemainingSec / loadout.attackCooldownSec)
+          : 0;
+      // Quantize continuous attack cooldown sweep to ~15Hz buckets (zero re-renders when idle at 0)
+      const quantizedCdRatio = rawCdRatio <= 0 ? 0 : Math.ceil(rawCdRatio * 8) / 8;
+
+      return {
+        status: combat.status,
+        isCombatPaused: state.isCombatPaused,
+        isBagOpen: state.isBagOpen,
+        inMelee: enemy !== null && enemy.distance <= 0.001,
+        attackCdRatio: quantizedCdRatio,
+        isGuardCrushed: player.guardCrushRemainingSec > 0,
+        isPunishActive: player.punishWindowRemainingSec > 0,
+        punishMultiplier: loadout.punishDamageMultiplier,
+        defendHeld: player.defendHeld,
+        defendOnCooldown: player.defendCooldownRemainingSec > 0 && !player.defendHeld,
+        isAttackCommitted: player.attackCommitRemainingSec > 0,
+        attackHeld: player.attackHeld,
+        telegraphType: enemy?.phase === 'telegraph' ? enemy.currentDefenseType : null,
+        specialCharge: player.specialCharge,
+        ultimateCharge: player.ultimateCharge,
+        weaponArchetype: loadout.weaponArchetype,
+        gridItemsCount: Object.keys(state.grid.items).length,
+        trayCount: state.lootTray.length,
+      };
+    }),
+  );
 
   const toggleBag = useGameStore((state) => state.toggleBag);
-  const combatAttack = useGameStore((state) => state.combatAttack);
-  const combatDefend = useGameStore((state) => state.combatDefend);
+  const pressDefend = useGameStore((state) => state.pressDefend);
+  const releaseDefend = useGameStore((state) => state.releaseDefend);
+  const setAttackHeld = useGameStore((state) => state.setAttackHeld);
   const combatSpecial = useGameStore((state) => state.combatSpecial);
   const combatUltimate = useGameStore((state) => state.combatUltimate);
 
   const controlsLocked = isCombatPaused || status !== 'fighting';
-  const inMelee = enemy !== null && enemy.distance <= 0.001;
+  const isBagLocked = status === 'fighting' || status === 'wave_outro';
+  const defendDisabled =
+    controlsLocked || isGuardCrushed || (!defendHeld && (defendOnCooldown || isAttackCommitted));
+  const attackDisabled = controlsLocked || isGuardCrushed || defendHeld;
 
-  const attackCdRatio =
-    loadout.attackCooldownSec > 0
-      ? Math.min(1, player.attackCooldownRemainingSec / loadout.attackCooldownSec)
-      : 0;
-
-  const defendActive = player.defendActiveRemainingSec > 0;
-  const defendOnCooldown = player.defendCooldownRemainingSec > 0 && !defendActive;
-  const enemyTelegraphing = enemy?.phase === 'telegraph';
-  const telegraphType = enemyTelegraphing ? enemy.currentDefenseType : null;
-
-  const specialReady = !controlsLocked && inMelee && player.specialCharge >= MAX_CHARGE;
-  const ultimateReady = !controlsLocked && inMelee && player.ultimateCharge >= MAX_CHARGE;
+  const specialReady =
+    !controlsLocked && !isGuardCrushed && !defendHeld && inMelee && specialCharge >= MAX_CHARGE;
+  const ultimateReady =
+    !controlsLocked && !isGuardCrushed && !defendHeld && inMelee && ultimateCharge >= MAX_CHARGE;
 
   const handleActionPointerDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -51,14 +93,18 @@ export function CombatHUD() {
   };
 
   let defendSubLabel = 'Block / Dodge';
-  if (defendActive) {
-    defendSubLabel = 'GUARDING!';
-  } else if (telegraphType === 'block') {
-    defendSubLabel = 'BLOCK!';
-  } else if (telegraphType === 'dodge') {
-    defendSubLabel = 'DODGE!';
+  if (isGuardCrushed) {
+    defendSubLabel = 'CRUSHED';
+  } else if (defendHeld) {
+    defendSubLabel = 'GUARDING';
+  } else if (telegraphType === 'block_only') {
+    defendSubLabel = 'HOLD BLOCK';
+  } else if (telegraphType === 'dodge_only') {
+    defendSubLabel = 'TAP DODGE!';
+  } else if (isAttackCommitted) {
+    defendSubLabel = 'SWINGING';
   } else if (defendOnCooldown) {
-    defendSubLabel = 'Recover';
+    defendSubLabel = 'RECOVER';
   }
 
   return (
@@ -72,15 +118,19 @@ export function CombatHUD() {
               'thumb-btn',
               'thumb-btn--primary',
               'thumb-btn--defend',
-              defendActive ? 'thumb-btn--defend-active' : '',
-              telegraphType === 'block' ? 'thumb-btn--telegraph-block' : '',
-              telegraphType === 'dodge' ? 'thumb-btn--telegraph-dodge' : '',
-              defendOnCooldown ? 'thumb-btn--cooling' : '',
+              isGuardCrushed ? 'thumb-btn--crushed' : '',
+              defendHeld ? 'thumb-btn--defend-active' : '',
+              !isGuardCrushed && telegraphType === 'block_only' ? 'thumb-btn--telegraph-block' : '',
+              !isGuardCrushed && telegraphType === 'dodge_only' ? 'thumb-btn--telegraph-dodge' : '',
+              defendOnCooldown || isAttackCommitted ? 'thumb-btn--cooling' : '',
             ]
               .filter(Boolean)
               .join(' ')}
-            disabled={controlsLocked || defendOnCooldown}
-            onPointerDown={(e) => handleActionPointerDown(e, () => combatDefend())}
+            disabled={defendDisabled}
+            onPointerDown={(e) => handleActionPointerDown(e, () => pressDefend())}
+            onPointerUp={() => releaseDefend()}
+            onPointerCancel={() => releaseDefend()}
+            onPointerLeave={() => releaseDefend()}
           >
             <kbd className="keycap-badge">SHIFT</kbd>
             <span className="thumb-btn-title">DEFEND</span>
@@ -88,20 +138,31 @@ export function CombatHUD() {
           </button>
         </div>
 
-        {/* Bottom-Center: Compact Backpack Toggle Pill */}
+        {/* Bottom-Center: Read-Only Bag Lock Chip in Combat, Interactive Backpack Pill Between Waves */}
         <div className="hud-bag-zone">
-          <button
-            type="button"
-            className="bag-pill-btn"
-            onClick={() => toggleBag()}
-            aria-expanded={isBagOpen}
-          >
-            <span className="bag-pill-label">{isBagOpen ? 'Resume' : 'Backpack'}</span>
-            <span className="bag-pill-counts">
-              {gridItemsCount} • {trayCount}
-            </span>
-            <kbd className="keycap-badge keycap-badge--inline">B</kbd>
-          </button>
+          {isBagLocked ? (
+            <div className="bag-locked-chip" role="status" aria-label="Backpack locked during combat">
+              <span className="bag-locked-icon" aria-hidden="true">
+                🔒
+              </span>
+              <span className="bag-locked-text">
+                {status === 'wave_outro' ? 'WAVE CLEARING...' : 'BAG LOCKED IN COMBAT'}
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="bag-pill-btn"
+              onClick={() => toggleBag()}
+              aria-expanded={isBagOpen}
+            >
+              <span className="bag-pill-label">{isBagOpen ? 'Hide Bag' : 'Open Backpack'}</span>
+              <span className="bag-pill-counts">
+                {gridItemsCount} • {trayCount}
+              </span>
+              <kbd className="keycap-badge keycap-badge--inline">B</kbd>
+            </button>
+          )}
         </div>
 
         {/* Bottom-Right: Right-Thumb Offense Cluster (Special/Ultimate arc above Attack) */}
@@ -117,13 +178,13 @@ export function CombatHUD() {
             >
               <span
                 className="thumb-btn-charge-fill thumb-btn-charge-fill--special"
-                style={{ height: `${Math.min(100, player.specialCharge)}%` }}
+                style={{ height: `${Math.min(100, specialCharge)}%` }}
                 aria-hidden="true"
               />
               <kbd className="keycap-badge keycap-badge--sm">E</kbd>
               <span className="thumb-btn-title thumb-btn-title--sm">SPEC</span>
               <span className="thumb-btn-sub">
-                {specialReady ? 'READY' : `${player.specialCharge}%`}
+                {specialReady ? 'READY' : `${specialCharge}%`}
               </span>
             </button>
 
@@ -137,24 +198,34 @@ export function CombatHUD() {
             >
               <span
                 className="thumb-btn-charge-fill thumb-btn-charge-fill--ultimate"
-                style={{ height: `${Math.min(100, player.ultimateCharge)}%` }}
+                style={{ height: `${Math.min(100, ultimateCharge)}%` }}
                 aria-hidden="true"
               />
               <kbd className="keycap-badge keycap-badge--sm">Q</kbd>
               <span className="thumb-btn-title thumb-btn-title--sm">ULT</span>
               <span className="thumb-btn-sub">
-                {ultimateReady ? 'READY' : `${player.ultimateCharge}%`}
+                {ultimateReady ? 'READY' : `${ultimateCharge}%`}
               </span>
             </button>
           </div>
 
           <button
             type="button"
-            className={`thumb-btn thumb-btn--primary thumb-btn--attack ${
-              attackCdRatio > 0 ? 'thumb-btn--cooling' : ''
-            }`}
-            disabled={controlsLocked}
-            onPointerDown={(e) => handleActionPointerDown(e, () => combatAttack())}
+            className={[
+              'thumb-btn',
+              'thumb-btn--primary',
+              'thumb-btn--attack',
+              attackHeld ? 'thumb-btn--attack-held' : '',
+              isPunishActive && !attackDisabled ? 'thumb-btn--punish-ready' : '',
+              attackCdRatio > 0 ? 'thumb-btn--cooling' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            disabled={attackDisabled}
+            onPointerDown={(e) => handleActionPointerDown(e, () => setAttackHeld(true))}
+            onPointerUp={() => setAttackHeld(false)}
+            onPointerCancel={() => setAttackHeld(false)}
+            onPointerLeave={() => setAttackHeld(false)}
           >
             <span
               className="thumb-btn-sweep"
@@ -163,7 +234,9 @@ export function CombatHUD() {
             />
             <kbd className="keycap-badge">SPACE</kbd>
             <span className="thumb-btn-title">ATTACK</span>
-            <span className="thumb-btn-sub">{WEAPON_LABELS[loadout.weaponArchetype]}</span>
+            <span className="thumb-btn-sub">
+              {isPunishActive ? `PUNISH x${punishMultiplier.toFixed(2)}` : WEAPON_LABELS[weaponArchetype]}
+            </span>
           </button>
         </div>
       </div>

@@ -1,0 +1,298 @@
+import type { EnemyArchetype, WeaponVisualArchetype } from '../engine';
+
+export type EnemySpriteTag = 'idle' | 'telegraph' | 'hit' | 'death';
+
+export interface SpriteFrameRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  durationMs: number;
+}
+
+export interface SpriteTagRange {
+  from: number;
+  to: number;
+  direction: string;
+}
+
+export interface EnemySpriteAsset {
+  archetype: EnemyArchetype;
+  image: HTMLImageElement;
+  frameWidth: number;
+  frameHeight: number;
+  frames: readonly SpriteFrameRect[];
+  tags: Readonly<Record<EnemySpriteTag, SpriteTagRange>>;
+}
+
+export interface WeaponSpriteAsset {
+  archetype: WeaponVisualArchetype;
+  image: HTMLImageElement;
+  width: number;
+  height: number;
+}
+
+interface AsepriteJsonFrame {
+  frame: { x: number; y: number; w: number; h: number };
+  duration?: number;
+}
+
+interface AsepriteJsonTag {
+  name: string;
+  from: number;
+  to: number;
+  direction?: string;
+}
+
+interface AsepriteJsonData {
+  frames?: AsepriteJsonFrame[];
+  meta?: {
+    frameTags?: AsepriteJsonTag[];
+  };
+}
+
+export const ENEMY_SPRITE_MANIFEST: Readonly<
+  Record<EnemyArchetype, { sheetUrl: string; dataUrl: string }>
+> = {
+  bandit: {
+    sheetUrl: '/assets/enemies/bandit.png',
+    dataUrl: '/assets/enemies/bandit.json',
+  },
+  boar: {
+    sheetUrl: '/assets/enemies/boar.png',
+    dataUrl: '/assets/enemies/boar.json',
+  },
+  brute: {
+    sheetUrl: '/assets/enemies/brute.png',
+    dataUrl: '/assets/enemies/brute.json',
+  },
+  shieldbearer: {
+    sheetUrl: '/assets/enemies/shieldbearer.png',
+    dataUrl: '/assets/enemies/shieldbearer.json',
+  },
+  stalker: {
+    sheetUrl: '/assets/enemies/stalker.png',
+    dataUrl: '/assets/enemies/stalker.json',
+  },
+  warlord_boss: {
+    sheetUrl: '/assets/enemies/warlord_boss.png',
+    dataUrl: '/assets/enemies/warlord_boss.json',
+  },
+  behemoth_boss: {
+    sheetUrl: '/assets/enemies/behemoth_boss.png',
+    dataUrl: '/assets/enemies/behemoth_boss.json',
+  },
+  warden_boss: {
+    sheetUrl: '/assets/enemies/warden_boss.png',
+    dataUrl: '/assets/enemies/warden_boss.json',
+  },
+} as const;
+
+export const WEAPON_SPRITE_MANIFEST: Readonly<Record<WeaponVisualArchetype, string>> = {
+  sword: '/assets/weapons/sword.png',
+  axe: '/assets/weapons/axe.png',
+  dagger: '/assets/weapons/dagger.png',
+  unarmed: '/assets/weapons/unarmed.png',
+} as const;
+
+export const ITEM_ICON_MANIFEST: Readonly<Record<string, string>> = {
+  sword: '/assets/items/sword.png',
+  axe: '/assets/items/axe.png',
+  dagger: '/assets/items/dagger.png',
+  chestplate: '/assets/items/chestplate.png',
+  shield: '/assets/items/shield.png',
+  flame_relic: '/assets/items/flame_relic.png',
+  frost_relic: '/assets/items/frost_relic.png',
+  bastion_relic: '/assets/items/bastion_relic.png',
+  storm_relic: '/assets/items/storm_relic.png',
+  blood_relic: '/assets/items/blood_relic.png',
+} as const;
+
+export const COMPANION_ICON_MANIFEST: Readonly<Record<string, string>> = {
+  ember_fox: '/assets/companions/ember_fox.png',
+  thunder_hawk: '/assets/companions/thunder_hawk.png',
+  aegis_golem: '/assets/companions/aegis_golem.png',
+  crystal_tortoise: '/assets/companions/crystal_tortoise.png',
+  moss_sprite: '/assets/companions/moss_sprite.png',
+  sun_wisp: '/assets/companions/sun_wisp.png',
+} as const;
+
+const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
+  idle: { from: 0, to: 1, direction: 'pingpong' },
+  telegraph: { from: 2, to: 3, direction: 'forward' },
+  hit: { from: 4, to: 4, direction: 'forward' },
+  death: { from: 5, to: 5, direction: 'forward' },
+};
+
+function buildDefaultFrames(frameCount: number, frameSize: number = 64): SpriteFrameRect[] {
+  return Array.from({ length: frameCount }, (_, idx) => ({
+    x: idx * frameSize,
+    y: 0,
+    w: frameSize,
+    h: frameSize,
+    durationMs: 200,
+  }));
+}
+
+function parseAsepriteMetadata(json: AsepriteJsonData | null): {
+  frames: SpriteFrameRect[];
+  tags: Record<EnemySpriteTag, SpriteTagRange>;
+} {
+  const frames: SpriteFrameRect[] =
+    json?.frames && json.frames.length > 0
+      ? json.frames.map((entry) => ({
+          x: entry.frame.x,
+          y: entry.frame.y,
+          w: entry.frame.w,
+          h: entry.frame.h,
+          durationMs: entry.duration ?? 200,
+        }))
+      : buildDefaultFrames(6, 64);
+
+  const tags: Record<EnemySpriteTag, SpriteTagRange> = {
+    idle: { ...DEFAULT_ENEMY_TAGS.idle },
+    telegraph: { ...DEFAULT_ENEMY_TAGS.telegraph },
+    hit: { ...DEFAULT_ENEMY_TAGS.hit },
+    death: { ...DEFAULT_ENEMY_TAGS.death },
+  };
+
+  if (json?.meta?.frameTags) {
+    for (const tag of json.meta.frameTags) {
+      if (
+        tag.name === 'idle' ||
+        tag.name === 'telegraph' ||
+        tag.name === 'hit' ||
+        tag.name === 'death'
+      ) {
+        tags[tag.name] = {
+          from: tag.from,
+          to: tag.to,
+          direction: tag.direction ?? 'forward',
+        };
+      }
+    }
+  }
+
+  return { frames, tags };
+}
+
+function loadHtmlImage(url: string): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+async function fetchJsonSafe(url: string): Promise<AsepriteJsonData | null> {
+  if (typeof fetch === 'undefined') {
+    return null;
+  }
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    return (await response.json()) as AsepriteJsonData;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lightweight typed sprite atlas manager that preloads exported Aseprite PNGs
+ * and JSON frame tags once on boot and exposes synchronous render-loop getters
+ * with graceful null fallbacks while loading or offline.
+ */
+export class SpriteAtlas {
+  private readonly enemies = new Map<EnemyArchetype, EnemySpriteAsset>();
+  private readonly weapons = new Map<WeaponVisualArchetype, WeaponSpriteAsset>();
+  private preloadPromise: Promise<void> | null = null;
+
+  public preloadAll(): Promise<void> {
+    if (this.preloadPromise) {
+      return this.preloadPromise;
+    }
+
+    if (typeof window === 'undefined') {
+      this.preloadPromise = Promise.resolve();
+      return this.preloadPromise;
+    }
+
+    const enemyLoads = (Object.keys(ENEMY_SPRITE_MANIFEST) as EnemyArchetype[]).map(
+      async (archetype) => {
+        const entry = ENEMY_SPRITE_MANIFEST[archetype];
+        const [img, metadata] = await Promise.all([
+          loadHtmlImage(entry.sheetUrl),
+          fetchJsonSafe(entry.dataUrl),
+        ]);
+        if (!img || img.naturalWidth <= 0) return;
+
+        const parsed = parseAsepriteMetadata(metadata);
+        const firstFrame = parsed.frames[0];
+        this.enemies.set(archetype, {
+          archetype,
+          image: img,
+          frameWidth: firstFrame?.w ?? 64,
+          frameHeight: firstFrame?.h ?? 64,
+          frames: parsed.frames,
+          tags: parsed.tags,
+        });
+      },
+    );
+
+    const weaponLoads = (Object.keys(WEAPON_SPRITE_MANIFEST) as WeaponVisualArchetype[]).map(
+      async (archetype) => {
+        const img = await loadHtmlImage(WEAPON_SPRITE_MANIFEST[archetype]);
+        if (!img || img.naturalWidth <= 0) return;
+
+        this.weapons.set(archetype, {
+          archetype,
+          image: img,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        });
+      },
+    );
+
+    // Warm browser cache for UI item & companion icons in the background
+    const iconWarmups = [
+      ...Object.values(ITEM_ICON_MANIFEST),
+      ...Object.values(COMPANION_ICON_MANIFEST),
+    ].map((url) => loadHtmlImage(url));
+
+    this.preloadPromise = Promise.all([...enemyLoads, ...weaponLoads, ...iconWarmups]).then(
+      () => undefined,
+    );
+    return this.preloadPromise;
+  }
+
+  public getEnemySprite(archetypeId: EnemyArchetype): EnemySpriteAsset | null {
+    const asset = this.enemies.get(archetypeId);
+    if (!asset || !asset.image.complete || asset.image.naturalWidth <= 0) {
+      return null;
+    }
+    return asset;
+  }
+
+  public getWeaponSprite(archetypeId: WeaponVisualArchetype): WeaponSpriteAsset | null {
+    const asset = this.weapons.get(archetypeId);
+    if (!asset || !asset.image.complete || asset.image.naturalWidth <= 0) {
+      return null;
+    }
+    return asset;
+  }
+
+  public getItemIconUrl(archetypeId: string): string | null {
+    return ITEM_ICON_MANIFEST[archetypeId] ?? null;
+  }
+
+  public getCompanionIconUrl(companionId: string): string | null {
+    return COMPANION_ICON_MANIFEST[companionId] ?? null;
+  }
+}
+
+export const spriteAtlas = new SpriteAtlas();

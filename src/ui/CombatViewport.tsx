@@ -1,6 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { BIOMES_BY_ID } from '../data/biomes';
 import { CombatCanvasRenderer } from '../renderer/combatCanvas';
 import { subscribeCombatEvents, useGameStore } from '../store/gameStore';
+import { AudioToggleButton } from './AudioToggleButton';
 import { CombatHUD } from './CombatHUD';
 import { CompanionBar } from './CompanionBar';
 
@@ -8,21 +11,102 @@ export function CombatViewport() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CombatCanvasRenderer | null>(null);
 
-  const waveNumber = useGameStore((state) => state.combat.waveNumber);
-  const waveElapsedSec = useGameStore((state) => state.combat.waveElapsedSec);
-  const waveDurationSec = useGameStore((state) => state.combat.waveDurationSec);
-  const isOvertime = useGameStore((state) => state.combat.isOvertime);
-  const status = useGameStore((state) => state.combat.status);
-  const enemy = useGameStore((state) => state.combat.enemy);
-  const enemiesDefeated = useGameStore((state) => state.combat.enemiesDefeated);
-  const player = useGameStore((state) => state.combat.player);
-  const loadout = useGameStore((state) => state.combat.loadout);
-  const isCombatPaused = useGameStore((state) => state.isCombatPaused);
-  const isBagOpen = useGameStore((state) => state.isBagOpen);
+  // Primitive + ~15Hz quantized timer selectors via useShallow prevent 60fps HUD re-renders
+  const {
+    biomeId,
+    ascensionLevel,
+    waveNumber,
+    isBossWave,
+    bossName,
+    bossHp,
+    bossMaxHp,
+    bossEnraged,
+    remainingTenthSec,
+    waveProgressBucket,
+    isOvertime,
+    status,
+    activeTelegraphType,
+    hasAliveEnemy,
+    enemiesDefeated,
+    playerHp,
+    playerMaxHp,
+    playerShield,
+    totalAttackDamage,
+    critChancePct,
+    totalDefendWindowMs,
+    isCombatPaused,
+    isBagOpen,
+    showRunSummary,
+    hasSeenTutorial,
+  } = useGameStore(
+    useShallow((state) => {
+      const { combat } = state;
+      const remaining = Math.max(0, combat.waveDurationSec - combat.waveElapsedSec);
+      const rawPct = Math.min(100, (combat.waveElapsedSec / Math.max(1, combat.waveDurationSec)) * 100);
+      const boss = combat.isBossWave ? combat.enemy : null;
+      return {
+        biomeId: state.biomeId,
+        ascensionLevel: state.ascensionLevel,
+        waveNumber: combat.waveNumber,
+        isBossWave: combat.isBossWave,
+        bossName: boss?.name ?? 'Road Boss',
+        bossHp: boss?.hp ?? 0,
+        bossMaxHp: boss?.maxHp ?? 1,
+        bossEnraged: Boolean(boss?.isEnraged),
+        // ~10Hz display tenths for countdown label, ~15Hz quantized progress bar
+        remainingTenthSec: Math.round(remaining * 10) / 10,
+        waveProgressBucket: Math.round(rawPct * 3) / 3,
+        isOvertime: combat.isOvertime,
+        status: combat.status,
+        activeTelegraphType:
+          combat.enemy?.phase === 'telegraph' ? combat.enemy.currentDefenseType : null,
+        hasAliveEnemy: combat.enemy !== null && combat.enemy.hp > 0,
+        enemiesDefeated: combat.enemiesDefeated,
+        playerHp: combat.player.hp,
+        playerMaxHp: combat.player.maxHp,
+        playerShield: combat.player.shield,
+        totalAttackDamage: combat.loadout.totalAttackDamage,
+        critChancePct: Math.round(combat.loadout.critChance * 100),
+        totalDefendWindowMs: Math.round(
+          (combat.loadout.defendWindowSec + combat.player.companionBlockWindowBonusSec) * 1000,
+        ),
+        isCombatPaused: state.isCombatPaused,
+        isBagOpen: state.isBagOpen,
+        showRunSummary: state.showRunSummary,
+        hasSeenTutorial: state.meta.hasSeenTutorial,
+      };
+    }),
+  );
 
   const toggleBag = useGameStore((state) => state.toggleBag);
-  const nextWave = useGameStore((state) => state.nextWave);
+  const startNextWave = useGameStore((state) => state.startNextWave);
   const restartWave = useGameStore((state) => state.restartWave);
+  const endRunToSummary = useGameStore((state) => state.endRunToSummary);
+  const returnToTitle = useGameStore((state) => state.returnToTitle);
+
+  // Lightweight first-run Wave 1 onboarding cues (non-blocking & dismissible)
+  const [onboardingCue, setOnboardingCue] = useState<'block_only' | 'dodge_only' | null>(null);
+  const shownCuesRef = useRef<{ block: boolean; dodge: boolean }>({ block: false, dodge: false });
+
+  useEffect(() => {
+    if (hasSeenTutorial || waveNumber !== 1 || status !== 'fighting') {
+      setOnboardingCue(null);
+      return;
+    }
+    if (activeTelegraphType === 'block_only' && !shownCuesRef.current.block) {
+      shownCuesRef.current.block = true;
+      setOnboardingCue('block_only');
+    } else if (activeTelegraphType === 'dodge_only' && !shownCuesRef.current.dodge) {
+      shownCuesRef.current.dodge = true;
+      setOnboardingCue('dodge_only');
+    }
+  }, [hasSeenTutorial, waveNumber, status, activeTelegraphType]);
+
+  useEffect(() => {
+    if (!onboardingCue) return;
+    const timer = window.setTimeout(() => setOnboardingCue(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [onboardingCue]);
 
   // Drive pure combat ticks + DPI-responsive Canvas rendering via rAF + ResizeObserver
   useEffect(() => {
@@ -40,7 +124,12 @@ export function CombatViewport() {
     if (canvasEl && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         const latest = useGameStore.getState();
-        renderer.render(canvasEl, latest.combat, latest.isCombatPaused);
+        renderer.render(
+          canvasEl,
+          latest.combat,
+          latest.isCombatPaused,
+          BIOMES_BY_ID[latest.biomeId]?.palette,
+        );
       });
       resizeObserver.observe(canvasEl);
     }
@@ -53,20 +142,31 @@ export function CombatViewport() {
       lastTimeMs = nowMs;
 
       const storeState = useGameStore.getState();
-      if (!storeState.isCombatPaused && storeState.combat.status === 'fighting') {
+      const isLivePhase =
+        storeState.combat.status === 'fighting' || storeState.combat.status === 'wave_outro';
+      if (!storeState.isCombatPaused && isLivePhase) {
         if (!renderer.isInHitstop()) {
           storeState.stepCombat(dt);
         }
         const afterStep = useGameStore.getState();
-        renderer.updateVfx(dt, afterStep.combat.enemy?.phase === 'approaching');
-      } else if (storeState.combat.status !== 'fighting') {
+        renderer.updateVfx(
+          dt,
+          afterStep.combat.status === 'fighting' &&
+            (afterStep.combat.enemy?.phase === 'approaching' || !afterStep.combat.enemy),
+        );
+      } else {
         renderer.updateVfx(dt, false);
       }
 
       const canvas = canvasRef.current;
       if (canvas) {
         const latest = useGameStore.getState();
-        renderer.render(canvas, latest.combat, latest.isCombatPaused);
+        renderer.render(
+          canvas,
+          latest.combat,
+          latest.isCombatPaused,
+          BIOMES_BY_ID[latest.biomeId]?.palette,
+        );
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -81,8 +181,18 @@ export function CombatViewport() {
     };
   }, []);
 
-  // Desktop keyboard bindings (active when bag is closed; B / Tab toggles bag anytime)
+  // Desktop keyboard bindings (unified press/release parity + stuck-key blur safety)
   useEffect(() => {
+    const isAttackKey = (event: KeyboardEvent) => {
+      const lower = event.key.toLowerCase();
+      return event.code === 'Space' || event.key === ' ' || lower === 'j' || lower === 'd';
+    };
+
+    const isDefendKey = (event: KeyboardEvent) => {
+      const lower = event.key.toLowerCase();
+      return event.key === 'Shift' || lower === 'a' || lower === 'k';
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.target instanceof HTMLInputElement ||
@@ -93,37 +203,58 @@ export function CombatViewport() {
 
       const key = event.key;
       const lower = key.toLowerCase();
+      const state = useGameStore.getState();
+      const inActiveCombat =
+        state.combat.status === 'fighting' || state.combat.status === 'wave_outro';
 
-      if (lower === 'b' || key === 'Tab') {
+      if (lower === 'b') {
+        if (inActiveCombat) {
+          return;
+        }
         event.preventDefault();
         if (!event.repeat) {
-          useGameStore.getState().toggleBag();
+          state.toggleBag();
         }
         return;
       }
 
-      const state = useGameStore.getState();
+      // Scoped Tab handling: preserve native focus navigation inside modals & BackpackDrawer;
+      // only toggle bag on Tab if between waves with no modal/drawer open
+      if (key === 'Tab') {
+        if (!inActiveCombat && !state.isBagOpen && !event.repeat) {
+          const targetEl = event.target as HTMLElement | null;
+          const insideDialog = targetEl?.closest?.('[role="dialog"], .backpack-drawer') !== null;
+          if (!insideDialog) {
+            event.preventDefault();
+            state.toggleBag(true);
+          }
+        }
+        return;
+      }
+
       if (state.isBagOpen || state.isCombatPaused || state.combat.status !== 'fighting') {
         return;
       }
 
-      // Attack: Space (primary) | aliases: J, D
-      if (event.code === 'Space' || key === ' ' || lower === 'j' || lower === 'd') {
-        event.preventDefault();
-        state.combatAttack();
-        return;
-      }
-
-      // Defend: Shift (primary) | aliases: A, K (ignore held repeat spam)
-      if (key === 'Shift' || lower === 'a' || lower === 'k') {
+      // Attack (Hold-to-Attack parity): Space (primary) | aliases: J, D
+      if (isAttackKey(event)) {
         event.preventDefault();
         if (!event.repeat) {
-          state.combatDefend();
+          state.setAttackHeld(true);
         }
         return;
       }
 
-      // Special: E (primary) | aliases: 1, L (ignore held repeat spam)
+      // Defend (Hold Block / Fresh Tap Dodge): Shift (primary) | aliases: A, K
+      if (isDefendKey(event)) {
+        event.preventDefault();
+        if (!event.repeat) {
+          state.pressDefend();
+        }
+        return;
+      }
+
+      // Special: E (primary) | aliases: 1, L (strictly discrete)
       if (lower === 'e' || key === '1' || lower === 'l') {
         event.preventDefault();
         if (!event.repeat) {
@@ -132,7 +263,7 @@ export function CombatViewport() {
         return;
       }
 
-      // Ultimate: Q (primary) | aliases: 2, U (ignore held repeat spam)
+      // Ultimate: Q (primary) | aliases: 2, U (strictly discrete)
       if (lower === 'q' || key === '2' || lower === 'u') {
         event.preventDefault();
         if (!event.repeat) {
@@ -141,24 +272,52 @@ export function CombatViewport() {
       }
     };
 
+    const handleKeyUp = (event: KeyboardEvent) => {
+      const state = useGameStore.getState();
+      if (isAttackKey(event)) {
+        state.setAttackHeld(false);
+        return;
+      }
+      if (isDefendKey(event)) {
+        state.releaseDefend();
+      }
+    };
+
+    const handleBlurOrHide = () => {
+      useGameStore.getState().clearHeldCombatInputs();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        useGameStore.getState().clearHeldCombatInputs();
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlurOrHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlurOrHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
-  const remainingSec = Math.max(0, waveDurationSec - waveElapsedSec);
+  const biome = BIOMES_BY_ID[biomeId] ?? BIOMES_BY_ID.twilight_road;
   const showOvertime = isOvertime && status === 'fighting';
-  const waveProgressPct = showOvertime
-    ? 100
-    : Math.min(100, (waveElapsedSec / Math.max(1, waveDurationSec)) * 100);
-  const hpPct = Math.min(100, Math.max(0, (player.hp / Math.max(1, player.maxHp)) * 100));
-  const shieldPct = Math.min(100, Math.max(0, (player.shield / Math.max(1, player.maxHp)) * 100));
-  const totalDefendWindowMs = Math.round(
-    (loadout.defendWindowSec + player.companionBlockWindowBonusSec) * 1000,
-  );
+  const waveProgressPct = showOvertime ? 100 : waveProgressBucket;
+  const bossHpPct = Math.min(100, Math.max(0, (bossHp / Math.max(1, bossMaxHp)) * 100));
+  const hpPct = Math.min(100, Math.max(0, (playerHp / Math.max(1, playerMaxHp)) * 100));
+  const shieldPct = Math.min(100, Math.max(0, (playerShield / Math.max(1, playerMaxHp)) * 100));
 
   const showResultOverlay =
     !isBagOpen &&
-    (status === 'defeated' || (status === 'wave_clear' && (!enemy || enemy.hp <= 0)));
+    !showRunSummary &&
+    (status === 'defeated' || (status === 'wave_clear' && !hasAliveEnemy));
+  const showDesktopBetweenWavesCta =
+    isBagOpen && (status === 'wave_clear' || status === 'defeated');
 
   return (
     <section className="combat-stage" aria-label="First-person combat viewport">
@@ -172,46 +331,105 @@ export function CombatViewport() {
         {/* Top Live Combat HUD Overlay */}
         <div className="combat-top-overlay">
           <div className="combat-top-inner">
-            <div className="wave-bar-row">
-              <span className="wave-badge">WAVE {waveNumber}</span>
-              <div className="wave-progress-track" aria-label="Wave timer progress">
-                <div
-                  className={`wave-progress-fill ${
-                    showOvertime ? 'wave-progress-fill--overtime' : ''
-                  }`}
-                  style={{ width: `${waveProgressPct}%` }}
-                />
-              </div>
-              {showOvertime ? (
-                <span className="wave-overtime-badge" role="status">
-                  FINAL ENEMY
+            {isBossWave ? (
+              <div className="boss-bar-row" role="status" aria-label="Boss fight status">
+                <span className="boss-fight-badge">
+                  BOSS FIGHT{bossEnraged ? ' • ENRAGED' : ''}
                 </span>
-              ) : (
-                <span className="wave-timer-text">{remainingSec.toFixed(1)}s</span>
-              )}
-              <span className="wave-ko-pill">KO {enemiesDefeated}</span>
-            </div>
+                <div className="boss-hp-track">
+                  <div
+                    className={`boss-hp-fill ${bossEnraged ? 'boss-hp-fill--enraged' : ''}`}
+                    style={{ width: `${bossHpPct}%` }}
+                  />
+                  <span className="boss-hp-label">
+                    {bossName} • {bossHp}/{bossMaxHp}
+                  </span>
+                </div>
+                <AudioToggleButton />
+                <button
+                  type="button"
+                  className="hud-menu-btn"
+                  onClick={() => returnToTitle()}
+                  title="Return to Road Select"
+                >
+                  Menu
+                </button>
+              </div>
+            ) : (
+              <div className="wave-bar-row">
+                <span className="wave-badge">
+                  {biome.name.toUpperCase()} • W{waveNumber}/{biome.wavesPerRun}
+                  {ascensionLevel > 0 ? ` • A${ascensionLevel}` : ''}
+                </span>
+                <div className="wave-progress-track" aria-label="Wave timer progress">
+                  <div
+                    className={`wave-progress-fill ${
+                      showOvertime ? 'wave-progress-fill--overtime' : ''
+                    }`}
+                    style={{ width: `${waveProgressPct}%` }}
+                  />
+                </div>
+                {showOvertime ? (
+                  <span className="wave-overtime-badge" role="status">
+                    FINAL ENEMY
+                  </span>
+                ) : (
+                  <span className="wave-timer-text">{remainingTenthSec.toFixed(1)}s</span>
+                )}
+                <span className="wave-ko-pill">KO {enemiesDefeated}</span>
+                <AudioToggleButton />
+                <button
+                  type="button"
+                  className="hud-menu-btn"
+                  onClick={() => returnToTitle()}
+                  title="Return to Road Select"
+                >
+                  Menu
+                </button>
+              </div>
+            )}
 
             <div className="player-vitals-row">
               <div className="hp-bar-shell" aria-label="Player health and shield">
                 <div className="hp-bar-fill" style={{ width: `${hpPct}%` }} />
-                {player.shield > 0 && (
+                {playerShield > 0 && (
                   <div className="shield-bar-fill" style={{ width: `${shieldPct}%` }} />
                 )}
                 <span className="hp-bar-label">
-                  HP {player.hp}/{player.maxHp}
-                  {player.shield > 0 ? ` (+${player.shield} SHD)` : ''}
+                  HP {playerHp}/{playerMaxHp}
+                  {playerShield > 0 ? ` (+${playerShield} SHD)` : ''}
                 </span>
               </div>
 
               <div className="loadout-stat-pills" aria-label="Active loadout stats">
-                <span className="hud-stat-pill">ATK {loadout.totalAttackDamage}</span>
-                <span className="hud-stat-pill">CRIT {Math.round(loadout.critChance * 100)}%</span>
+                <span className="hud-stat-pill">ATK {totalAttackDamage}</span>
+                <span className="hud-stat-pill">CRIT {critChancePct}%</span>
                 <span className="hud-stat-pill">DEF {totalDefendWindowMs}ms</span>
               </div>
             </div>
 
             <CompanionBar />
+
+            {onboardingCue && (
+              <div
+                className={`onboarding-cue onboarding-cue--${onboardingCue}`}
+                role="status"
+              >
+                <span>
+                  {onboardingCue === 'block_only'
+                    ? 'Tip: HOLD Defend to Block incoming cyan attacks!'
+                    : 'Tip: TAP Defend late to Dodge crimson unblockables!'}
+                </span>
+                <button
+                  type="button"
+                  className="onboarding-cue-dismiss"
+                  onClick={() => setOnboardingCue(null)}
+                  aria-label="Dismiss tip"
+                >
+                  ×
+                </button>
+              </div>
+            )}
 
             {isCombatPaused && !isBagOpen && status === 'fighting' && (
               <div className="combat-paused-badge">PAUSED</div>
@@ -222,7 +440,38 @@ export function CombatViewport() {
         {/* Floating Left/Right Thumb Clusters & Center Bag Pill */}
         <CombatHUD />
 
-        {/* Minimal Wave Clear / Defeat Overlay */}
+        {/* Desktop Beside-Drawer Next Wave / Retry CTA */}
+        {showDesktopBetweenWavesCta && (
+          <div className="desktop-wave-cta-panel" role="region" aria-label="Wave progression">
+            <p className="desktop-wave-cta-kicker">
+              {status === 'wave_clear'
+                ? `Wave ${waveNumber} Cleared`
+                : `Defeated on Wave ${waveNumber}`}
+            </p>
+            <p className="desktop-wave-cta-sub">
+              Merge loot & arrange your pack, then launch back into combat at full HP.
+            </p>
+            {status === 'wave_clear' ? (
+              <button
+                type="button"
+                className="desktop-wave-cta-btn"
+                onClick={() => startNextWave()}
+              >
+                Start Wave {waveNumber + 1} ▸
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="desktop-wave-cta-btn desktop-wave-cta-btn--retry"
+                onClick={() => restartWave()}
+              >
+                Retry Wave {waveNumber} ↻
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Minimal Wave Clear / Defeat Overlay (when Backpack is closed) */}
         {showResultOverlay && (
           <div className="wave-result-overlay" role="dialog" aria-label="Wave status">
             <div className={`wave-result-card wave-result-card--${status}`}>
@@ -232,7 +481,7 @@ export function CombatViewport() {
                   : `Defeated on Wave ${waveNumber}`}
               </h2>
               <p className="wave-result-sub">
-                Enemies Defeated: {enemiesDefeated} • Loadout ATK {loadout.totalAttackDamage}
+                Enemies Defeated: {enemiesDefeated} • Loadout ATK {totalAttackDamage}
               </p>
               <div className="wave-result-actions">
                 <button
@@ -240,24 +489,33 @@ export function CombatViewport() {
                   className="wave-result-btn wave-result-btn--secondary"
                   onClick={() => toggleBag(true)}
                 >
-                  Open Backpack
+                  {status === 'defeated' ? 'Manage Bag First' : 'Open Backpack'}
                 </button>
                 {status === 'wave_clear' ? (
                   <button
                     type="button"
                     className="wave-result-btn wave-result-btn--primary"
-                    onClick={() => nextWave()}
+                    onClick={() => startNextWave()}
                   >
-                    Next Wave ▸
+                    Start Wave {waveNumber + 1} ▸
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    className="wave-result-btn wave-result-btn--primary"
-                    onClick={() => restartWave()}
-                  >
-                    Retry Wave ↻
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="wave-result-btn wave-result-btn--primary"
+                      onClick={() => restartWave()}
+                    >
+                      Retry Wave ↻
+                    </button>
+                    <button
+                      type="button"
+                      className="wave-result-btn wave-result-btn--danger"
+                      onClick={() => endRunToSummary()}
+                    >
+                      End Run
+                    </button>
+                  </>
                 )}
               </div>
             </div>

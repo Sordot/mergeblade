@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import { spriteAtlas } from '../assets/sprites';
 import { rotateShapeByDegrees, type PlacedItem } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import {
@@ -34,8 +35,27 @@ export function BackpackGrid({
   onPointerCancel,
 }: BackpackGridProps) {
   const grid = useGameStore((state) => state.grid);
+  const activeSynergies = useGameStore((state) => state.loadout.activeSynergies);
   const selectedItem = useGameStore((state) => state.selectedItem);
   const selectItem = useGameStore((state) => state.selectItem);
+
+  // Track items with any active synergy and direct synergy partners of the selected item
+  const { synergizedIds, selectedPartnerIds } = useMemo(() => {
+    const allSynergized = new Set<string>();
+    const partners = new Set<string>();
+    const selectedGridId = selectedItem?.source === 'grid' ? selectedItem.instanceId : null;
+
+    for (const link of activeSynergies) {
+      allSynergized.add(link.sourceId);
+      allSynergized.add(link.targetId);
+      if (selectedGridId) {
+        if (link.sourceId === selectedGridId) partners.add(link.targetId);
+        if (link.targetId === selectedGridId) partners.add(link.sourceId);
+      }
+    }
+
+    return { synergizedIds: allSynergized, selectedPartnerIds: partners };
+  }, [activeSynergies, selectedItem]);
 
   // Map each placed item's instanceId to its canonical top-left anchor cell "row,col"
   const anchorCellByItem = useMemo(() => {
@@ -82,6 +102,8 @@ export function BackpackGrid({
                 selectedItem?.source === 'grid' &&
                 occupantId !== null &&
                 selectedItem.instanceId === occupantId;
+              const isSynergyActive = occupantId !== null && synergizedIds.has(occupantId);
+              const isSynergyPartner = occupantId !== null && selectedPartnerIds.has(occupantId);
               const isDragSource = occupantId !== null && draggingGridId === occupantId;
               const isAnchor = placedItem ? anchorCellByItem[placedItem.instanceId] === cellKey : false;
 
@@ -117,6 +139,8 @@ export function BackpackGrid({
                         joinLeft ? 'grid-item-cell--join-left' : '',
                         joinRight ? 'grid-item-cell--join-right' : '',
                         isSelected ? 'grid-item-cell--selected' : '',
+                        isSynergyActive ? 'grid-item-cell--synergy-active' : '',
+                        isSynergyPartner ? 'grid-item-cell--synergy-partner' : '',
                         isDragSource ? 'grid-item-cell--dragging-source' : '',
                       ]
                         .filter(Boolean)
@@ -134,10 +158,24 @@ export function BackpackGrid({
                               ✦
                             </span>
                           )}
-                          <div className="item-anchor-badge">
-                            <span className="item-anchor-code">
-                              {getArchetypeShortCode(placedItem.archetype)}
+                          {isSynergyActive && (
+                            <span className="item-synergy-pip" aria-label="Active adjacency synergy">
+                              ⚡
                             </span>
+                          )}
+                          <div className="item-anchor-badge">
+                            {spriteAtlas.getItemIconUrl(placedItem.archetype) ? (
+                              <img
+                                src={spriteAtlas.getItemIconUrl(placedItem.archetype)!}
+                                alt=""
+                                className="item-anchor-icon"
+                                draggable={false}
+                              />
+                            ) : (
+                              <span className="item-anchor-code">
+                                {getArchetypeShortCode(placedItem.archetype)}
+                              </span>
+                            )}
                             <span className="item-anchor-pips">
                               {getRarityPips(placedItem.rarity)}
                             </span>

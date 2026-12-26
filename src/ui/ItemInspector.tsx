@@ -1,4 +1,14 @@
-import type { BonusAffix, ItemInstance, Rotation } from '../engine';
+import {
+  REROLL_AFFIX_BASE_COST,
+  getAscensionModifiers,
+  getCampBonuses,
+  getDiscountedForgeCost,
+  getSalvageValue,
+  isEpicOrHigher,
+  type BonusAffix,
+  type ItemInstance,
+  type Rotation,
+} from '../engine';
 import { useGameStore } from '../store/gameStore';
 
 function formatAffixLabel(affix: BonusAffix): string {
@@ -9,6 +19,8 @@ function formatAffixLabel(affix: BonusAffix): string {
       return `+${Math.round(affix.value * 1000) / 10}% CRIT`;
     case 'blockWindow':
       return `+${Math.round(affix.value * 1000)}ms BLK`;
+    case 'dodgeWindow':
+      return `+${Math.round(affix.value * 1000)}ms DDG`;
   }
 }
 
@@ -23,18 +35,43 @@ function formatStatChips(item: ItemInstance): string[] {
   if (item.stats.blockWindow !== undefined) {
     chips.push(`BLK +${Math.round(item.stats.blockWindow * 1000)}ms`);
   }
+  if (item.stats.dodgeWindow !== undefined) {
+    chips.push(`DDG +${Math.round(item.stats.dodgeWindow * 1000)}ms`);
+  }
   if (item.stats.attackSpeed !== undefined) chips.push(`SPD ${item.stats.attackSpeed}x`);
   return chips;
+}
+
+function getRelicSynergyHint(archetype: string): string | null {
+  switch (archetype) {
+    case 'flame_relic':
+      return 'Synergy: Adjacent Weapon grants +10% Weapon DMG (1x1 diminishes past 2 copies).';
+    case 'frost_relic':
+      return 'Synergy: Each adjacent Weapon or Armor adds +0.15x Punish DMG (max +0.60x).';
+    case 'storm_relic':
+      return 'Synergy: Each adjacent Weapon grants +6% Crit Chance.';
+    case 'bastion_relic':
+      return 'Synergy: Each adjacent Armor grants +15% Armor & Max HP.';
+    case 'blood_relic':
+      return 'Synergy: Adjacent Weapon +12% Weapon DMG • Adjacent Armor +15% Armor & HP.';
+    default:
+      return null;
+  }
 }
 
 export function ItemInspector() {
   const selectedItem = useGameStore((state) => state.selectedItem);
   const grid = useGameStore((state) => state.grid);
+  const scrap = useGameStore((state) => state.scrap);
+  const meta = useGameStore((state) => state.meta);
+  const ascensionLevel = useGameStore((state) => state.ascensionLevel);
+  const activeSynergies = useGameStore((state) => state.loadout.activeSynergies);
   const lootTray = useGameStore((state) => state.lootTray);
   const trayRotations = useGameStore((state) => state.trayRotations);
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
   const autoFitTrayItem = useGameStore((state) => state.autoFitTrayItem);
-  const discardItem = useGameStore((state) => state.discardItem);
+  const salvageItem = useGameStore((state) => state.salvageItem);
+  const rerollGridItemAffix = useGameStore((state) => state.rerollGridItemAffix);
 
   let resolvedItem: ItemInstance | undefined;
   let currentRotation: Rotation = 0;
@@ -61,6 +98,21 @@ export function ItemInspector() {
   }
 
   const statChips = formatStatChips(resolvedItem);
+  const campBonuses = getCampBonuses(meta);
+  const ascMods = getAscensionModifiers(ascensionLevel);
+  const salvageGain = Math.round(getSalvageValue(resolvedItem) * ascMods.scrapRewardMultiplier);
+  const rerollCost = getDiscountedForgeCost(REROLL_AFFIX_BASE_COST, campBonuses.forgeDiscountRatio);
+  const canRerollAffix =
+    selectedItem.source === 'grid' && isEpicOrHigher(resolvedItem.rarity);
+  const itemSynergies =
+    selectedItem.source === 'grid'
+      ? activeSynergies.filter(
+          (link) =>
+            link.sourceId === resolvedItem!.instanceId || link.targetId === resolvedItem!.instanceId,
+        )
+      : [];
+  const relicHint =
+    resolvedItem.category === 'relic' ? getRelicSynergyHint(resolvedItem.archetype) : null;
 
   return (
     <section className="item-inspector" aria-label="Selected item details">
@@ -96,12 +148,23 @@ export function ItemInspector() {
             </button>
           )}
 
+          {canRerollAffix && (
+            <button
+              type="button"
+              className="inspector-btn inspector-btn--forge"
+              disabled={scrap < rerollCost}
+              onClick={() => rerollGridItemAffix(resolvedItem.instanceId)}
+            >
+              Reroll ⚙{rerollCost}
+            </button>
+          )}
+
           <button
             type="button"
             className="inspector-btn inspector-btn--danger"
-            onClick={() => discardItem(selectedItem.source, resolvedItem.instanceId)}
+            onClick={() => salvageItem(selectedItem.source, resolvedItem.instanceId)}
           >
-            Discard
+            Salvage +{salvageGain}⚙
           </button>
         </div>
       </div>
@@ -118,6 +181,26 @@ export function ItemInspector() {
           </span>
         ))}
       </div>
+
+      {itemSynergies.length > 0 && (
+        <div className="inspector-synergies" aria-label="Active Synergies">
+          <span className="inspector-synergies-label">Active Synergies:</span>
+          {itemSynergies.map((link, idx) => {
+            const partnerId =
+              link.sourceId === resolvedItem.instanceId ? link.targetId : link.sourceId;
+            const partnerName = grid.items[partnerId]?.name ?? 'Neighbor';
+            return (
+              <span key={`${link.sourceId}_${link.targetId}_${idx}`} className="synergy-chip">
+                ⚡ {link.label} ↔ {partnerName}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {relicHint && itemSynergies.length === 0 && (
+        <p className="inspector-synergy-hint">{relicHint}</p>
+      )}
     </section>
   );
 }

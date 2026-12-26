@@ -60,7 +60,8 @@ describe('Companion Auto-Action System', () => {
     expect(sim.state.companions[0].cooldownRemainingSec).toBe(0.5);
     system = sim.state;
 
-    // Advance 0.5s -> reaches 2.0s, triggers once (20% rebalanced power = 2)
+    // Advance 0.5s -> reaches 2.0s, triggers once with formula-derived effective power
+    const expectedAtkPower = calculateCompanionEffectivePower(attacker);
     const tick = tickCompanions(system, 0.5);
     expect(tick.actions).toHaveLength(1);
     expect(tick.actions[0]).toMatchObject({
@@ -68,7 +69,7 @@ describe('Companion Auto-Action System', () => {
       companionInstanceId: 'comp_atk_1',
       triggeredAtSec: 2,
       reason: 'interval',
-      damage: 2,
+      damage: expectedAtkPower,
     });
     expect(tick.state.companions[0].triggerCount).toBe(1);
     system = tick.state;
@@ -80,16 +81,17 @@ describe('Companion Auto-Action System', () => {
     expect(sim.state.companions[0].triggerCount).toBe(3);
     expect(sim.state.companions[0].cooldownRemainingSec).toBe(1.5);
 
-    // Applying actions reduces enemy HP cleanly (2 triggers x 2 damage = 4 damage -> 46 HP)
+    // Applying actions reduces enemy HP cleanly by exact emitted companion damage
+    const initialEnemyHp = 50;
     const combat: CombatSnapshot = {
       playerHp: 80,
       playerMaxHp: 100,
       playerShield: 0,
       activeBlockWindowBonusSec: 0,
-      enemyHp: 50,
+      enemyHp: initialEnemyHp,
     };
     const afterCombat = applyCompanionActions(combat, sim.actions);
-    expect(afterCombat.enemyHp).toBe(46);
+    expect(afterCombat.enemyHp).toBe(initialEnemyHp - sim.actions.length * expectedAtkPower);
   });
 
   it('fires defend companion on interval or enemy telegraph without double-firing on cooldown', () => {
@@ -187,10 +189,8 @@ describe('Companion Auto-Action System', () => {
 
     expect(state1.companions[0].triggerCount).toBe(1);
     expect(state5.companions[0].triggerCount).toBe(1);
-    // 20% rebalanced heal: common lvl1 = 2 HP
-    expect(heal1Amount).toBe(2);
-    // power(2) * rare(1.8) * level5(1 + 4*0.15 = 1.6) = 5.76 -> 6 HP
-    expect(heal5Amount).toBe(6);
+    expect(heal1Amount).toBe(calculateCompanionEffectivePower(level1Healer));
+    expect(heal5Amount).toBe(calculateCompanionEffectivePower(level5RareHealer));
     expect(heal5Amount).toBeGreaterThan(heal1Amount);
 
     // Effective power enforces minimum floor of 1 even for fractional/zero base power

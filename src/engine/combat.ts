@@ -7,17 +7,40 @@ import type {
   CompanionAction,
   CompanionSystemState,
   EnemyDefinition,
+  EnemyMove,
   PlayerCombatRuntime,
   PlayerCombatStats,
   RngFn,
 } from './types';
 
 export const WAVE_DURATION_SEC = 25;
+export const WAVE_SPAWN_CUTOFF_LEAD_SEC = 2.0;
+export const WAVE_OUTRO_DURATION_SEC = 1.2;
+export const INTER_SPAWN_DELAY_SEC = 0.25;
+export const COMPANION_ATTACK_MAX_DISTANCE = 0.15;
 export const MAX_COMBAT_DT_SEC = 0.1;
-export const PERFECT_DEFEND_THRESHOLD_SEC = 0.16;
-export const DEFEND_RECOVERY_COOLDOWN_SEC = 0.45;
-export const NORMAL_DEFEND_SUCCESS_COOLDOWN_SEC = 0.18;
+export const ARMORED_NORMAL_ATTACK_MULTIPLIER = 0.6;
+export const BOSS_ENRAGE_HP_RATIO = 0.5;
+export const BOSS_ENRAGE_TELEGRAPH_MULTIPLIER = 0.88;
+
+export const PERFECT_PARRY_BASE_WINDOW_SEC = 0.18;
+export const PERFECT_PARRY_MAX_WINDOW_SEC = 0.33;
+export const PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC = 0.45;
+export const PUNISH_WINDOW_DURATION_SEC = 1.5;
+export const PUNISH_DAMAGE_MULTIPLIER = 1.5;
 export const NORMAL_BLOCK_MITIGATION_RATIO = 0.85;
+export const NORMAL_BLOCK_POST_COOLDOWN_SEC = 0.12;
+
+export const DODGE_WINDOW_SEC = 0.2;
+export const MAX_DODGE_WINDOW_SEC = 0.25;
+export const PERFECT_DODGE_WINDOW_SEC = 0.1;
+export const CLEAN_DODGE_POST_COOLDOWN_SEC = 0.15;
+export const GUARD_CRUSH_STAGGER_SEC = 0.35;
+export const DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC = 0.18;
+
+export const PRIMARY_ATTACK_COMMIT_SEC = 0.16;
+export const SPECIAL_ATTACK_COMMIT_SEC = 0.24;
+
 export const CRIT_DAMAGE_MULTIPLIER = 1.75;
 export const SPECIAL_DAMAGE_MULTIPLIER = 2.2;
 export const ULTIMATE_DAMAGE_MULTIPLIER = 3.8;
@@ -28,51 +51,49 @@ export const MAX_CHARGE = 100;
 
 const TIME_EPSILON = 1e-9;
 
-const FALLBACK_WAVE_ENEMIES: readonly EnemyDefinition[] = [
-  {
-    id: 'road_bandit',
-    name: 'Road Bandit',
-    archetype: 'bandit',
-    maxHp: 75,
-    attackDamage: 14,
-    approachSpeed: 0.44,
-    idleSec: 0.8,
-    telegraphSec: 0.88,
-    recoverSec: 0.65,
-    attackPattern: ['block'],
-  },
-  {
-    id: 'dire_boar',
-    name: 'Dire Boar',
-    archetype: 'boar',
-    maxHp: 58,
-    attackDamage: 17,
-    approachSpeed: 0.58,
-    idleSec: 0.7,
-    telegraphSec: 0.8,
-    recoverSec: 0.55,
-    attackPattern: ['dodge'],
-  },
-  {
-    id: 'iron_brute',
-    name: 'Iron Brute',
-    archetype: 'brute',
-    maxHp: 115,
-    attackDamage: 22,
-    approachSpeed: 0.34,
-    idleSec: 0.9,
-    telegraphSec: 0.95,
-    recoverSec: 0.75,
-    attackPattern: ['block', 'dodge'],
-  },
-] as const;
+interface DefendWindowSnapshot {
+  defendHeldBeforeTick: boolean;
+  defendHoldElapsedBeforeTick: number;
+}
 
 function roundTime(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
+function clampUnit(value: number): number {
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
+}
+
 function clampCharge(value: number): number {
   return Math.min(MAX_CHARGE, Math.max(0, Math.round(value)));
+}
+
+function assertWaveEnemies(waveEnemies: readonly EnemyDefinition[]): void {
+  if (waveEnemies.length === 0) {
+    throw new Error('waveEnemies must contain at least one EnemyDefinition.');
+  }
+}
+
+function cloneMove(move: EnemyMove): EnemyMove {
+  return { ...move };
+}
+
+function clearHeldInputsInPlace(player: PlayerCombatRuntime): void {
+  player.attackHeld = false;
+  player.defendHeld = false;
+  player.defendHoldElapsedSec = 0;
+  player.defendDefendedThisHold = false;
+}
+
+function computePerfectParryWindowSec(state: CombatState): number {
+  const totalWindow = roundTime(
+    PERFECT_PARRY_BASE_WINDOW_SEC +
+      state.loadout.blockWindowBonusSec +
+      state.player.companionBlockWindowBonusSec,
+  );
+  return Math.min(PERFECT_PARRY_MAX_WINDOW_SEC, totalWindow);
 }
 
 function instantiateEnemy(
@@ -80,9 +101,16 @@ function instantiateEnemy(
   spawnSeq: number,
   initialDistance: number = 1.0,
 ): ActiveEnemy {
+  if (definition.moves.length === 0) {
+    throw new Error(`EnemyDefinition "${definition.id}" must define at least one move.`);
+  }
+
   const clampedDistance = Math.min(1, Math.max(0, initialDistance));
   const inMelee = clampedDistance <= TIME_EPSILON;
-  const firstDefense = definition.attackPattern[0] ?? 'block';
+  const openerMove =
+    (definition.openerMoveId
+      ? definition.moves.find((move) => move.id === definition.openerMoveId)
+      : undefined) ?? definition.moves[0];
 
   return {
     instanceId: `${definition.id}_${spawnSeq}`,
@@ -92,17 +120,25 @@ function instantiateEnemy(
     hp: definition.maxHp,
     maxHp: definition.maxHp,
     attackDamage: definition.attackDamage,
-    approachSpeed: definition.approachSpeed,
-    idleSec: definition.idleSec,
-    telegraphSec: definition.telegraphSec,
-    recoverSec: definition.recoverSec,
-    attackPattern: [...definition.attackPattern],
+    approachDurationSec: Math.max(0.05, definition.approachDurationSec),
+    firstIdleSec: Math.max(0, definition.firstIdleSec),
+    betweenMoveIdleSec: Math.max(0, definition.betweenMoveIdleSec),
+    openerMoveId: definition.openerMoveId,
+    isBoss: Boolean(definition.isBoss),
+    isEnraged: false,
+    armorIntact: Boolean(definition.isArmored),
+    moves: definition.moves.map(cloneMove),
     distance: inMelee ? 0 : clampedDistance,
     phase: inMelee ? 'idle' : 'approaching',
     phaseElapsedSec: 0,
-    phaseDurationSec: inMelee ? definition.idleSec : 0,
+    phaseDurationSec: inMelee ? Math.max(0, definition.firstIdleSec) : 0,
     attackIndex: 0,
-    currentDefenseType: firstDefense,
+    currentDefenseType: openerMove.defenseType,
+    activeMove: null,
+    feintRemainingSec: 0,
+    feintTriggered: false,
+    lastMoveId: null,
+    consecutiveSameMoveCount: 0,
   };
 }
 
@@ -110,8 +146,46 @@ function pickNextEnemyDefinition(
   queue: readonly EnemyDefinition[],
   spawnSeq: number,
 ): EnemyDefinition {
-  const source = queue.length > 0 ? queue : FALLBACK_WAVE_ENEMIES;
-  return source[(spawnSeq - 1) % source.length];
+  assertWaveEnemies(queue);
+  return queue[(spawnSeq - 1) % queue.length];
+}
+
+function selectNextEnemyMove(enemy: ActiveEnemy, rng: RngFn): EnemyMove {
+  const availableMoves = enemy.moves.filter((move) => !move.enragedOnly || enemy.isEnraged);
+  const moves = availableMoves.length > 0 ? availableMoves : enemy.moves;
+  if (moves.length === 0) {
+    throw new Error(`ActiveEnemy "${enemy.definitionId}" has no moves configured.`);
+  }
+
+  // Guaranteed signature opener on first strike of an engagement
+  if (enemy.attackIndex === 0 && enemy.openerMoveId) {
+    const opener = moves.find((move) => move.id === enemy.openerMoveId);
+    if (opener) {
+      return opener;
+    }
+  }
+
+  // Deterministic anti-streak guard: avoid repeating the same move 3 times in a row when alternatives exist
+  const candidates =
+    moves.length > 1 && enemy.lastMoveId !== null && enemy.consecutiveSameMoveCount >= 2
+      ? moves.filter((move) => move.id !== enemy.lastMoveId)
+      : moves;
+
+  const totalWeight = candidates.reduce((sum, move) => sum + Math.max(0, move.weight), 0);
+  if (totalWeight <= 0) {
+    return candidates[0];
+  }
+
+  const roll = clampUnit(rng()) * totalWeight;
+  let cumulative = 0;
+  for (const move of candidates) {
+    cumulative += Math.max(0, move.weight);
+    if (roll < cumulative) {
+      return move;
+    }
+  }
+
+  return candidates[candidates.length - 1];
 }
 
 function cloneCombatState(state: CombatState): CombatState {
@@ -119,7 +193,13 @@ function cloneCombatState(state: CombatState): CombatState {
     ...state,
     loadout: { ...state.loadout },
     player: { ...state.player },
-    enemy: state.enemy ? { ...state.enemy, attackPattern: [...state.enemy.attackPattern] } : null,
+    enemy: state.enemy
+      ? {
+          ...state.enemy,
+          moves: state.enemy.moves.map(cloneMove),
+          activeMove: state.enemy.activeMove ? cloneMove(state.enemy.activeMove) : null,
+        }
+      : null,
     enemyQueue: state.enemyQueue,
     companions: {
       elapsedSec: state.companions.elapsedSec,
@@ -131,26 +211,79 @@ function cloneCombatState(state: CombatState): CombatState {
   };
 }
 
+function beginWaveOutroInPlace(state: CombatState, events: CombatEvent[]): void {
+  clearHeldInputsInPlace(state.player);
+  state.isOvertime = true;
+  state.enemy = null;
+  state.respawnDelayRemainingSec = 0;
+  state.status = 'wave_outro';
+  state.outroRemainingSec = WAVE_OUTRO_DURATION_SEC;
+  events.push({
+    type: 'wave_outro_start',
+    waveNumber: state.waveNumber,
+    enemiesDefeated: state.enemiesDefeated,
+    durationSec: WAVE_OUTRO_DURATION_SEC,
+  });
+}
+
+function isPastSpawnCutoff(waveElapsedSec: number, waveDurationSec: number): boolean {
+  return waveElapsedSec + TIME_EPSILON >= waveDurationSec - WAVE_SPAWN_CUTOFF_LEAD_SEC;
+}
+
 function damageEnemyInPlace(
   state: CombatState,
   events: CombatEvent[],
   damage: number,
   crit: boolean,
   source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion',
+  isPunish: boolean = false,
 ): void {
   if (!state.enemy || damage <= 0) return;
 
   const target = state.enemy;
-  target.hp = Math.max(0, target.hp - damage);
+
+  // Armored poise: Shieldbearer & Obsidian Warden reduce basic Attacks by 40% until cracked by Parry / Special / Ultimate
+  let effectiveDamage = damage;
+  if (target.armorIntact) {
+    if (source === 'special' || source === 'ultimate') {
+      target.armorIntact = false;
+      events.push({
+        type: 'armor_cracked',
+        enemyInstanceId: target.instanceId,
+        enemyName: target.name,
+        by: source,
+      });
+    } else if (source === 'attack') {
+      effectiveDamage = Math.max(1, Math.round(damage * ARMORED_NORMAL_ATTACK_MULTIPLIER));
+    }
+  }
+
+  target.hp = Math.max(0, target.hp - effectiveDamage);
 
   events.push({
     type: 'enemy_damaged',
     enemyInstanceId: target.instanceId,
-    damage,
+    damage: effectiveDamage,
     crit,
+    ...(isPunish ? { isPunish: true } : {}),
     source,
     remainingHp: target.hp,
   });
+
+  // Wave 5 Boss Phase 2 Enrage at <= 50% HP
+  if (
+    target.isBoss &&
+    !target.isEnraged &&
+    target.hp > 0 &&
+    target.hp <= target.maxHp * BOSS_ENRAGE_HP_RATIO
+  ) {
+    target.isEnraged = true;
+    events.push({
+      type: 'boss_enraged',
+      enemyInstanceId: target.instanceId,
+      enemyName: target.name,
+    });
+  }
 
   if (target.hp <= 0) {
     events.push({
@@ -162,23 +295,88 @@ function damageEnemyInPlace(
 
     state.enemiesDefeated += 1;
 
-    // Finish-the-Fight overtime rule: once timer reaches 25s, defeating the final active enemy clears the wave.
-    if (state.isOvertime || state.waveElapsedSec + TIME_EPSILON >= state.waveDurationSec) {
-      state.isOvertime = true;
-      state.enemy = null;
-      state.status = 'wave_clear';
-      events.push({
-        type: 'wave_clear',
-        waveNumber: state.waveNumber,
-        enemiesDefeated: state.enemiesDefeated,
-      });
+    // Boss wave OR Finish-the-Fight overtime rule: killing the final enemy triggers the 1.2s outro beat
+    if (
+      state.isBossWave ||
+      state.isOvertime ||
+      state.waveElapsedSec + TIME_EPSILON >= state.waveDurationSec
+    ) {
+      beginWaveOutroInPlace(state, events);
       return;
     }
 
-    state.enemySpawnSeq += 1;
-    const nextDef = pickNextEnemyDefinition(state.enemyQueue, state.enemySpawnSeq);
-    state.enemy = instantiateEnemy(nextDef, state.enemySpawnSeq, 1.0);
+    // Spawn cutoff rule: never spawn a new enemy once within the final 2.0s of the wave.
+    if (isPastSpawnCutoff(state.waveElapsedSec, state.waveDurationSec)) {
+      state.enemy = null;
+      state.respawnDelayRemainingSec = 0;
+      return;
+    }
+
+    // Brief inter-spawn gap before the next enemy steps onto the road
+    state.enemy = null;
+    state.respawnDelayRemainingSec = INTER_SPAWN_DELAY_SEC;
   }
+}
+
+function executePrimaryAttackInPlace(
+  state: CombatState,
+  rng: RngFn,
+  events: CombatEvent[],
+): boolean {
+  if (
+    state.status !== 'fighting' ||
+    state.player.attackCooldownRemainingSec > TIME_EPSILON ||
+    state.player.defendHeld ||
+    state.player.guardCrushRemainingSec > TIME_EPSILON
+  ) {
+    return false;
+  }
+
+  state.player.attackCooldownRemainingSec = state.loadout.attackCooldownSec;
+  state.player.attackCommitRemainingSec = PRIMARY_ATTACK_COMMIT_SEC;
+
+  const inMelee = state.enemy !== null && state.enemy.distance <= TIME_EPSILON;
+  if (!inMelee || !state.enemy) {
+    events.push({
+      type: 'player_attack',
+      kind: 'basic',
+      hit: false,
+      damage: 0,
+      crit: false,
+      weaponArchetype: state.loadout.weaponArchetype,
+    });
+    return true;
+  }
+
+  const isCrit = rng() < state.loadout.critChance;
+  const isPunish = state.player.punishWindowRemainingSec > TIME_EPSILON;
+  let damage = state.loadout.totalAttackDamage;
+  if (isCrit) {
+    damage = Math.round(damage * CRIT_DAMAGE_MULTIPLIER);
+  }
+  if (isPunish) {
+    damage = Math.round(damage * state.loadout.punishDamageMultiplier);
+  }
+
+  state.player.specialCharge = clampCharge(state.player.specialCharge + (isCrit ? 24 : 18));
+  state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + (isCrit ? 14 : 10));
+
+  const effectiveDisplayDamage = state.enemy.armorIntact
+    ? Math.max(1, Math.round(damage * ARMORED_NORMAL_ATTACK_MULTIPLIER))
+    : damage;
+
+  events.push({
+    type: 'player_attack',
+    kind: 'basic',
+    hit: true,
+    damage: effectiveDisplayDamage,
+    crit: isCrit,
+    ...(isPunish ? { isPunish: true } : {}),
+    weaponArchetype: state.loadout.weaponArchetype,
+  });
+
+  damageEnemyInPlace(state, events, damage, isCrit, 'attack', isPunish);
+  return true;
 }
 
 function applyCompanionActionsInPlace(
@@ -187,15 +385,18 @@ function applyCompanionActionsInPlace(
   actions: readonly CompanionAction[],
 ): void {
   for (const action of actions) {
-    events.push({ type: 'companion_action', action });
-
     switch (action.type) {
       case 'attack':
-        if (state.enemy) {
+        if (
+          state.enemy &&
+          state.enemy.distance <= COMPANION_ATTACK_MAX_DISTANCE + TIME_EPSILON
+        ) {
+          events.push({ type: 'companion_action', action });
           damageEnemyInPlace(state, events, action.damage, false, 'companion');
         }
         break;
       case 'defend':
+        events.push({ type: 'companion_action', action });
         state.player.shield += action.shieldAmount;
         state.player.companionBlockWindowBonusSec = Math.max(
           state.player.companionBlockWindowBonusSec,
@@ -207,6 +408,7 @@ function applyCompanionActionsInPlace(
         );
         break;
       case 'heal':
+        events.push({ type: 'companion_action', action });
         state.player.hp = Math.min(state.player.maxHp, state.player.hp + action.healAmount);
         break;
     }
@@ -230,23 +432,567 @@ function applyDamageToPlayerInPlace(
 }
 
 /**
+ * Phase Helper 1: Advances player cooldowns, swing commitment, guard crush stagger,
+ * punish window, defend hold age, companion buff timers, and unified hold-to-attack.
+ */
+function advancePlayerTimers(
+  state: CombatState,
+  dt: number,
+  rng: RngFn,
+  events: CombatEvent[],
+): DefendWindowSnapshot {
+  const snapshot: DefendWindowSnapshot = {
+    defendHeldBeforeTick: state.player.defendHeld,
+    defendHoldElapsedBeforeTick: state.player.defendHoldElapsedSec,
+  };
+
+  state.player.attackCommitRemainingSec = Math.max(
+    0,
+    roundTime(state.player.attackCommitRemainingSec - dt),
+  );
+  state.player.attackCooldownRemainingSec = Math.max(
+    0,
+    roundTime(state.player.attackCooldownRemainingSec - dt),
+  );
+  state.player.defendCooldownRemainingSec = Math.max(
+    0,
+    roundTime(state.player.defendCooldownRemainingSec - dt),
+  );
+  state.player.guardCrushRemainingSec = Math.max(
+    0,
+    roundTime(state.player.guardCrushRemainingSec - dt),
+  );
+  state.player.punishWindowRemainingSec = Math.max(
+    0,
+    roundTime(state.player.punishWindowRemainingSec - dt),
+  );
+
+  if (state.player.defendHeld) {
+    state.player.defendHoldElapsedSec = roundTime(state.player.defendHoldElapsedSec + dt);
+  }
+
+  if (state.player.companionBlockBuffRemainingSec > 0) {
+    state.player.companionBlockBuffRemainingSec = Math.max(
+      0,
+      roundTime(state.player.companionBlockBuffRemainingSec - dt),
+    );
+    if (state.player.companionBlockBuffRemainingSec <= TIME_EPSILON) {
+      state.player.companionBlockBuffRemainingSec = 0;
+      state.player.companionBlockWindowBonusSec = 0;
+    }
+  }
+
+  // Unified Hold-to-Attack: identical cadence on mobile touch and desktop keyboard
+  if (
+    state.player.attackHeld &&
+    state.status === 'fighting' &&
+    state.enemy !== null &&
+    state.enemy.distance <= TIME_EPSILON &&
+    state.player.attackCooldownRemainingSec <= TIME_EPSILON &&
+    state.player.guardCrushRemainingSec <= TIME_EPSILON &&
+    !state.player.defendHeld
+  ) {
+    executePrimaryAttackInPlace(state, rng, events);
+  }
+
+  return snapshot;
+}
+
+/**
+ * Phase Helper 2: Advances active companion cooldowns with the near-melee range guard
+ * (`activeEnemy.distance <= 0.15`) and applies emitted actions.
+ */
+function advanceCompanions(
+  state: CombatState,
+  dt: number,
+  _rng: RngFn,
+  events: CombatEvent[],
+): void {
+  if (state.status !== 'fighting' || state.companions.companions.length === 0) return;
+
+  const canCompanionAttack =
+    state.enemy !== null && state.enemy.distance <= COMPANION_ATTACK_MAX_DISTANCE + TIME_EPSILON;
+  const companionTick = tickCompanions(state.companions, dt, {
+    allowAttack: canCompanionAttack,
+  });
+  state.companions = companionTick.state;
+  if (companionTick.actions.length > 0) {
+    applyCompanionActionsInPlace(state, events, companionTick.actions);
+  }
+}
+
+/**
+ * Phase Helper 3: Resolves an enemy strike at exact sub-frame impact timing with distinct
+ * `block_only` (Normal Block vs. Perfect Parry + 1.5x Punish Window) and `dodge_only`
+ * (Tight 0.20s Dodge vs. Guard Crush on held/early guards).
+ */
+function resolveEnemyStrike(
+  state: CombatState,
+  enemy: ActiveEnemy,
+  move: EnemyMove,
+  defendWindowSnapshot: DefendWindowSnapshot,
+  subFrameOffsetSec: number,
+  events: CombatEvent[],
+): void {
+  const { defendHeldBeforeTick, defendHoldElapsedBeforeTick } = defendWindowSnapshot;
+  const impactHoldAgeSec = roundTime(defendHoldElapsedBeforeTick + subFrameOffsetSec);
+  const scaledRawDamage = Math.max(1, Math.round(enemy.attackDamage * move.damageMultiplier));
+
+  let enemyRecoveryBonusSec = 0;
+
+  if (move.defenseType === 'block_only') {
+    if (defendHeldBeforeTick) {
+      const perfectParryWindowSec = computePerfectParryWindowSec(state);
+      const isPerfectParry = impactHoldAgeSec <= perfectParryWindowSec + TIME_EPSILON;
+
+      state.player.defendDefendedThisHold = true;
+
+      if (isPerfectParry) {
+        // Perfect Parry: 100% mitigation, enemy stagger bonus, 1.5s Punish Window, cracks Armored Poise
+        enemyRecoveryBonusSec = PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC;
+        state.player.punishWindowRemainingSec = PUNISH_WINDOW_DURATION_SEC;
+        state.player.defendCooldownRemainingSec = 0;
+        state.player.specialCharge = clampCharge(state.player.specialCharge + 32);
+        state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 22);
+
+        if (enemy.armorIntact) {
+          enemy.armorIntact = false;
+          events.push({
+            type: 'armor_cracked',
+            enemyInstanceId: enemy.instanceId,
+            enemyName: enemy.name,
+            by: 'parry',
+          });
+        }
+
+        events.push({
+          type: 'player_blocked',
+          perfect: true,
+          rawDamage: scaledRawDamage,
+          damageTaken: 0,
+          mitigatedDamage: scaledRawDamage,
+          counterDamage: 0,
+          punishWindowSec: PUNISH_WINDOW_DURATION_SEC,
+        });
+      } else {
+        // Normal Block: 85% mitigation (15% chip to shield -> HP), moderate charge, 0.12s post-block cooldown
+        const chipDamage = Math.max(
+          0,
+          Math.round(scaledRawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)),
+        );
+        const mitigatedDamage = scaledRawDamage - chipDamage;
+
+        let damageTaken = 0;
+        if (chipDamage > 0) {
+          const chipRes = applyDamageToPlayerInPlace(state.player, chipDamage, 0);
+          damageTaken = chipRes.hpDamage;
+        }
+
+        state.player.defendCooldownRemainingSec = Math.max(
+          state.player.defendCooldownRemainingSec,
+          NORMAL_BLOCK_POST_COOLDOWN_SEC,
+        );
+        state.player.specialCharge = clampCharge(state.player.specialCharge + 18);
+        state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+
+        events.push({
+          type: 'player_blocked',
+          perfect: false,
+          rawDamage: scaledRawDamage,
+          damageTaken,
+          mitigatedDamage,
+          counterDamage: 0,
+        });
+
+        if (state.player.hp <= 0) {
+          clearHeldInputsInPlace(state.player);
+          state.status = 'defeated';
+          events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+        }
+      }
+    } else {
+      // Unblocked hit
+      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
+        state.player,
+        scaledRawDamage,
+        state.loadout.armorMitigation,
+      );
+
+      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
+      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+
+      events.push({
+        type: 'player_hit',
+        rawDamage: scaledRawDamage,
+        mitigatedDamage,
+        shieldAbsorbed,
+        hpDamage,
+      });
+
+      if (state.player.hp <= 0) {
+        clearHeldInputsInPlace(state.player);
+        state.status = 'defeated';
+        events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+      }
+    }
+  } else {
+    // dodge_only (Unblockable) — tight 0.20s base + capped loadout dodge bonus (<= 0.25s total)
+    const effectiveDodgeWindowSec = Math.min(
+      MAX_DODGE_WINDOW_SEC,
+      roundTime(DODGE_WINDOW_SEC + state.loadout.dodgeWindowBonusSec),
+    );
+    if (defendHeldBeforeTick && impactHoldAgeSec <= effectiveDodgeWindowSec + TIME_EPSILON) {
+      // Tight Dodge (0.20s window; <= 0.10s is Perfect Dodge)
+      const isPerfectDodge = impactHoldAgeSec <= PERFECT_DODGE_WINDOW_SEC + TIME_EPSILON;
+
+      // Discrete burst evasion: clear held guard stance
+      state.player.defendHeld = false;
+      state.player.defendHoldElapsedSec = 0;
+      state.player.defendDefendedThisHold = false;
+      state.player.defendCooldownRemainingSec = isPerfectDodge
+        ? 0
+        : CLEAN_DODGE_POST_COOLDOWN_SEC;
+
+      state.player.specialCharge = clampCharge(
+        state.player.specialCharge + (isPerfectDodge ? 25 : 15),
+      );
+      state.player.ultimateCharge = clampCharge(
+        state.player.ultimateCharge + (isPerfectDodge ? 15 : 10),
+      );
+
+      events.push({
+        type: 'player_dodged',
+        perfect: isPerfectDodge,
+        evadedDamage: scaledRawDamage,
+      });
+    } else if (defendHeldBeforeTick) {
+      // Guard Crush: early/held guard shattered by unblockable attack
+      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
+        state.player,
+        scaledRawDamage,
+        state.loadout.armorMitigation,
+      );
+
+      state.player.defendHeld = false;
+      state.player.defendHoldElapsedSec = 0;
+      state.player.defendDefendedThisHold = false;
+      state.player.guardCrushRemainingSec = GUARD_CRUSH_STAGGER_SEC;
+
+      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
+      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+
+      events.push({
+        type: 'guard_crushed',
+        damage: mitigatedDamage,
+        shieldAbsorbed,
+        hpDamage,
+        moveName: move.name,
+      });
+
+      if (state.player.hp <= 0) {
+        clearHeldInputsInPlace(state.player);
+        state.status = 'defeated';
+        events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+      }
+    } else {
+      // Uncontested hit
+      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
+        state.player,
+        scaledRawDamage,
+        state.loadout.armorMitigation,
+      );
+
+      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
+      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+
+      events.push({
+        type: 'player_hit',
+        rawDamage: scaledRawDamage,
+        mitigatedDamage,
+        shieldAbsorbed,
+        hpDamage,
+      });
+
+      if (state.player.hp <= 0) {
+        clearHeldInputsInPlace(state.player);
+        state.status = 'defeated';
+        events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+      }
+    }
+  }
+
+  // Advance surviving enemy into move-specific recovery (+ Perfect Parry stagger bonus if applicable)
+  if (state.status === 'fighting' && state.enemy && state.enemy.instanceId === enemy.instanceId) {
+    state.enemy.attackIndex += 1;
+    state.enemy.phase = 'recover';
+    state.enemy.phaseElapsedSec = 0;
+    state.enemy.phaseDurationSec = roundTime(move.recoverySec + enemyRecoveryBonusSec);
+    state.enemy.feintRemainingSec = 0;
+    state.enemy.feintTriggered = false;
+  }
+}
+
+/**
+ * Phase Helper 4: Advances enemy approach, arrival idle, deterministic multi-move telegraph
+ * with optional mid-telegraph feint pause, strike resolution, and recovery/stagger.
+ */
+function advanceEnemy(
+  state: CombatState,
+  dt: number,
+  rng: RngFn,
+  defendWindowSnapshot: DefendWindowSnapshot,
+  events: CombatEvent[],
+): void {
+  const enemy = state.enemy;
+  if (!enemy || state.status !== 'fighting') return;
+
+  switch (enemy.phase) {
+    case 'approaching': {
+      const approachSpeed = 1 / Math.max(0.05, enemy.approachDurationSec);
+      const stepDist = approachSpeed * dt;
+      enemy.distance = Math.max(0, roundTime(enemy.distance - stepDist));
+      state.roadScrollDistance = roundTime(state.roadScrollDistance + stepDist);
+
+      if (enemy.distance <= TIME_EPSILON) {
+        enemy.distance = 0;
+        enemy.phase = 'idle';
+        enemy.phaseElapsedSec = 0;
+        enemy.phaseDurationSec = enemy.firstIdleSec;
+      }
+      break;
+    }
+
+    case 'idle': {
+      enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
+      if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
+        const chosenMove = cloneMove(selectNextEnemyMove(enemy, rng));
+        const effectiveTelegraphSec = enemy.isEnraged
+          ? roundTime(chosenMove.telegraphSec * BOSS_ENRAGE_TELEGRAPH_MULTIPLIER)
+          : chosenMove.telegraphSec;
+        enemy.activeMove = chosenMove;
+        enemy.currentDefenseType = chosenMove.defenseType;
+        enemy.phase = 'telegraph';
+        enemy.phaseElapsedSec = 0;
+        enemy.phaseDurationSec = effectiveTelegraphSec;
+        enemy.feintRemainingSec = 0;
+        enemy.feintTriggered = false;
+
+        if (enemy.lastMoveId === chosenMove.id) {
+          enemy.consecutiveSameMoveCount += 1;
+        } else {
+          enemy.lastMoveId = chosenMove.id;
+          enemy.consecutiveSameMoveCount = 1;
+        }
+
+        events.push({
+          type: 'enemy_telegraph_start',
+          enemyInstanceId: enemy.instanceId,
+          enemyName: enemy.name,
+          moveId: chosenMove.id,
+          moveName: chosenMove.name,
+          defenseType: chosenMove.defenseType,
+          telegraphSec: effectiveTelegraphSec,
+          durationSec: effectiveTelegraphSec,
+        });
+
+        // Reactive defend companions trigger automatically on telegraph start
+        if (state.companions.companions.length > 0) {
+          const telegraphRes = triggerCompanionTelegraph(state.companions);
+          state.companions = telegraphRes.state;
+          if (telegraphRes.actions.length > 0) {
+            applyCompanionActionsInPlace(state, events, telegraphRes.actions);
+          }
+        }
+      }
+      break;
+    }
+
+    case 'telegraph': {
+      const activeMove = enemy.activeMove ?? enemy.moves[0];
+      let remainingStep = dt;
+
+      // 1. Consume any active feint pause before advancing telegraph wind-up
+      if (enemy.feintRemainingSec > TIME_EPSILON) {
+        const pauseConsumed = Math.min(enemy.feintRemainingSec, remainingStep);
+        enemy.feintRemainingSec = Math.max(0, roundTime(enemy.feintRemainingSec - pauseConsumed));
+        remainingStep = Math.max(0, roundTime(remainingStep - pauseConsumed));
+      }
+
+      // 2. Check if a configured mid-telegraph feint pause triggers during this step
+      if (
+        remainingStep > TIME_EPSILON &&
+        !enemy.feintTriggered &&
+        activeMove.feintPauseSec !== undefined &&
+        activeMove.feintPauseSec > TIME_EPSILON &&
+        activeMove.feintAtProgress !== undefined
+      ) {
+        const feintPointSec = roundTime(
+          enemy.phaseDurationSec * clampUnit(activeMove.feintAtProgress),
+        );
+        if (enemy.phaseElapsedSec + remainingStep + TIME_EPSILON >= feintPointSec) {
+          const preFeintDt = Math.max(0, roundTime(feintPointSec - enemy.phaseElapsedSec));
+          enemy.phaseElapsedSec = feintPointSec;
+          remainingStep = Math.max(0, roundTime(remainingStep - preFeintDt));
+          enemy.feintTriggered = true;
+          enemy.feintRemainingSec = activeMove.feintPauseSec;
+
+          if (remainingStep > TIME_EPSILON) {
+            const pauseConsumed = Math.min(enemy.feintRemainingSec, remainingStep);
+            enemy.feintRemainingSec = Math.max(
+              0,
+              roundTime(enemy.feintRemainingSec - pauseConsumed),
+            );
+            remainingStep = Math.max(0, roundTime(remainingStep - pauseConsumed));
+          }
+        }
+      }
+
+      // 3. Advance active wind-up and resolve strike with frame-exact impact offset
+      if (remainingStep > TIME_EPSILON) {
+        const timeConsumedBeforeAdvance = roundTime(dt - remainingStep);
+        const timeUntilStrike = Math.max(
+          0,
+          roundTime(enemy.phaseDurationSec - enemy.phaseElapsedSec),
+        );
+        enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + remainingStep);
+
+        if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
+          const strikeOffsetInFrame = roundTime(timeConsumedBeforeAdvance + timeUntilStrike);
+          resolveEnemyStrike(
+            state,
+            enemy,
+            activeMove,
+            defendWindowSnapshot,
+            strikeOffsetInFrame,
+            events,
+          );
+        }
+      }
+      break;
+    }
+
+    case 'recover':
+    case 'staggered': {
+      enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + dt);
+      if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
+        enemy.phase = 'idle';
+        enemy.phaseElapsedSec = 0;
+        enemy.phaseDurationSec = enemy.betweenMoveIdleSec;
+        enemy.activeMove = null;
+        enemy.feintRemainingSec = 0;
+        enemy.feintTriggered = false;
+      }
+      break;
+    }
+  }
+}
+
+/**
+ * Phase Helper 5: Manages the 25s wave timer, 23s spawn cutoff, 0.25s post-kill respawn gap,
+ * Finish-the-Fight overtime detection, and the 1.2s `wave_outro` -> `wave_clear` transition.
+ */
+function advanceWaveFlow(
+  state: CombatState,
+  dt: number,
+  _rng: RngFn,
+  events: CombatEvent[],
+): void {
+  if (state.status === 'wave_outro') {
+    state.outroRemainingSec = Math.max(0, roundTime(state.outroRemainingSec - dt));
+    if (state.outroRemainingSec <= TIME_EPSILON) {
+      state.outroRemainingSec = 0;
+      if (state.isBossWave) {
+        state.status = 'run_victory';
+        events.push({
+          type: 'run_victory',
+          waveNumber: state.waveNumber,
+          enemiesDefeated: state.enemiesDefeated,
+        });
+      } else {
+        state.status = 'wave_clear';
+        events.push({
+          type: 'wave_clear',
+          waveNumber: state.waveNumber,
+          enemiesDefeated: state.enemiesDefeated,
+        });
+      }
+    }
+    return;
+  }
+
+  if (state.status !== 'fighting') {
+    return;
+  }
+
+  // Boss fights have no 25s timer cutoff; battle continues until Boss dies or player falls
+  if (state.isBossWave) {
+    state.waveElapsedSec = roundTime(state.waveElapsedSec + dt);
+    return;
+  }
+
+  if (!state.enemy) {
+    // Gentle forward march during the 0.25s inter-spawn gap or final 2s clear road
+    state.roadScrollDistance = roundTime(state.roadScrollDistance + 0.35 * dt);
+
+    if (!state.isOvertime && !isPastSpawnCutoff(state.waveElapsedSec + dt, state.waveDurationSec)) {
+      if (state.respawnDelayRemainingSec > TIME_EPSILON) {
+        state.respawnDelayRemainingSec = Math.max(
+          0,
+          roundTime(state.respawnDelayRemainingSec - dt),
+        );
+      }
+
+      if (state.respawnDelayRemainingSec <= TIME_EPSILON) {
+        state.respawnDelayRemainingSec = 0;
+        state.enemySpawnSeq += 1;
+        const nextDef = pickNextEnemyDefinition(state.enemyQueue, state.enemySpawnSeq);
+        state.enemy = instantiateEnemy(nextDef, state.enemySpawnSeq, 1.0);
+      }
+    }
+  }
+
+  state.waveElapsedSec = Math.min(
+    state.waveDurationSec,
+    roundTime(state.waveElapsedSec + dt),
+  );
+
+  if (state.waveElapsedSec + TIME_EPSILON >= state.waveDurationSec) {
+    state.waveElapsedSec = state.waveDurationSec;
+    state.isOvertime = true;
+
+    // Enter wave-end outro beat immediately if no active enemy remains alive
+    if (!state.enemy || state.enemy.hp <= 0) {
+      beginWaveOutroInPlace(state, events);
+    }
+  }
+}
+
+/**
  * Creates a fresh 25-second combat wave state wired to the player's current
- * backpack loadout and companion roster.
+ * backpack loadout, companion roster, and explicit `waveEnemies` roster.
  */
 export function createCombatState(
   loadout: PlayerCombatStats,
   companions: CompanionSystemState,
-  waveNumber: number = 1,
-  enemyQueue: readonly EnemyDefinition[] = FALLBACK_WAVE_ENEMIES,
+  waveNumber: number,
+  waveEnemies: readonly EnemyDefinition[],
 ): CombatState {
+  assertWaveEnemies(waveEnemies);
+
   const safeWave = Math.max(1, Math.floor(waveNumber));
-  const resolvedQueue = enemyQueue.length > 0 ? enemyQueue : FALLBACK_WAVE_ENEMIES;
+  const resolvedQueue = waveEnemies.map((enemy) => ({
+    ...enemy,
+    moves: enemy.moves.map(cloneMove),
+  }));
   const firstDef = pickNextEnemyDefinition(resolvedQueue, 1);
 
   return {
     waveNumber: safeWave,
     waveElapsedSec: 0,
     waveDurationSec: WAVE_DURATION_SEC,
+    isBossWave: Boolean(firstDef.isBoss),
+    outroRemainingSec: 0,
+    respawnDelayRemainingSec: 0,
     isOvertime: false,
     status: 'fighting',
     roadScrollDistance: 0,
@@ -258,9 +1004,14 @@ export function createCombatState(
       maxHp: loadout.maxHp,
       shield: 0,
       attackCooldownRemainingSec: 0,
-      defendActiveRemainingSec: 0,
-      defendElapsedSec: 0,
+      attackCommitRemainingSec: 0,
+      attackHeld: false,
+      defendHeld: false,
+      defendHoldElapsedSec: 0,
+      defendDefendedThisHold: false,
       defendCooldownRemainingSec: 0,
+      guardCrushRemainingSec: 0,
+      punishWindowRemainingSec: 0,
       companionBlockWindowBonusSec: 0,
       companionBlockBuffRemainingSec: 0,
       specialCharge: 0,
@@ -342,6 +1093,48 @@ export function syncCombatCompanions(
 }
 
 /**
+ * Creates a clean next-wave (`waveNumber + 1`) combat state with full player HP,
+ * zero temporary shield, and reset attack/defend cooldowns using explicit `waveEnemies`.
+ */
+export function startNextWave(
+  prevState: CombatState,
+  loadout: PlayerCombatStats,
+  companions: CompanionSystemState,
+  waveEnemies: readonly EnemyDefinition[],
+): CombatState {
+  return createCombatState(loadout, companions, prevState.waveNumber + 1, waveEnemies);
+}
+
+/**
+ * Sandbox/testing helper that finishes the current wave immediately and enters
+ * the 1.2s `wave_outro` beat so the full outro -> chest loot flow can be previewed.
+ */
+export function forceWaveOutro(state: CombatState): CombatStepResult {
+  if (state.status !== 'fighting') {
+    return { state, events: [] };
+  }
+
+  const next = cloneCombatState(state);
+  const events: CombatEvent[] = [];
+
+  if (next.enemy && next.enemy.hp > 0) {
+    const defeated = next.enemy;
+    defeated.hp = 0;
+    next.enemiesDefeated += 1;
+    events.push({
+      type: 'enemy_defeated',
+      enemyInstanceId: defeated.instanceId,
+      enemyName: defeated.name,
+      archetype: defeated.archetype,
+    });
+  }
+
+  next.waveElapsedSec = next.waveDurationSec;
+  beginWaveOutroInPlace(next, events);
+  return { state: next, events };
+}
+
+/**
  * Spawns a specific or next queued enemy directly into the combat road (used by
  * sandbox playtesting controls and deterministic tests).
  */
@@ -353,10 +1146,12 @@ export function spawnCombatEnemy(
   const next = cloneCombatState(state);
   if (next.status !== 'fighting') {
     next.status = 'fighting';
+    next.outroRemainingSec = 0;
     if (next.player.hp <= 0) {
       next.player.hp = next.player.maxHp;
     }
   }
+  next.respawnDelayRemainingSec = 0;
   next.enemySpawnSeq += 1;
   const enemyDef = definition ?? pickNextEnemyDefinition(next.enemyQueue, next.enemySpawnSeq);
   next.enemy = instantiateEnemy(enemyDef, next.enemySpawnSeq, initialDistance);
@@ -364,370 +1159,167 @@ export function spawnCombatEnemy(
 }
 
 /**
- * Advances combat simulation by `dt` seconds (clamped to `MAX_COMBAT_DT_SEC`).
- *
- * "Finish the Fight" Wave Rule:
- * - When `waveElapsedSec >= waveDurationSec` (25.0s), no additional enemies spawn (`isOvertime = true`).
- * - If an enemy is currently active (`enemy !== null && enemy.hp > 0`), combat continues until
- *   that final enemy is killed, at which point `status` transitions to `'wave_clear'`.
- * - If no enemy is active when `25.0s` is reached, combat transitions immediately to `'wave_clear'`.
+ * Advances combat simulation by `dt` seconds (clamped to `MAX_COMBAT_DT_SEC`)
+ * by orchestrating focused pure phase helpers.
  */
 export function tickCombat(
   state: CombatState,
   dt: number,
-  _rng: RngFn = Math.random,
+  rng: RngFn = Math.random,
 ): CombatStepResult {
   if (!Number.isFinite(dt) || dt < 0) {
     throw new RangeError(`tickCombat expects finite non-negative dt, received: ${dt}`);
   }
 
-  if (state.status !== 'fighting' || dt === 0) {
+  if (dt === 0) {
     return { state, events: [] };
   }
 
   const effectiveDt = Math.min(dt, MAX_COMBAT_DT_SEC);
-  const next = cloneCombatState(state);
-  const events: CombatEvent[] = [];
 
-  // Snapshot defend state at start of tick for frame-exact strike resolution
-  const defendRemainingBeforeTick = next.player.defendActiveRemainingSec;
-  const defendElapsedBeforeTick = next.player.defendElapsedSec;
-
-  // 1. Advance player timers
-  next.player.attackCooldownRemainingSec = Math.max(
-    0,
-    roundTime(next.player.attackCooldownRemainingSec - effectiveDt),
-  );
-  next.player.defendCooldownRemainingSec = Math.max(
-    0,
-    roundTime(next.player.defendCooldownRemainingSec - effectiveDt),
-  );
-
-  if (next.player.defendActiveRemainingSec > 0) {
-    next.player.defendElapsedSec = roundTime(next.player.defendElapsedSec + effectiveDt);
-    next.player.defendActiveRemainingSec = Math.max(
-      0,
-      roundTime(next.player.defendActiveRemainingSec - effectiveDt),
-    );
-    if (next.player.defendActiveRemainingSec <= TIME_EPSILON) {
-      next.player.defendActiveRemainingSec = 0;
-      next.player.defendElapsedSec = 0;
-      next.player.defendCooldownRemainingSec = Math.max(
-        next.player.defendCooldownRemainingSec,
-        DEFEND_RECOVERY_COOLDOWN_SEC,
-      );
-    }
+  if (state.status === 'wave_outro') {
+    const next = cloneCombatState(state);
+    const events: CombatEvent[] = [];
+    advanceWaveFlow(next, effectiveDt, rng, events);
+    return { state: next, events };
   }
 
-  if (next.player.companionBlockBuffRemainingSec > 0) {
-    next.player.companionBlockBuffRemainingSec = Math.max(
-      0,
-      roundTime(next.player.companionBlockBuffRemainingSec - effectiveDt),
-    );
-    if (next.player.companionBlockBuffRemainingSec <= TIME_EPSILON) {
-      next.player.companionBlockBuffRemainingSec = 0;
-      next.player.companionBlockWindowBonusSec = 0;
-    }
-  }
-
-  // 2. Tick active companions
-  if (next.companions.companions.length > 0) {
-    const companionTick = tickCompanions(next.companions, effectiveDt);
-    next.companions = companionTick.state;
-    if (companionTick.actions.length > 0) {
-      applyCompanionActionsInPlace(next, events, companionTick.actions);
-    }
-  }
-
-  // 3. Ensure an active enemy exists (only during normal spawning phase before overtime boundary)
-  if (
-    next.status === 'fighting' &&
-    !next.enemy &&
-    !next.isOvertime &&
-    next.waveElapsedSec + effectiveDt + TIME_EPSILON < next.waveDurationSec
-  ) {
-    next.enemySpawnSeq += 1;
-    const def = pickNextEnemyDefinition(next.enemyQueue, next.enemySpawnSeq);
-    next.enemy = instantiateEnemy(def, next.enemySpawnSeq, 1.0);
-  }
-
-  // 4. Advance enemy state machine
-  const enemy = next.enemy;
-  if (enemy) {
-    switch (enemy.phase) {
-      case 'approaching': {
-        const stepDist = enemy.approachSpeed * effectiveDt;
-        enemy.distance = Math.max(0, roundTime(enemy.distance - stepDist));
-        next.roadScrollDistance = roundTime(next.roadScrollDistance + stepDist);
-
-        if (enemy.distance <= TIME_EPSILON) {
-          enemy.distance = 0;
-          enemy.phase = 'idle';
-          enemy.phaseElapsedSec = 0;
-          enemy.phaseDurationSec = enemy.idleSec;
-        }
-        break;
-      }
-
-      case 'idle': {
-        enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + effectiveDt);
-        if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
-          const defenseType =
-            enemy.attackPattern[enemy.attackIndex % enemy.attackPattern.length] ?? 'block';
-          enemy.phase = 'telegraph';
-          enemy.phaseElapsedSec = 0;
-          enemy.phaseDurationSec = enemy.telegraphSec;
-          enemy.currentDefenseType = defenseType;
-
-          events.push({
-            type: 'enemy_telegraph_start',
-            enemyInstanceId: enemy.instanceId,
-            enemyName: enemy.name,
-            defenseType,
-            durationSec: enemy.telegraphSec,
-          });
-
-          // Reactive defend companions trigger automatically on telegraph start
-          if (next.companions.companions.length > 0) {
-            const telegraphRes = triggerCompanionTelegraph(next.companions);
-            next.companions = telegraphRes.state;
-            if (telegraphRes.actions.length > 0) {
-              applyCompanionActionsInPlace(next, events, telegraphRes.actions);
-            }
-          }
-        }
-        break;
-      }
-
-      case 'telegraph': {
-        const strikeOffsetInFrame = Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec);
-        enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + effectiveDt);
-
-        if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
-          const defendActiveAtStrike =
-            defendRemainingBeforeTick > 0 &&
-            strikeOffsetInFrame <= defendRemainingBeforeTick + TIME_EPSILON;
-          const defendElapsedAtStrike = roundTime(defendElapsedBeforeTick + strikeOffsetInFrame);
-
-          if (defendActiveAtStrike) {
-            const isPerfect = defendElapsedAtStrike <= PERFECT_DEFEND_THRESHOLD_SEC + TIME_EPSILON;
-
-            // Consume defend window on successful defense
-            next.player.defendActiveRemainingSec = 0;
-            next.player.defendElapsedSec = 0;
-            next.player.defendCooldownRemainingSec = isPerfect
-              ? 0
-              : NORMAL_DEFEND_SUCCESS_COOLDOWN_SEC;
-
-            if (enemy.currentDefenseType === 'block') {
-              const rawDamage = enemy.attackDamage;
-              const chipDamage = isPerfect
-                ? 0
-                : Math.max(0, Math.round(rawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)));
-              const mitigatedDamage = rawDamage - chipDamage;
-
-              let damageTaken = 0;
-              if (chipDamage > 0) {
-                const res = applyDamageToPlayerInPlace(next.player, chipDamage, 0);
-                damageTaken = res.hpDamage;
-              }
-
-              const counterDamage = isPerfect
-                ? Math.max(1, Math.round(next.loadout.totalAttackDamage * 0.5))
-                : 0;
-
-              next.player.specialCharge = clampCharge(
-                next.player.specialCharge + (isPerfect ? 32 : 22),
-              );
-              next.player.ultimateCharge = clampCharge(
-                next.player.ultimateCharge + (isPerfect ? 22 : 15),
-              );
-
-              events.push({
-                type: 'player_blocked',
-                perfect: isPerfect,
-                rawDamage,
-                damageTaken,
-                mitigatedDamage,
-                counterDamage,
-              });
-
-              if (next.player.hp <= 0) {
-                next.status = 'defeated';
-                events.push({ type: 'player_defeated', waveNumber: next.waveNumber });
-              } else if (counterDamage > 0) {
-                damageEnemyInPlace(next, events, counterDamage, false, 'counter');
-              }
-            } else {
-              // Dodgeable attack completely evaded
-              next.player.specialCharge = clampCharge(
-                next.player.specialCharge + (isPerfect ? 32 : 22),
-              );
-              next.player.ultimateCharge = clampCharge(
-                next.player.ultimateCharge + (isPerfect ? 22 : 15),
-              );
-
-              events.push({
-                type: 'player_dodged',
-                perfect: isPerfect,
-                evadedDamage: enemy.attackDamage,
-              });
-            }
-          } else {
-            // Unblocked hit: armor mitigation -> shield first -> player HP
-            const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
-              next.player,
-              enemy.attackDamage,
-              next.loadout.armorMitigation,
-            );
-
-            next.player.specialCharge = clampCharge(next.player.specialCharge + 10);
-            next.player.ultimateCharge = clampCharge(next.player.ultimateCharge + 12);
-
-            events.push({
-              type: 'player_hit',
-              rawDamage: enemy.attackDamage,
-              mitigatedDamage,
-              shieldAbsorbed,
-              hpDamage,
-            });
-
-            if (next.player.hp <= 0) {
-              next.status = 'defeated';
-              events.push({ type: 'player_defeated', waveNumber: next.waveNumber });
-            }
-          }
-
-          // Advance enemy to recovery if still fighting and same enemy survived
-          if (
-            next.status === 'fighting' &&
-            next.enemy &&
-            next.enemy.instanceId === enemy.instanceId
-          ) {
-            next.enemy.attackIndex += 1;
-            next.enemy.phase = 'recover';
-            next.enemy.phaseElapsedSec = 0;
-            next.enemy.phaseDurationSec = next.enemy.recoverSec;
-          }
-        }
-        break;
-      }
-
-      case 'recover':
-      case 'staggered': {
-        enemy.phaseElapsedSec = roundTime(enemy.phaseElapsedSec + effectiveDt);
-        if (enemy.phaseElapsedSec + TIME_EPSILON >= enemy.phaseDurationSec) {
-          enemy.phase = 'idle';
-          enemy.phaseElapsedSec = 0;
-          enemy.phaseDurationSec = enemy.idleSec;
-        }
-        break;
-      }
-    }
-  }
-
-  // 5. Advance wave countdown and apply "Finish the Fight" overtime rule
-  if (next.status === 'fighting') {
-    next.waveElapsedSec = Math.min(
-      next.waveDurationSec,
-      roundTime(next.waveElapsedSec + effectiveDt),
-    );
-    if (next.waveElapsedSec + TIME_EPSILON >= next.waveDurationSec) {
-      next.waveElapsedSec = next.waveDurationSec;
-      next.isOvertime = true;
-
-      // Clear immediately only if no active enemy remains alive
-      if (!next.enemy || next.enemy.hp <= 0) {
-        next.enemy = null;
-        next.status = 'wave_clear';
-        events.push({
-          type: 'wave_clear',
-          waveNumber: next.waveNumber,
-          enemiesDefeated: next.enemiesDefeated,
-        });
-      }
-    }
-  }
-
-  return { state: next, events };
-}
-
-/**
- * Triggers the player's primary weapon Attack.
- * Deals `totalAttackDamage` (with crit roll) when the enemy is in melee range,
- * or performs a harmless approach whiff if the enemy is still far down the road.
- */
-export function triggerPlayerAttack(
-  state: CombatState,
-  rng: RngFn = Math.random,
-): CombatStepResult {
-  if (state.status !== 'fighting' || state.player.attackCooldownRemainingSec > TIME_EPSILON) {
+  if (state.status !== 'fighting') {
     return { state, events: [] };
   }
 
   const next = cloneCombatState(state);
   const events: CombatEvent[] = [];
-  next.player.attackCooldownRemainingSec = next.loadout.attackCooldownSec;
 
-  const inMelee = next.enemy !== null && next.enemy.distance <= TIME_EPSILON;
-  if (!inMelee || !next.enemy) {
-    events.push({
-      type: 'player_attack',
-      kind: 'basic',
-      hit: false,
-      damage: 0,
-      crit: false,
-      weaponArchetype: next.loadout.weaponArchetype,
-    });
+  const defendSnapshot = advancePlayerTimers(next, effectiveDt, rng, events);
+  if (next.status !== 'fighting') {
     return { state: next, events };
   }
 
-  const isCrit = rng() < next.loadout.critChance;
-  const rawDamage = next.loadout.totalAttackDamage;
-  const damage = isCrit ? Math.round(rawDamage * CRIT_DAMAGE_MULTIPLIER) : rawDamage;
+  advanceCompanions(next, effectiveDt, rng, events);
+  advanceEnemy(next, effectiveDt, rng, defendSnapshot, events);
+  advanceWaveFlow(next, effectiveDt, rng, events);
 
-  next.player.specialCharge = clampCharge(next.player.specialCharge + (isCrit ? 24 : 18));
-  next.player.ultimateCharge = clampCharge(next.player.ultimateCharge + (isCrit ? 14 : 10));
-
-  events.push({
-    type: 'player_attack',
-    kind: 'basic',
-    hit: true,
-    damage,
-    crit: isCrit,
-    weaponArchetype: next.loadout.weaponArchetype,
-  });
-
-  damageEnemyInPlace(next, events, damage, isCrit, 'attack');
   return { state: next, events };
 }
 
 /**
- * Opens the unified single-button Defend (Block / Dodge) active window,
- * scaled by `loadout.defendWindowSec` plus any active defend companion bonus.
+ * Presses and holds the single Defend control.
+ * Rejected during active swing commitment (`attackCommitRemainingSec > 0`),
+ * Guard Crush stagger, or post-defend recovery cooldown.
  */
-export function triggerPlayerDefend(state: CombatState): CombatStepResult {
+export function pressPlayerDefend(state: CombatState): CombatStepResult {
   if (
     state.status !== 'fighting' ||
-    state.player.defendActiveRemainingSec > TIME_EPSILON ||
+    state.player.defendHeld ||
+    state.player.attackCommitRemainingSec > TIME_EPSILON ||
+    state.player.guardCrushRemainingSec > TIME_EPSILON ||
     state.player.defendCooldownRemainingSec > TIME_EPSILON
   ) {
     return { state, events: [] };
   }
 
   const next = cloneCombatState(state);
-  const activeWindow = roundTime(
-    next.loadout.defendWindowSec + next.player.companionBlockWindowBonusSec,
-  );
-  next.player.defendActiveRemainingSec = activeWindow;
-  next.player.defendElapsedSec = 0;
+  next.player.defendHeld = true;
+  next.player.defendHoldElapsedSec = 0;
+  next.player.defendDefendedThisHold = false;
+
+  return {
+    state: next,
+    events: [{ type: 'player_defend_start' }],
+  };
+}
+
+/**
+ * Releases a held Defend stance. Applies a brief `0.18s` recovery cooldown if no
+ * strike was defended during that hold (prevents rapid macro tapping).
+ */
+export function releasePlayerDefend(state: CombatState): CombatStepResult {
+  if (!state.player.defendHeld) {
+    return { state, events: [] };
+  }
+
+  const next = cloneCombatState(state);
+  const defendedSomething = next.player.defendDefendedThisHold;
+  next.player.defendHeld = false;
+  next.player.defendHoldElapsedSec = 0;
+  next.player.defendDefendedThisHold = false;
+
+  if (!defendedSomething) {
+    next.player.defendCooldownRemainingSec = Math.max(
+      next.player.defendCooldownRemainingSec,
+      DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
+    );
+  }
 
   return { state: next, events: [] };
 }
 
 /**
+ * Sets unified hold-to-attack state (`true` on press, `false` on release).
+ * When transitioning `false -> true`, attempts an immediate primary Attack so
+ * single taps remain zero-latency on both mobile touch and desktop keyboard.
+ */
+export function setPlayerAttackHeld(
+  state: CombatState,
+  held: boolean,
+  rng: RngFn = Math.random,
+): CombatStepResult {
+  if (state.player.attackHeld === held) {
+    return { state, events: [] };
+  }
+
+  const next = cloneCombatState(state);
+  const events: CombatEvent[] = [];
+  next.player.attackHeld = held;
+
+  if (held) {
+    executePrimaryAttackInPlace(next, rng, events);
+  }
+
+  return { state: next, events };
+}
+
+/**
+ * Safely releases both held combat inputs (`attackHeld` and `defendHeld`) without
+ * penalty on window blur, pause, bag open, or wave transitions.
+ */
+export function clearPlayerHeldInputs(state: CombatState): CombatState {
+  if (!state.player.attackHeld && !state.player.defendHeld) {
+    return state;
+  }
+  const next = cloneCombatState(state);
+  clearHeldInputsInPlace(next.player);
+  return next;
+}
+
+/**
+ * Triggers the player's primary weapon Attack (0.16s active swing commitment).
+ * Rejected while holding Guard or staggered by Guard Crush.
+ */
+export function triggerPlayerAttack(
+  state: CombatState,
+  rng: RngFn = Math.random,
+): CombatStepResult {
+  if (
+    state.status !== 'fighting' ||
+    state.player.attackCooldownRemainingSec > TIME_EPSILON ||
+    state.player.defendHeld ||
+    state.player.guardCrushRemainingSec > TIME_EPSILON
+  ) {
+    return { state, events: [] };
+  }
+
+  const next = cloneCombatState(state);
+  const events: CombatEvent[] = [];
+  executePrimaryAttackInPlace(next, rng, events);
+  return { state: next, events };
+}
+
+/**
  * Fires the player's Special heavy strike when `specialCharge >= 100` and an
- * enemy is in melee range. Deals ~2.2x ATK and staggers the enemy.
+ * enemy is in melee range. Sets `0.24s` swing commitment, applies `1.5x` Punish
+ * damage when active, and staggers the enemy.
  */
 export function triggerPlayerSpecial(
   state: CombatState,
@@ -736,6 +1328,8 @@ export function triggerPlayerSpecial(
   if (
     state.status !== 'fighting' ||
     state.player.specialCharge < MAX_CHARGE ||
+    state.player.defendHeld ||
+    state.player.guardCrushRemainingSec > TIME_EPSILON ||
     !state.enemy ||
     state.enemy.distance > TIME_EPSILON
   ) {
@@ -751,10 +1345,20 @@ export function triggerPlayerSpecial(
     next.player.attackCooldownRemainingSec,
     next.loadout.attackCooldownSec,
   );
+  next.player.attackCommitRemainingSec = Math.max(
+    next.player.attackCommitRemainingSec,
+    SPECIAL_ATTACK_COMMIT_SEC,
+  );
 
   const isCrit = rng() < next.loadout.critChance;
-  const baseDamage = Math.round(next.loadout.totalAttackDamage * SPECIAL_DAMAGE_MULTIPLIER);
-  const damage = isCrit ? Math.round(baseDamage * CRIT_DAMAGE_MULTIPLIER) : baseDamage;
+  const isPunish = next.player.punishWindowRemainingSec > TIME_EPSILON;
+  let damage = Math.round(next.loadout.totalAttackDamage * SPECIAL_DAMAGE_MULTIPLIER);
+  if (isCrit) {
+    damage = Math.round(damage * CRIT_DAMAGE_MULTIPLIER);
+  }
+  if (isPunish) {
+    damage = Math.round(damage * next.loadout.punishDamageMultiplier);
+  }
 
   events.push({
     type: 'player_attack',
@@ -762,17 +1366,21 @@ export function triggerPlayerSpecial(
     hit: true,
     damage,
     crit: isCrit,
+    ...(isPunish ? { isPunish: true } : {}),
     weaponArchetype: next.loadout.weaponArchetype,
   });
 
   const targetId = next.enemy!.instanceId;
-  damageEnemyInPlace(next, events, damage, isCrit, 'special');
+  damageEnemyInPlace(next, events, damage, isCrit, 'special', isPunish);
 
-  // Stagger surviving enemy (interrupts telegraph or delays idle/recover)
+  // Stagger surviving enemy (interrupts telegraph/feint or delays idle/recover)
   if (next.enemy && next.enemy.instanceId === targetId) {
     next.enemy.phase = 'staggered';
     next.enemy.phaseElapsedSec = 0;
     next.enemy.phaseDurationSec = SPECIAL_STAGGER_SEC;
+    next.enemy.activeMove = null;
+    next.enemy.feintRemainingSec = 0;
+    next.enemy.feintTriggered = false;
   }
 
   return { state: next, events };
@@ -789,6 +1397,8 @@ export function triggerPlayerUltimate(
   if (
     state.status !== 'fighting' ||
     state.player.ultimateCharge < MAX_CHARGE ||
+    state.player.defendHeld ||
+    state.player.guardCrushRemainingSec > TIME_EPSILON ||
     !state.enemy ||
     state.enemy.distance > TIME_EPSILON
   ) {
@@ -803,14 +1413,24 @@ export function triggerPlayerUltimate(
     next.player.attackCooldownRemainingSec,
     next.loadout.attackCooldownSec,
   );
+  next.player.attackCommitRemainingSec = Math.max(
+    next.player.attackCommitRemainingSec,
+    SPECIAL_ATTACK_COMMIT_SEC,
+  );
 
   // Grant protective barrier on Ultimate activation
   const shieldGain = Math.max(10, Math.round(next.loadout.maxHp * ULTIMATE_SHIELD_HP_RATIO));
   next.player.shield += shieldGain;
 
   const isCrit = rng() < next.loadout.critChance;
-  const baseDamage = Math.round(next.loadout.totalAttackDamage * ULTIMATE_DAMAGE_MULTIPLIER);
-  const damage = isCrit ? Math.round(baseDamage * CRIT_DAMAGE_MULTIPLIER) : baseDamage;
+  const isPunish = next.player.punishWindowRemainingSec > TIME_EPSILON;
+  let damage = Math.round(next.loadout.totalAttackDamage * ULTIMATE_DAMAGE_MULTIPLIER);
+  if (isCrit) {
+    damage = Math.round(damage * CRIT_DAMAGE_MULTIPLIER);
+  }
+  if (isPunish) {
+    damage = Math.round(damage * next.loadout.punishDamageMultiplier);
+  }
 
   events.push({
     type: 'player_attack',
@@ -818,17 +1438,21 @@ export function triggerPlayerUltimate(
     hit: true,
     damage,
     crit: isCrit,
+    ...(isPunish ? { isPunish: true } : {}),
     weaponArchetype: next.loadout.weaponArchetype,
   });
 
   const targetId = next.enemy!.instanceId;
-  damageEnemyInPlace(next, events, damage, isCrit, 'ultimate');
+  damageEnemyInPlace(next, events, damage, isCrit, 'ultimate', isPunish);
 
-  // Full telegraph interrupt + heavy stagger on surviving enemy
+  // Full telegraph/feint interrupt + heavy stagger on surviving enemy
   if (next.enemy && next.enemy.instanceId === targetId) {
     next.enemy.phase = 'staggered';
     next.enemy.phaseElapsedSec = 0;
     next.enemy.phaseDurationSec = ULTIMATE_STAGGER_SEC;
+    next.enemy.activeMove = null;
+    next.enemy.feintRemainingSec = 0;
+    next.enemy.feintTriggered = false;
   }
 
   return { state: next, events };

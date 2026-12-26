@@ -36,10 +36,11 @@ export interface ItemStats {
   maxHp?: number;
   critChance?: number;
   blockWindow?: number;
+  dodgeWindow?: number;
   attackSpeed?: number;
 }
 
-export type BonusAffixType = 'critChance' | 'bonusDamage' | 'blockWindow';
+export type BonusAffixType = 'critChance' | 'bonusDamage' | 'blockWindow' | 'dodgeWindow';
 
 export interface BonusAffix {
   type: BonusAffixType;
@@ -177,6 +178,8 @@ export type CompanionAction =
 
 export interface CompanionTickOptions {
   enemyTelegraph?: boolean;
+  /** When false, attack companions hold ready at 0s cooldown until an enemy is in range. */
+  allowAttack?: boolean;
   /** Optional override for maximum clamped delta step (defaults to MAX_COMPANION_TICK_DT_SEC). */
   maxDeltaSec?: number;
 }
@@ -196,6 +199,12 @@ export interface CombatSnapshot {
 
 export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'unarmed';
 
+export interface SynergyLink {
+  sourceId: string;
+  targetId: string;
+  label: string;
+}
+
 export interface PlayerCombatStats {
   attackDamage: number;
   bonusDamage: number;
@@ -205,17 +214,76 @@ export interface PlayerCombatStats {
   armorMitigation: number;
   critChance: number;
   blockWindowBonusSec: number;
+  dodgeWindowBonusSec: number;
+  punishDamageMultiplier: number;
   defendWindowSec: number;
   attackCooldownSec: number;
   weaponArchetype: WeaponVisualArchetype;
   weaponRarity: Rarity | null;
+  activeSynergies: readonly SynergyLink[];
 }
 
-export type DefenseType = 'block' | 'dodge';
+export type DefenseType = 'block_only' | 'dodge_only';
 
-export type EnemyArchetype = 'bandit' | 'boar' | 'brute';
+export type EnemyArchetype =
+  | 'bandit'
+  | 'boar'
+  | 'brute'
+  | 'shieldbearer'
+  | 'stalker'
+  | 'warlord_boss'
+  | 'behemoth_boss'
+  | 'warden_boss';
+
+export type BiomeId = 'twilight_road' | 'ashen_wastes' | 'iron_citadel';
+
+export interface BiomePalette {
+  skyTop: string;
+  skyMid: string;
+  skyBottom: string;
+  mountainColor: string;
+  groundTop: string;
+  groundBottom: string;
+  roadColor: string;
+  roadEdgeColor: string;
+  laneColor: string;
+  accentColor: string;
+}
+
+export interface BiomeDefinition {
+  id: BiomeId;
+  name: string;
+  subtitle: string;
+  wavesPerRun: number;
+  standardEnemyIds: readonly string[];
+  bossId: string;
+  hpMultiplier: number;
+  damageMultiplier: number;
+  unlockRequiresBiomeId?: BiomeId;
+  palette: BiomePalette;
+}
 
 export type EnemyPhase = 'approaching' | 'idle' | 'telegraph' | 'recover' | 'staggered';
+
+export interface EnemyMove {
+  id: string;
+  name: string;
+  defenseType: DefenseType;
+  /** Active telegraph wind-up duration in seconds (excluding optional feint pause). */
+  telegraphSec: number;
+  /** Multiplier applied to the enemy's base `attackDamage`. */
+  damageMultiplier: number;
+  /** Post-strike recovery opening before the next idle/telegraph. */
+  recoverySec: number;
+  /** Optional brief mid-telegraph hesitation pause in seconds. */
+  feintPauseSec?: number;
+  /** Normalized `0..1` telegraph progress at which the feint pause triggers. */
+  feintAtProgress?: number;
+  /** Positive selection weight for deterministic random selection. */
+  weight: number;
+  /** When true, this signature move only enters the Boss move pool in Enraged Phase 2. */
+  enragedOnly?: boolean;
+}
 
 export interface EnemyDefinition {
   id: string;
@@ -223,13 +291,20 @@ export interface EnemyDefinition {
   archetype: EnemyArchetype;
   maxHp: number;
   attackDamage: number;
-  /** Road approach speed in normalized distance units per second (`1.0` -> `0.0`). */
-  approachSpeed: number;
-  idleSec: number;
-  telegraphSec: number;
-  recoverSec: number;
-  /** Ordered sequence of attack defense types repeated during combat. */
-  attackPattern: readonly DefenseType[];
+  /** Target time in seconds to travel from `distance = 1.0` to `0.0`. */
+  approachDurationSec: number;
+  /** Short arrival delay before the opening move telegraph starts. */
+  firstIdleSec: number;
+  /** Short pause between subsequent moves. */
+  betweenMoveIdleSec: number;
+  /** Optional guaranteed first move ID on arrival. */
+  openerMoveId?: string;
+  /** Arrives with an Armor Poise layer reducing normal Attack damage by 40% until cracked. */
+  isArmored?: boolean;
+  /** Marks a Wave 5 Road Boss (no 25s cutoff; Phase 2 Enrage at 50% HP). */
+  isBoss?: boolean;
+  /** Structured weighted moveset for this enemy. */
+  moves: readonly EnemyMove[];
 }
 
 export interface ActiveEnemy {
@@ -240,11 +315,14 @@ export interface ActiveEnemy {
   hp: number;
   maxHp: number;
   attackDamage: number;
-  approachSpeed: number;
-  idleSec: number;
-  telegraphSec: number;
-  recoverSec: number;
-  attackPattern: readonly DefenseType[];
+  approachDurationSec: number;
+  firstIdleSec: number;
+  betweenMoveIdleSec: number;
+  openerMoveId?: string;
+  isBoss: boolean;
+  isEnraged: boolean;
+  armorIntact: boolean;
+  moves: readonly EnemyMove[];
   /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
   distance: number;
   phase: EnemyPhase;
@@ -252,28 +330,51 @@ export interface ActiveEnemy {
   phaseDurationSec: number;
   attackIndex: number;
   currentDefenseType: DefenseType;
+  /** Currently executing move during `telegraph` / `recover`, or null outside a move. */
+  activeMove: EnemyMove | null;
+  /** Remaining mid-telegraph feint pause duration in seconds (`0` when not feinting). */
+  feintRemainingSec: number;
+  /** True once the active move's feint pause has already triggered. */
+  feintTriggered: boolean;
+  /** Most recently selected move ID for deterministic anti-repeat tracking. */
+  lastMoveId: string | null;
+  /** Consecutive times `lastMoveId` was chosen. */
+  consecutiveSameMoveCount: number;
 }
 
-export type CombatStatus = 'fighting' | 'wave_clear' | 'defeated';
+export type CombatStatus = 'fighting' | 'wave_outro' | 'wave_clear' | 'run_victory' | 'defeated';
 
 export interface PlayerCombatRuntime {
   hp: number;
   maxHp: number;
   shield: number;
   attackCooldownRemainingSec: number;
-  defendActiveRemainingSec: number;
-  defendElapsedSec: number;
+  attackCommitRemainingSec: number;
+  attackHeld: boolean;
+  defendHeld: boolean;
+  defendHoldElapsedSec: number;
+  defendDefendedThisHold: boolean;
   defendCooldownRemainingSec: number;
+  guardCrushRemainingSec: number;
+  punishWindowRemainingSec: number;
   companionBlockWindowBonusSec: number;
   companionBlockBuffRemainingSec: number;
   specialCharge: number;
   ultimateCharge: number;
 }
 
+export type PlayerCombatState = PlayerCombatRuntime;
+
 export interface CombatState {
   waveNumber: number;
   waveElapsedSec: number;
   waveDurationSec: number;
+  /** True on Wave 5 Boss encounters (no 25s cutoff; victory triggers `run_victory`). */
+  isBossWave: boolean;
+  /** Remaining duration of the post-wave outro beat before transitioning to `wave_clear` / `run_victory`. */
+  outroRemainingSec: number;
+  /** Short post-kill gap before the next enemy steps onto the road. */
+  respawnDelayRemainingSec: number;
   /** True once wave timer hits 25s; halts new spawns until the active enemy is defeated. */
   isOvertime: boolean;
   status: CombatStatus;
@@ -294,13 +395,18 @@ export type CombatEvent =
       hit: boolean;
       damage: number;
       crit: boolean;
+      isPunish?: boolean;
       weaponArchetype: WeaponVisualArchetype;
+    }
+  | {
+      type: 'player_defend_start';
     }
   | {
       type: 'enemy_damaged';
       enemyInstanceId: string;
       damage: number;
       crit: boolean;
+      isPunish?: boolean;
       source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion';
       remainingHp: number;
     }
@@ -311,11 +417,19 @@ export type CombatEvent =
       damageTaken: number;
       mitigatedDamage: number;
       counterDamage: number;
+      punishWindowSec?: number;
     }
   | {
       type: 'player_dodged';
       perfect: boolean;
       evadedDamage: number;
+    }
+  | {
+      type: 'guard_crushed';
+      damage: number;
+      shieldAbsorbed: number;
+      hpDamage: number;
+      moveName: string;
     }
   | {
       type: 'player_hit';
@@ -328,8 +442,22 @@ export type CombatEvent =
       type: 'enemy_telegraph_start';
       enemyInstanceId: string;
       enemyName: string;
+      moveId: string;
+      moveName: string;
       defenseType: DefenseType;
+      telegraphSec: number;
       durationSec: number;
+    }
+  | {
+      type: 'armor_cracked';
+      enemyInstanceId: string;
+      enemyName: string;
+      by: 'parry' | 'special' | 'ultimate';
+    }
+  | {
+      type: 'boss_enraged';
+      enemyInstanceId: string;
+      enemyName: string;
     }
   | {
       type: 'enemy_defeated';
@@ -342,7 +470,18 @@ export type CombatEvent =
       action: CompanionAction;
     }
   | {
+      type: 'wave_outro_start';
+      waveNumber: number;
+      enemiesDefeated: number;
+      durationSec: number;
+    }
+  | {
       type: 'wave_clear';
+      waveNumber: number;
+      enemiesDefeated: number;
+    }
+  | {
+      type: 'run_victory';
       waveNumber: number;
       enemiesDefeated: number;
     }
@@ -354,4 +493,87 @@ export type CombatEvent =
 export interface CombatStepResult {
   state: CombatState;
   events: CombatEvent[];
+}
+
+export interface WaveRewardRarityOdds {
+  readonly common: number;
+  readonly uncommon: number;
+  readonly rare: number;
+  readonly epic: number;
+  readonly legendary: number;
+}
+
+export interface WaveRewardOptions {
+  idPrefix?: string;
+  /** Extra bonus items granted by Camp upgrades or Boss kills. */
+  bonusItemCount?: number;
+  /** Guarantees at least one Rare or Epic drop (used for Wave 5 Boss victories). */
+  guaranteedMinRarity?: 'rare' | 'epic';
+  /** Additive rarity weight shift for Ascension levels. */
+  rarityBoost?: number;
+}
+
+export interface WaveRewardBundle {
+  waveNumber: number;
+  items: ItemInstance[];
+  companionBoxCount: number;
+}
+
+export type CampUpgradeId =
+  | 'starting_scrap'
+  | 'extra_loot_choice'
+  | 'companion_capacity'
+  | 'forge_discount';
+
+export interface CampUpgradeDefinition {
+  id: CampUpgradeId;
+  name: string;
+  description: string;
+  maxLevel: number;
+  costsByLevel: readonly number[];
+  effectLabels: readonly string[];
+}
+
+export interface CampBonuses {
+  startingScrap: number;
+  extraLootChoice: number;
+  maxCompanions: number;
+  forgeDiscountRatio: number;
+}
+
+export interface AscensionModifiers {
+  level: number;
+  enemyHpMultiplier: number;
+  enemyDamageMultiplier: number;
+  rarityBoost: number;
+  scrapRewardMultiplier: number;
+}
+
+export interface LifetimeStats {
+  runsCompleted: number;
+  totalKills: number;
+  perfectParries: number;
+  perfectDodges: number;
+  legendariesForged: number;
+}
+
+export interface MetaProfile {
+  version: number;
+  ascensionKeys: number;
+  unlockedBiomeIds: BiomeId[];
+  highestAscensionByBiome: Record<BiomeId, number>;
+  campUpgrades: Record<CampUpgradeId, number>;
+  hasSeenTutorial: boolean;
+  lifetimeStats: LifetimeStats;
+}
+
+export interface RunSummaryStats {
+  wavesCleared: number;
+  enemiesDefeated: number;
+  perfectParries: number;
+  perfectDodges: number;
+  guardCrushes: number;
+  highestRarity: Rarity;
+  ascensionKeysEarned: number;
+  legendariesForged: number;
 }
