@@ -41,6 +41,8 @@ export interface UserSettings {
   hapticsEnabled: boolean;
   sfxVolume: number;
   muted: boolean;
+  bgmVolume: number;
+  bgmMuted: boolean;
   uiTheme: UiThemeId;
   keybinds: KeybindMap;
 }
@@ -164,6 +166,8 @@ export function createDefaultUserSettings(): UserSettings {
     hapticsEnabled: true,
     sfxVolume: 0.7,
     muted: false,
+    bgmVolume: 0.45,
+    bgmMuted: false,
     uiTheme: 'twilight_slate',
     keybinds: { ...DEFAULT_KEYBINDS },
   };
@@ -556,6 +560,8 @@ export function parseUserSettings(raw: unknown): UserSettings | null {
       typeof raw.hapticsEnabled === 'boolean' ? raw.hapticsEnabled : defaults.hapticsEnabled,
     sfxVolume: clampUnitNumber(raw.sfxVolume, defaults.sfxVolume),
     muted: typeof raw.muted === 'boolean' ? raw.muted : defaults.muted,
+    bgmVolume: clampUnitNumber(raw.bgmVolume, defaults.bgmVolume),
+    bgmMuted: typeof raw.bgmMuted === 'boolean' ? raw.bgmMuted : defaults.bgmMuted,
     uiTheme:
       typeof raw.uiTheme === 'string' && VALID_UI_THEMES.has(raw.uiTheme as UiThemeId)
         ? (raw.uiTheme as UiThemeId)

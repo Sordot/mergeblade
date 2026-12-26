@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { spriteAtlas } from '../assets/sprites';
-import { canItemsSynergize, rotateShapeByDegrees, type PlacedItem, type Rarity } from '../engine';
+import {
+  canItemsSynergize,
+  canMergeItems,
+  rotateShapeByDegrees,
+  type PlacedItem,
+  type Rarity,
+} from '../engine';
 import { useGameStore, type MergeEffectEvent } from '../store/gameStore';
 import {
   getArchetypeShortCode,
@@ -65,9 +71,16 @@ export function BackpackGrid({
   const selectItem = useGameStore((state) => state.selectItem);
   const lastMergeEffect = useGameStore((state) => state.lastMergeEffect);
   const clearLastMergeEffect = useGameStore((state) => state.clearLastMergeEffect);
+  const lastPlacedEffect = useGameStore((state) => state.lastPlacedEffect);
+  const clearLastPlacedEffect = useGameStore((state) => state.clearLastPlacedEffect);
+  const lastRotatedEffect = useGameStore((state) => state.lastRotatedEffect);
+  const lastInvalidShake = useGameStore((state) => state.lastInvalidShake);
   const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
 
   const [activeMergeFx, setActiveMergeFx] = useState<MergeEffectEvent | null>(null);
+  const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
+  const [spinningGridId, setSpinningGridId] = useState<string | null>(null);
+  const [shakingGridId, setShakingGridId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!lastMergeEffect) return;
@@ -80,6 +93,50 @@ export function BackpackGrid({
     return () => window.clearTimeout(timer);
   }, [lastMergeEffect, reducedMotion, clearLastMergeEffect]);
 
+  useEffect(() => {
+    if (!lastPlacedEffect) return;
+    if (reducedMotion) {
+      clearLastPlacedEffect();
+      return;
+    }
+    setSettlingIds(new Set(lastPlacedEffect.instanceIds));
+    const timer = window.setTimeout(() => {
+      setSettlingIds(new Set());
+      clearLastPlacedEffect();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [lastPlacedEffect, reducedMotion, clearLastPlacedEffect]);
+
+  useEffect(() => {
+    if (!lastRotatedEffect || lastRotatedEffect.source !== 'grid' || reducedMotion) return;
+    setSpinningGridId(null);
+    const raf = window.requestAnimationFrame(() => {
+      setSpinningGridId(lastRotatedEffect.instanceId);
+    });
+    const timer = window.setTimeout(() => {
+      setSpinningGridId(null);
+    }, 130);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [lastRotatedEffect, reducedMotion]);
+
+  useEffect(() => {
+    if (!lastInvalidShake || lastInvalidShake.source !== 'grid' || reducedMotion) return;
+    setShakingGridId(null);
+    const raf = window.requestAnimationFrame(() => {
+      setShakingGridId(lastInvalidShake.instanceId);
+    });
+    const timer = window.setTimeout(() => {
+      setShakingGridId(null);
+    }, 200);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [lastInvalidShake, reducedMotion]);
+
   // Resolve currently focused item (hovered item takes precedence when not dragging, else selected item)
   const focusedItem = useMemo(() => {
     if (dragSession?.isDragging) return dragSession.item;
@@ -91,11 +148,12 @@ export function BackpackGrid({
     return null;
   }, [dragSession, hoveredItem, selectedItem, grid.items, lootTray]);
 
-  // Track synergy link counts per item, focused item's active partners, and compatible drop hints
-  const { synergyCountById, focusedPartnerIds, compatibleHintIds } = useMemo(() => {
+  // Track synergy link counts per item, focused item's active partners, compatible hints, and Merge-Twin beacons
+  const { synergyCountById, focusedPartnerIds, compatibleHintIds, mergeTwinIds } = useMemo(() => {
     const countMap = new Map<string, number>();
     const partners = new Set<string>();
     const compatible = new Set<string>();
+    const mergeTwins = new Set<string>();
     const focusedGridId =
       focusedItem && grid.items[focusedItem.instanceId] ? focusedItem.instanceId : null;
 
@@ -111,6 +169,10 @@ export function BackpackGrid({
     if (focusedItem) {
       for (const placed of Object.values(grid.items)) {
         if (placed.instanceId === focusedItem.instanceId) continue;
+        if (canMergeItems(focusedItem, placed)) {
+          mergeTwins.add(placed.instanceId);
+          continue;
+        }
         if (partners.has(placed.instanceId)) continue;
         if (canItemsSynergize(focusedItem, placed)) {
           compatible.add(placed.instanceId);
@@ -122,6 +184,7 @@ export function BackpackGrid({
       synergyCountById: countMap,
       focusedPartnerIds: partners,
       compatibleHintIds: compatible,
+      mergeTwinIds: mergeTwins,
     };
   }, [activeSynergies, focusedItem, grid.items]);
 
@@ -294,14 +357,22 @@ export function BackpackGrid({
               const synergyCount = occupantId !== null ? (synergyCountById.get(occupantId) ?? 0) : 0;
               const isSynergyActive = synergyCount > 0;
               const isSynergyPartner = occupantId !== null && focusedPartnerIds.has(occupantId);
+              const isMergeTwin = occupantId !== null && mergeTwinIds.has(occupantId);
               const isCompatibleHint =
                 !dragSession?.isDragging &&
+                !isMergeTwin &&
                 occupantId !== null &&
                 compatibleHintIds.has(occupantId);
               const isPreviewSynergyPartner =
                 occupantId !== null && previewPartnerIds.has(occupantId);
               const isSwapTarget = occupantId !== null && swapDisplacedId === occupantId;
               const isDragSource = occupantId !== null && draggingGridId === occupantId;
+              const isSettling =
+                !reducedMotion && occupantId !== null && settlingIds.has(occupantId);
+              const isSpinning90 =
+                !reducedMotion && occupantId !== null && spinningGridId === occupantId;
+              const isInvalidShaking =
+                !reducedMotion && occupantId !== null && shakingGridId === occupantId;
               const isMergePopping =
                 !reducedMotion &&
                 occupantId !== null &&
@@ -343,10 +414,14 @@ export function BackpackGrid({
                         isSelected ? 'grid-item-cell--selected' : '',
                         isSynergyActive ? 'grid-item-cell--synergy-active' : '',
                         isSynergyPartner ? 'grid-item-cell--synergy-partner' : '',
+                        isMergeTwin ? 'grid-item-cell--merge-twin' : '',
                         isCompatibleHint ? 'grid-item-cell--compatible-hint' : '',
                         isPreviewSynergyPartner ? 'grid-item-cell--synergy-preview' : '',
                         isSwapTarget ? 'grid-item-cell--swap-target' : '',
                         isDragSource ? 'grid-item-cell--dragging-source' : '',
+                        isSettling ? 'grid-item-cell--settle-thump' : '',
+                        isSpinning90 ? 'grid-item-cell--spin-90' : '',
+                        isInvalidShaking ? 'grid-item-cell--invalid-shake' : '',
                         isMergePopping ? 'grid-item-cell--merge-pop' : '',
                       ]
                         .filter(Boolean)
@@ -357,11 +432,18 @@ export function BackpackGrid({
                       onPointerCancel={onPointerCancel}
                       onPointerEnter={(event) => {
                         if (event.pointerType === 'mouse') {
+                          const rect = event.currentTarget.getBoundingClientRect();
                           onHoverItem({
                             source: 'grid',
                             item: placedItem,
                             x: event.clientX,
                             y: event.clientY,
+                            anchorRect: {
+                              left: rect.left,
+                              right: rect.right,
+                              top: rect.top,
+                              bottom: rect.bottom,
+                            },
                           });
                         }
                       }}
@@ -381,6 +463,11 @@ export function BackpackGrid({
                               aria-label={`${synergyCount} active adjacency ${synergyCount === 1 ? 'synergy' : 'synergies'}`}
                             >
                               {synergyCount > 1 ? `⚡${synergyCount}` : '⚡'}
+                            </span>
+                          )}
+                          {isMergeTwin && (
+                            <span className="item-merge-twin-badge" aria-label="Mergeable twin">
+                              ✦ MERGE
                             </span>
                           )}
                           {isSwapTarget && (

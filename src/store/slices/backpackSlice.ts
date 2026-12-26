@@ -376,9 +376,14 @@ export function createBackpackSlice(
         lootTray: nextTray,
         trayRotations: nextTrayRotations,
         selectedItem: nextSelection,
+        lastPlacedEffect: {
+          id: `place_${instanceId}_${Date.now()}`,
+          instanceIds: [instanceId],
+          timestamp: Date.now(),
+        },
         ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
       });
-      sfx.playGridSnap();
+      sfx.playSocketSettle();
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -472,9 +477,14 @@ export function createBackpackSlice(
       set({
         ...synced,
         ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
+        lastPlacedEffect: {
+          id: `move_${instanceId}_${Date.now()}`,
+          instanceIds: [instanceId],
+          timestamp: Date.now(),
+        },
         ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
       });
-      sfx.playGridSnap();
+      sfx.playSocketSettle();
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -504,9 +514,14 @@ export function createBackpackSlice(
       set({
         ...synced,
         ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
+        lastPlacedEffect: {
+          id: `swap_${sourceId}_${Date.now()}`,
+          instanceIds: [sourceId, result.displacedId],
+          timestamp: Date.now(),
+        },
         toastMessage: featCheck.featToast ?? `Swapped ${sourceName} ⇄ ${displacedName}`,
       });
-      sfx.playGridSnap();
+      sfx.playSocketSettle();
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -588,14 +603,28 @@ export function createBackpackSlice(
 
         const nextRotation = nextClockwiseRotation(item.rotation);
         if (!canMoveItem(state.grid, item.instanceId, item.row, item.col, nextRotation)) {
+          sfx.playInvalidDrop();
           set({
+            lastInvalidShake: {
+              source: 'grid',
+              instanceId: item.instanceId,
+              seq: (state.lastInvalidShake?.seq ?? 0) + 1,
+            },
             toastMessage: `Cannot rotate ${item.name} in place — space blocked.`,
           });
           return false;
         }
 
         const nextGrid = moveItem(state.grid, item.instanceId, item.row, item.col, nextRotation);
-        set(deriveAndSyncCombat(nextGrid, state.companions, state.combat));
+        sfx.playGridSnap();
+        set({
+          ...deriveAndSyncCombat(nextGrid, state.companions, state.combat),
+          lastRotatedEffect: {
+            source: 'grid',
+            instanceId: item.instanceId,
+            seq: (state.lastRotatedEffect?.seq ?? 0) + 1,
+          },
+        });
         return true;
       }
 
@@ -608,10 +637,16 @@ export function createBackpackSlice(
 
       const currentRotation = state.trayRotations[trayItem.instanceId] ?? 0;
       const nextRotation = nextClockwiseRotation(currentRotation);
+      sfx.playGridSnap();
       set({
         trayRotations: {
           ...state.trayRotations,
           [trayItem.instanceId]: nextRotation,
+        },
+        lastRotatedEffect: {
+          source: 'tray',
+          instanceId: trayItem.instanceId,
+          seq: (state.lastRotatedEffect?.seq ?? 0) + 1,
         },
       });
       return true;
@@ -645,8 +680,14 @@ export function createBackpackSlice(
         lootTray: nextTray,
         trayRotations: nextTrayRotations,
         selectedItem: nextSelection,
+        lastPlacedEffect: {
+          id: `autofit_${instanceId}_${Date.now()}`,
+          instanceIds: [instanceId],
+          timestamp: Date.now(),
+        },
         toastMessage: `Auto-fitted ${item.name} into backpack.`,
       });
+      sfx.playSocketSettle();
       return true;
     },
 
@@ -786,6 +827,7 @@ export function createBackpackSlice(
         nextIdSeq: state.nextIdSeq + 1,
         toastMessage: `Forged ${capitalize(res.item.rarity)} ${res.item.name} (-${res.cost} Scrap)`,
       });
+      sfx.playAnvilStrike();
       sfx.playMergeChime(res.item.rarity);
       vibrateLight();
       persistBetweenWavesIfClear(get, set);

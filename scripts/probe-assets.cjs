@@ -80,6 +80,60 @@ async function main() {
   const greatswordIconSize = readPngSize(path.join(assetsDir, 'items', 'greatsword.png'));
   const arcaneStaffIconSize = readPngSize(path.join(assetsDir, 'items', 'arcane_staff.png'));
 
+  // Enforce 12-frame 768x64 PNG + 7-tag JSON contract across all 15 enemies & Road Bosses
+  const REQUIRED_ENEMY_TAGS = [
+    'idle',
+    'approach',
+    'telegraph',
+    'strike',
+    'stagger',
+    'hit',
+    'death',
+  ];
+  const enemiesDir = path.join(assetsDir, 'enemies');
+  const enemyPngFiles = fs
+    .readdirSync(enemiesDir)
+    .filter((f) => f.endsWith('.png'))
+    .sort();
+  const enemySheetChecks = [];
+  const enemyContractFailures = [];
+
+  if (enemyPngFiles.length !== 15) {
+    enemyContractFailures.push(`Expected 15 enemy PNGs, found ${enemyPngFiles.length}`);
+  }
+
+  for (const pngFile of enemyPngFiles) {
+    const base = pngFile.replace(/\.png$/, '');
+    const pngPath = path.join(enemiesDir, pngFile);
+    const jsonPath = path.join(enemiesDir, `${base}.json`);
+    const size = readPngSize(pngPath);
+    if (size.width !== 768 || size.height !== 64) {
+      enemyContractFailures.push(`${pngFile}: expected 768x64, got ${size.width}x${size.height}`);
+    }
+    if (!fs.existsSync(jsonPath)) {
+      enemyContractFailures.push(`${base}.json missing`);
+      continue;
+    }
+    const json = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    const frameCount = Array.isArray(json.frames) ? json.frames.length : 0;
+    const tagNames = Array.isArray(json.meta?.frameTags)
+      ? json.meta.frameTags.map((t) => t.name)
+      : [];
+    const missingTags = REQUIRED_ENEMY_TAGS.filter((t) => !tagNames.includes(t));
+    if (frameCount !== 12 || missingTags.length > 0) {
+      enemyContractFailures.push(
+        `${base}.json: frames=${frameCount} (expected 12), missingTags=[${missingTags.join(',')}]`,
+      );
+    }
+    enemySheetChecks.push({
+      id: base,
+      width: size.width,
+      height: size.height,
+      frames: frameCount,
+      tags: tagNames.length,
+    });
+  }
+
   const child = spawn(
     process.execPath,
     [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
@@ -114,12 +168,19 @@ async function main() {
           arcaneStaffWeaponPng: arcaneStaffWeaponSize,
           greatswordIconPng: greatswordIconSize,
           arcaneStaffIconPng: arcaneStaffIconSize,
+          enemySheetsVerified768x64: enemySheetChecks.length,
+          enemyContractFailures,
         },
         null,
         2,
       ),
     );
-    if (failed.length > 0 || missingFromSw.length > 0 || extraInSw.length > 0) {
+    if (
+      failed.length > 0 ||
+      missingFromSw.length > 0 ||
+      extraInSw.length > 0 ||
+      enemyContractFailures.length > 0
+    ) {
       process.exitCode = 1;
     }
   } finally {

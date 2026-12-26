@@ -1,6 +1,16 @@
-import { spriteAtlas, type EnemySpriteTag } from '../../assets/sprites';
+import {
+  spriteAtlas,
+  type EnemySpriteTag,
+  type SpriteTagRange,
+} from '../../assets/sprites';
 import type { ActiveEnemy } from '../../engine';
-import { getEnemyScreenAnchor, getRefScale, TIMING_TUNING } from './constants';
+import {
+  getEnemyScreenAnchor,
+  getFeelConfig,
+  getRefScale,
+  TELEGRAPH_TUNING,
+  TIMING_TUNING,
+} from './constants';
 import { drawEnemyStatusMicroParticles } from './particles';
 import type { DyingEnemyVfx, EnemyGhostHpState } from './types';
 
@@ -8,11 +18,150 @@ export interface DrawEnemyParams {
   enemy: ActiveEnemy;
   bobClock: number;
   enemyFlashRemainingSec: number;
+  enemyHitAnimRemainingSec: number;
+  enemyStrikeAnimRemainingSec: number;
+  enemyStaggerAnimRemainingSec: number;
+  blockWindowBonusSec: number;
+  dodgeWindowBonusSec: number;
   ghostHp: EnemyGhostHpState;
   isPunishActive: boolean;
   punishMultiplier: number;
   reducedMotion: boolean;
   highContrast: boolean;
+}
+
+export interface EnemyAnimSelectionInput {
+  enemy: Pick<
+    ActiveEnemy,
+    | 'distance'
+    | 'phase'
+    | 'phaseElapsedSec'
+    | 'phaseDurationSec'
+    | 'feintRemainingSec'
+    | 'counterStanceRemainingSec'
+    | 'approachDurationSec'
+    | 'currentDefenseType'
+  >;
+  tags: Readonly<Record<EnemySpriteTag, SpriteTagRange>>;
+  bobClock: number;
+  enemyHitAnimRemainingSec: number;
+  enemyStrikeAnimRemainingSec: number;
+  enemyStaggerAnimRemainingSec: number;
+  isPunishActive: boolean;
+  sweetSpotSec: number;
+}
+
+/**
+ * Pure, deterministic 12-frame / 7-tag state machine mapping live combat state and
+ * hitstop-synced renderer timers to the exact sprite tag and frame index.
+ */
+export function selectEnemySpriteFrame(input: EnemyAnimSelectionInput): {
+  tag: EnemySpriteTag;
+  frameIndex: number;
+} {
+  const {
+    enemy,
+    tags,
+    bobClock,
+    enemyHitAnimRemainingSec,
+    enemyStrikeAnimRemainingSec,
+    enemyStaggerAnimRemainingSec,
+    isPunishActive,
+    sweetSpotSec,
+  } = input;
+
+  if (enemyHitAnimRemainingSec > 0) {
+    return { tag: 'hit', frameIndex: tags.hit.from };
+  }
+
+  if (enemyStrikeAnimRemainingSec > 0) {
+    const sTag = tags.strike;
+    const frameIndex =
+      enemyStrikeAnimRemainingSec > TIMING_TUNING.enemyStrikeFollowSplitSec
+        ? sTag.from
+        : sTag.to;
+    return { tag: 'strike', frameIndex };
+  }
+
+  if (enemy.counterStanceRemainingSec > 0) {
+    return { tag: 'telegraph', frameIndex: tags.telegraph.from };
+  }
+
+  const inStaggerState =
+    enemy.phase === 'staggered' ||
+    enemyStaggerAnimRemainingSec > 0 ||
+    (isPunishActive && (enemy.phase === 'recover' || enemy.phase === 'idle'));
+  if (inStaggerState) {
+    return { tag: 'stagger', frameIndex: tags.stagger.from };
+  }
+
+  if (enemy.phase === 'telegraph') {
+    const tTag = tags.telegraph;
+    const midFrame = Math.min(tTag.to, tTag.from + 1);
+    const duration = Math.max(0.01, enemy.phaseDurationSec);
+    const progress = enemy.phaseElapsedSec / duration;
+    const remainingSec = Math.max(0, duration - enemy.phaseElapsedSec);
+
+    if (enemy.feintRemainingSec > 0) {
+      return { tag: 'telegraph', frameIndex: midFrame };
+    }
+    if (progress >= 0.78 || remainingSec <= sweetSpotSec) {
+      return { tag: 'telegraph', frameIndex: tTag.to };
+    }
+    if (progress < 0.45) {
+      return { tag: 'telegraph', frameIndex: tTag.from };
+    }
+    return { tag: 'telegraph', frameIndex: midFrame };
+  }
+
+  if (enemy.distance > 0 && enemy.phase === 'approaching') {
+    const aTag = tags.approach;
+    const span = Math.max(1, aTag.to - aTag.from + 1);
+    const approachCadence = Math.max(
+      0.75,
+      Math.min(1.85, 0.95 / Math.max(0.35, enemy.approachDurationSec)),
+    );
+    return {
+      tag: 'approach',
+      frameIndex: aTag.from + (Math.floor(bobClock * approachCadence) % span),
+    };
+  }
+
+  const iTag = tags.idle;
+  const iSpan = Math.max(1, iTag.to - iTag.from + 1);
+  return {
+    tag: 'idle',
+    frameIndex: iTag.from + (Math.floor(bobClock * 0.75) % iSpan),
+  };
+}
+
+function isLeapingStriker(archetype: ActiveEnemy['archetype']): boolean {
+  return archetype === 'boar' || archetype === 'stalker' || archetype === 'valkyrie_lancer';
+}
+
+function drawGroundedContactShadow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  alphaScale: number = 1,
+): void {
+  // 3 concentric translucent dark-obsidian ellipses (zero ctx.shadowBlur)
+  ctx.fillStyle = `rgba(8, 5, 14, ${(0.2 * alphaScale).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 1.28, ry * 1.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = `rgba(8, 5, 14, ${(0.36 * alphaScale).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.94, ry * 0.92, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = `rgba(4, 2, 10, ${(0.56 * alphaScale).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.62, ry * 0.58, 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 export function drawEnemy(
@@ -25,6 +174,11 @@ export function drawEnemy(
     enemy,
     bobClock,
     enemyFlashRemainingSec,
+    enemyHitAnimRemainingSec,
+    enemyStrikeAnimRemainingSec,
+    enemyStaggerAnimRemainingSec,
+    blockWindowBonusSec,
+    dodgeWindowBonusSec,
     ghostHp,
     isPunishActive,
     punishMultiplier,
@@ -33,19 +187,35 @@ export function drawEnemy(
   } = params;
   const { x, footY, scale } = getEnemyScreenAnchor(w, h, enemy.distance);
   const refScale = getRefScale(h);
+  const strideCadence = Math.max(
+    1.0,
+    Math.min(2.1, 1.25 / Math.max(0.35, enemy.approachDurationSec)),
+  );
   const strideBob =
-    enemy.phase === 'approaching' ? Math.abs(Math.sin(bobClock * 1.4)) * 7 * scale : 0;
+    !reducedMotion && enemy.distance > 0 && enemy.phase === 'approaching'
+      ? Math.abs(Math.sin(bobClock * strideCadence)) * 6 * scale
+      : 0;
   const staggerOffset =
-    enemy.phase === 'staggered' ? Math.sin(enemy.phaseElapsedSec * 36) * 8 * scale : 0;
+    !reducedMotion && enemy.phase === 'staggered'
+      ? Math.sin(enemy.phaseElapsedSec * 36) * 7 * scale
+      : 0;
   const telegraphLean =
-    enemy.phase === 'telegraph'
+    !reducedMotion && enemy.phase === 'telegraph'
       ? Math.sin((enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec)) * Math.PI) *
-        8 *
+        6 *
         scale
+      : 0;
+  const strikeLungeY =
+    !reducedMotion && enemyStrikeAnimRemainingSec > 0
+      ? (enemyStrikeAnimRemainingSec / TIMING_TUNING.enemyStrikeAnimSec) * 6.5 * scale
+      : 0;
+  const hitKnockbackY =
+    !reducedMotion && enemyHitAnimRemainingSec > 0
+      ? -(enemyHitAnimRemainingSec / TIMING_TUNING.enemyHitAnimSec) * 4.5 * scale
       : 0;
 
   const ex = x + staggerOffset;
-  const ey = footY - strideBob + telegraphLean;
+  const ey = footY - strideBob + telegraphLean + strikeLungeY + hitKnockbackY;
 
   // Enraged Boss fiery crimson aura behind sprite in Phase 2
   if (enemy.isEnraged) {
@@ -86,48 +256,63 @@ export function drawEnemy(
     ctx.fill();
   }
 
-  // Ground contact shadow
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
-  ctx.beginPath();
-  ctx.ellipse(ex, footY + 4 * scale, 48 * scale, 13 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Grounded 3-layer contact shadow scaled by perspective, lunge/knockback & leap compression
+  const leapCompress =
+    enemyStrikeAnimRemainingSec > 0 && isLeapingStriker(enemy.archetype) ? 0.8 : 1.0;
+  const strideCompress = 1 - Math.min(0.12, strideBob / Math.max(12, 60 * scale));
+  const shadowRx = (enemy.isBoss ? 58 : 46) * scale * leapCompress * strideCompress;
+  const shadowRy = (enemy.isBoss ? 15.5 : 12.5) * scale * leapCompress * strideCompress;
+  drawGroundedContactShadow(
+    ctx,
+    ex,
+    footY + 4 * scale + strikeLungeY * 0.55 + hitKnockbackY * 0.45,
+    shadowRx,
+    shadowRy,
+  );
 
   ctx.save();
   ctx.translate(ex, ey);
   ctx.scale(scale, scale);
 
   const flash = enemyFlashRemainingSec > 0;
-  const isStaggered = enemy.phase === 'staggered';
+  const isStaggered =
+    enemy.phase === 'staggered' ||
+    enemyStaggerAnimRemainingSec > 0 ||
+    (isPunishActive && (enemy.phase === 'recover' || enemy.phase === 'idle'));
   const enemySprite = spriteAtlas.getEnemySprite(enemy.archetype);
 
   if (enemySprite) {
-    let tag: EnemySpriteTag = 'idle';
-    let frameIndex = enemySprite.tags.idle.from;
-
-    if (flash) {
-      tag = 'hit';
-      frameIndex = enemySprite.tags.hit.from;
-    } else if (enemy.phase === 'telegraph') {
-      tag = 'telegraph';
-      const tTag = enemySprite.tags.telegraph;
-      const progress = enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec);
-      frameIndex = progress >= 0.48 || enemy.feintRemainingSec > 0 ? tTag.to : tTag.from;
-    } else {
-      const iTag = enemySprite.tags.idle;
-      const span = Math.max(1, iTag.to - iTag.from + 1);
-      frameIndex = iTag.from + (Math.floor(bobClock * 0.75) % span);
-    }
+    const sweetSpotSec =
+      enemy.currentDefenseType === 'block_only'
+        ? Math.min(
+            TELEGRAPH_TUNING.sweetSpotBlockMaxSec,
+            TELEGRAPH_TUNING.sweetSpotBlockSec + blockWindowBonusSec,
+          )
+        : Math.min(
+            TELEGRAPH_TUNING.sweetSpotDodgeMaxSec,
+            TELEGRAPH_TUNING.sweetSpotDodgeSec + dodgeWindowBonusSec,
+          );
+    const { tag, frameIndex } = selectEnemySpriteFrame({
+      enemy,
+      tags: enemySprite.tags,
+      bobClock,
+      enemyHitAnimRemainingSec,
+      enemyStrikeAnimRemainingSec,
+      enemyStaggerAnimRemainingSec,
+      isPunishActive,
+      sweetSpotSec,
+    });
 
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
     const spriteDrawSize = enemy.isBoss ? 182 : 156;
     const feintJitterX =
-      tag === 'telegraph' && enemy.feintRemainingSec > 0
-        ? Math.sin(bobClock * 42) * 3.5
+      !reducedMotion && tag === 'telegraph' && enemy.feintRemainingSec > 0
+        ? Math.sin(bobClock * 42) * 3.5 * getFeelConfig().feintShudderScale
         : 0;
 
     ctx.imageSmoothingEnabled = false;
-    if (isStaggered) {
-      ctx.globalAlpha = 0.84;
+    if (enemy.phase === 'staggered') {
+      ctx.globalAlpha = 0.88;
     }
     ctx.drawImage(
       enemySprite.image,
@@ -408,10 +593,20 @@ export function drawDyingEnemySprite(
   const deathFrameIdx = enemySprite.tags.death.from;
   const rect =
     enemySprite.frames[deathFrameIdx] ?? enemySprite.frames[enemySprite.frames.length - 1];
-  const spriteDrawSize = 156;
+  const spriteDrawSize = vfx.isBoss ? 182 : 156;
+  const fadeAlpha = Math.max(0, 1 - progress);
+
+  drawGroundedContactShadow(
+    ctx,
+    x,
+    footY + 4 * scale,
+    (vfx.isBoss ? 58 : 46) * scale,
+    (vfx.isBoss ? 15.5 : 12.5) * scale,
+    fadeAlpha,
+  );
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, 1 - progress);
+  ctx.globalAlpha = fadeAlpha;
   ctx.translate(x, footY - progress * 10 * scale);
   ctx.scale(scale, scale);
   ctx.imageSmoothingEnabled = false;

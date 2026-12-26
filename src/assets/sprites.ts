@@ -1,6 +1,23 @@
 import type { EnemyArchetype, WeaponVisualArchetype } from '../engine';
 
-export type EnemySpriteTag = 'idle' | 'telegraph' | 'hit' | 'death';
+export type EnemySpriteTag =
+  | 'idle'
+  | 'approach'
+  | 'telegraph'
+  | 'strike'
+  | 'stagger'
+  | 'hit'
+  | 'death';
+
+export const ALL_ENEMY_SPRITE_TAGS: readonly EnemySpriteTag[] = [
+  'idle',
+  'approach',
+  'telegraph',
+  'strike',
+  'stagger',
+  'hit',
+  'death',
+] as const;
 
 export interface SpriteFrameRect {
   x: number;
@@ -169,9 +186,12 @@ export const ENV_SPRITE_MANIFEST: Readonly<Record<EnvSpriteId, string>> = {
 
 const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
   idle: { from: 0, to: 1, direction: 'pingpong' },
-  telegraph: { from: 2, to: 3, direction: 'forward' },
-  hit: { from: 4, to: 4, direction: 'forward' },
-  death: { from: 5, to: 5, direction: 'forward' },
+  approach: { from: 2, to: 3, direction: 'forward' },
+  telegraph: { from: 4, to: 6, direction: 'forward' },
+  strike: { from: 7, to: 8, direction: 'forward' },
+  stagger: { from: 9, to: 9, direction: 'forward' },
+  hit: { from: 10, to: 10, direction: 'forward' },
+  death: { from: 11, to: 11, direction: 'forward' },
 };
 
 function buildDefaultFrames(frameCount: number, frameSize: number = 64): SpriteFrameRect[] {
@@ -184,7 +204,7 @@ function buildDefaultFrames(frameCount: number, frameSize: number = 64): SpriteF
   }));
 }
 
-function parseAsepriteMetadata(json: AsepriteJsonData | null): {
+export function parseAsepriteMetadata(json: AsepriteJsonData | null): {
   frames: SpriteFrameRect[];
   tags: Record<EnemySpriteTag, SpriteTagRange>;
 } {
@@ -197,31 +217,55 @@ function parseAsepriteMetadata(json: AsepriteJsonData | null): {
           h: entry.frame.h,
           durationMs: entry.duration ?? 200,
         }))
-      : buildDefaultFrames(6, 64);
+      : buildDefaultFrames(12, 64);
 
-  const tags: Record<EnemySpriteTag, SpriteTagRange> = {
-    idle: { ...DEFAULT_ENEMY_TAGS.idle },
-    telegraph: { ...DEFAULT_ENEMY_TAGS.telegraph },
-    hit: { ...DEFAULT_ENEMY_TAGS.hit },
-    death: { ...DEFAULT_ENEMY_TAGS.death },
-  };
-
+  const maxIdx = Math.max(0, frames.length - 1);
+  const rawByName = new Map<EnemySpriteTag, AsepriteJsonTag>();
   if (json?.meta?.frameTags) {
     for (const tag of json.meta.frameTags) {
-      if (
-        tag.name === 'idle' ||
-        tag.name === 'telegraph' ||
-        tag.name === 'hit' ||
-        tag.name === 'death'
-      ) {
-        tags[tag.name] = {
-          from: tag.from,
-          to: tag.to,
-          direction: tag.direction ?? 'forward',
-        };
+      if ((ALL_ENEMY_SPRITE_TAGS as readonly string[]).includes(tag.name)) {
+        rawByName.set(tag.name as EnemySpriteTag, tag);
       }
     }
   }
+
+  const clampRange = (range: { from: number; to: number; direction?: string }): SpriteTagRange => {
+    const from = Math.max(0, Math.min(maxIdx, range.from));
+    const to = Math.max(from, Math.min(maxIdx, range.to));
+    return {
+      from,
+      to,
+      direction: range.direction ?? 'forward',
+    };
+  };
+
+  const idleRaw = rawByName.get('idle');
+  const idleRange: SpriteTagRange = idleRaw
+    ? clampRange(idleRaw)
+    : clampRange(DEFAULT_ENEMY_TAGS.idle);
+
+  const resolveTag = (name: EnemySpriteTag): SpriteTagRange => {
+    if (name === 'idle') return idleRange;
+    const raw = rawByName.get(name);
+    if (raw && raw.from <= maxIdx) {
+      return clampRange(raw);
+    }
+    if (!json) {
+      return clampRange(DEFAULT_ENEMY_TAGS[name]);
+    }
+    // Graceful fallback to idle when a tag is missing or out-of-range
+    return { ...idleRange };
+  };
+
+  const tags: Record<EnemySpriteTag, SpriteTagRange> = {
+    idle: resolveTag('idle'),
+    approach: resolveTag('approach'),
+    telegraph: resolveTag('telegraph'),
+    strike: resolveTag('strike'),
+    stagger: resolveTag('stagger'),
+    hit: resolveTag('hit'),
+    death: resolveTag('death'),
+  };
 
   return { frames, tags };
 }

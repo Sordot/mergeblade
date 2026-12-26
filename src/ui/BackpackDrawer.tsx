@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { sfx } from '../audio/sfx';
 import {
   BUY_COMPANION_BOX_BASE_COST,
   FORGE_ITEM_BASE_COST,
@@ -40,6 +41,12 @@ export interface HoveredItemInfo {
   item: ItemInstance;
   x: number;
   y: number;
+  anchorRect?: {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  };
 }
 
 export interface DragSession {
@@ -53,6 +60,9 @@ export interface DragSession {
   startY: number;
   currentX: number;
   currentY: number;
+  lastMoveTimeMs: number;
+  tiltDeg: number;
+  spinNonce: number;
   isDragging: boolean;
   cellSizePx: number;
 }
@@ -263,6 +273,8 @@ export function BackpackDrawer() {
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
   const forgeItem = useGameStore((state) => state.forgeItem);
   const purchaseCompanionBox = useGameStore((state) => state.purchaseCompanionBox);
+  const triggerInvalidShake = useGameStore((state) => state.triggerInvalidShake);
+  const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
   const requestStartNextWave = useGameStore((state) => state.requestStartNextWave);
   const restartWave = useGameStore((state) => state.restartWave);
   const claimRewardCompanionBox = useGameStore((state) => state.claimRewardCompanionBox);
@@ -270,8 +282,39 @@ export function BackpackDrawer() {
 
   const [activeTab, setActiveTab] = useState<'backpack' | 'forge'>('backpack');
   const [hoveredItem, setHoveredItem] = useState<HoveredItemInfo | null>(null);
+  const [anvilFlashKey, setAnvilFlashKey] = useState<
+    'weapon' | 'armor' | 'relic' | 'companion' | null
+  >(null);
+  const anvilTimerRef = useRef<number | null>(null);
+
+  const triggerAnvilFlash = useCallback(
+    (key: 'weapon' | 'armor' | 'relic' | 'companion') => {
+      if (anvilTimerRef.current !== null) {
+        window.clearTimeout(anvilTimerRef.current);
+      }
+      setAnvilFlashKey(key);
+      anvilTimerRef.current = window.setTimeout(() => {
+        setAnvilFlashKey(null);
+        anvilTimerRef.current = null;
+      }, 250);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (anvilTimerRef.current !== null) {
+        window.clearTimeout(anvilTimerRef.current);
+      }
+    };
+  }, []);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLElement | null>(null);
+  const [tooltipSize, setTooltipSize] = useState<{ width: number; height: number }>({
+    width: 248,
+    height: 176,
+  });
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const dragRef = useRef<DragSession | null>(null);
 
@@ -309,6 +352,7 @@ export function BackpackDrawer() {
       const activeDrag = dragRef.current;
       if (activeDrag && activeDrag.isDragging) {
         event.preventDefault();
+        sfx.playGridSnap();
         updateDragSession((prev) => {
           if (!prev) return null;
           const prevOriented = rotateShapeByDegrees(prev.item.shape, prev.rotation);
@@ -319,6 +363,7 @@ export function BackpackDrawer() {
             rotation: nextRotation,
             grabOffsetRow: prev.grabOffsetCol,
             grabOffsetCol: Math.max(0, rows - 1 - prev.grabOffsetRow),
+            spinNonce: prev.spinNonce + 1,
           };
         });
         return;
@@ -331,6 +376,24 @@ export function BackpackDrawer() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isBagOpen, rotateSelectedItem, updateDragSession]);
+
+  // Smoothly damp velocity-driven drag tilt back to 0deg when cursor holds steady
+  useEffect(() => {
+    if (!dragSession?.isDragging || reducedMotion) return;
+    if (Math.abs(dragSession.tiltDeg) < 0.05) return;
+
+    const timer = window.setTimeout(() => {
+      updateDragSession((prev) => {
+        if (!prev || !prev.isDragging) return prev;
+        const idleMs = performance.now() - prev.lastMoveTimeMs;
+        if (idleMs < 24) return prev;
+        const decayed = Math.abs(prev.tiltDeg) < 0.14 ? 0 : prev.tiltDeg * 0.68;
+        return { ...prev, tiltDeg: decayed };
+      });
+    }, 32);
+
+    return () => window.clearTimeout(timer);
+  }, [dragSession?.isDragging, dragSession?.tiltDeg, dragSession?.lastMoveTimeMs, reducedMotion, updateDragSession]);
 
   const measureCellSize = useCallback(() => {
     const rect = gridRef.current?.getBoundingClientRect();
@@ -356,6 +419,9 @@ export function BackpackDrawer() {
         startY: event.clientY,
         currentX: event.clientX,
         currentY: event.clientY,
+        lastMoveTimeMs: performance.now(),
+        tiltDeg: 0,
+        spinNonce: 0,
         isDragging: false,
         cellSizePx: measureCellSize(),
       });
@@ -384,6 +450,9 @@ export function BackpackDrawer() {
         startY: event.clientY,
         currentX: event.clientX,
         currentY: event.clientY,
+        lastMoveTimeMs: performance.now(),
+        tiltDeg: 0,
+        spinNonce: 0,
         isDragging: false,
         cellSizePx: measureCellSize(),
       });
@@ -396,6 +465,16 @@ export function BackpackDrawer() {
       const active = dragRef.current;
       if (!active || active.pointerId !== event.pointerId) return;
 
+      const nowMs = performance.now();
+      const dtMs = Math.max(8, nowMs - active.lastMoveTimeMs);
+      const vx = (event.clientX - active.currentX) / dtMs;
+      const targetTilt = reducedMotion
+        ? 0
+        : Math.max(-4.5, Math.min(4.5, vx * 2.35));
+      const smoothedTilt = reducedMotion
+        ? 0
+        : Math.round((active.tiltDeg * 0.52 + targetTilt * 0.48) * 100) / 100;
+
       const dist = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
       const isDragging = active.isDragging || dist >= DRAG_THRESHOLD_PX;
 
@@ -403,10 +482,12 @@ export function BackpackDrawer() {
         ...active,
         currentX: event.clientX,
         currentY: event.clientY,
+        lastMoveTimeMs: nowMs,
+        tiltDeg: isDragging ? smoothedTilt : 0,
         isDragging,
       });
     },
-    [updateDragSession],
+    [reducedMotion, updateDragSession],
   );
 
   const handlePointerUp = useCallback(
@@ -433,16 +514,17 @@ export function BackpackDrawer() {
       const preview = computeGridDropPreview(grid, finalSession, gridRef.current);
 
       if (preview) {
+        let dropOk = false;
         if (preview.kind === 'merge') {
-          const mergedOk =
+          dropOk =
             finalSession.source === 'grid'
               ? mergeGridItems(finalSession.item.instanceId, preview.targetId)
               : mergeFromTray(finalSession.item.instanceId, preview.targetId);
-          if (mergedOk && !meta.hasSeenTutorial) {
+          if (dropOk && !meta.hasSeenTutorial) {
             markTutorialSeen();
           }
         } else if (preview.kind === 'swap' && finalSession.source === 'grid') {
-          swapGridItem(
+          dropOk = swapGridItem(
             finalSession.item.instanceId,
             preview.row,
             preview.col,
@@ -450,20 +532,24 @@ export function BackpackDrawer() {
           );
         } else if (preview.kind === 'valid') {
           if (finalSession.source === 'grid') {
-            moveGridItem(
+            dropOk = moveGridItem(
               finalSession.item.instanceId,
               preview.row,
               preview.col,
               finalSession.rotation,
             );
           } else {
-            placeFromTray(
+            dropOk = placeFromTray(
               finalSession.item.instanceId,
               preview.row,
               preview.col,
               finalSession.rotation,
             );
           }
+        }
+
+        if (preview.kind === 'invalid' || !dropOk) {
+          triggerInvalidShake(finalSession.source, finalSession.item.instanceId);
         }
       }
 
@@ -479,6 +565,7 @@ export function BackpackDrawer() {
       placeFromTray,
       selectItem,
       swapGridItem,
+      triggerInvalidShake,
       updateDragSession,
     ],
   );
@@ -593,16 +680,38 @@ export function BackpackDrawer() {
       hoveredItem.source === 'grid' ? grid : undefined,
       loadout,
     );
+    const MARGIN = 12;
+    const GAP = 12;
     const viewW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const viewH = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const tooltipW = 248;
-    const tooltipH = 164;
-    // Prefer positioning cleanly to the LEFT of the hovered piece so it sits over the open stage
-    const left =
-      hoveredItem.x - tooltipW - 18 >= 12
-        ? hoveredItem.x - tooltipW - 18
-        : Math.min(viewW - tooltipW - 12, hoveredItem.x + 18);
-    const top = Math.max(12, Math.min(viewH - tooltipH - 12, hoveredItem.y - 40));
+    const tooltipW = tooltipSize.width;
+    const tooltipH = tooltipSize.height;
+    const anchor = hoveredItem.anchorRect ?? {
+      left: hoveredItem.x - 16,
+      right: hoveredItem.x + 16,
+      top: hoveredItem.y - 16,
+      bottom: hoveredItem.y + 16,
+    };
+
+    // Smart horizontal edge clamping: flip left when near right edge or hovering inside right-docked grid
+    const fitsLeft = anchor.left - tooltipW - GAP >= MARGIN;
+    const overflowsRight = anchor.right + GAP + tooltipW > viewW - MARGIN;
+    let rawLeft: number;
+    if (overflowsRight || (hoveredItem.source === 'grid' && fitsLeft)) {
+      rawLeft = fitsLeft ? anchor.left - tooltipW - GAP : anchor.right - tooltipW;
+    } else {
+      rawLeft = anchor.right + GAP;
+    }
+    const left = Math.max(MARGIN, Math.min(Math.max(MARGIN, viewW - tooltipW - MARGIN), rawLeft));
+
+    // Smart vertical edge clamping: flip upward above bottom Loot Tray cards or whenever bottom would clip
+    const overflowsBottom = anchor.top + tooltipH > viewH - MARGIN;
+    const rawTop =
+      hoveredItem.source === 'tray' || overflowsBottom
+        ? anchor.top - tooltipH - 10
+        : anchor.top - 6;
+    const top = Math.max(MARGIN, Math.min(Math.max(MARGIN, viewH - tooltipH - MARGIN), rawTop));
+
     return {
       item,
       statChips: formatStatChips(item),
@@ -610,7 +719,20 @@ export function BackpackDrawer() {
       left,
       top,
     };
-  }, [hoveredItem, dragSession?.isDragging, isBagOpen, grid, loadout]);
+  }, [hoveredItem, dragSession?.isDragging, isBagOpen, grid, loadout, tooltipSize]);
+
+  useLayoutEffect(() => {
+    if (!hoveredItem || !tooltipRef.current) return;
+    const rect = tooltipRef.current.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (Math.abs(rect.width - tooltipSize.width) > 1 ||
+        Math.abs(rect.height - tooltipSize.height) > 1)
+    ) {
+      setTooltipSize({ width: Math.ceil(rect.width), height: Math.ceil(rect.height) });
+    }
+  }, [hoveredItem, tooltipSize.width, tooltipSize.height]);
 
   return (
     <>
@@ -771,9 +893,11 @@ export function BackpackDrawer() {
               <div className="forge-grid">
                 <button
                   type="button"
-                  className="forge-card"
+                  className={`forge-card ${anvilFlashKey === 'weapon' ? 'forge-card--anvil-flash' : ''}`}
                   disabled={scrap < forgeItemCost}
-                  onClick={() => forgeItem('weapon')}
+                  onClick={() => {
+                    if (forgeItem('weapon')) triggerAnvilFlash('weapon');
+                  }}
                 >
                   <span className="forge-card-title">Forge Weapon</span>
                   <span className="forge-card-sub">Random 1×2 / 1×3 Weapon (incl. Greatsword & Staff)</span>
@@ -782,9 +906,11 @@ export function BackpackDrawer() {
 
                 <button
                   type="button"
-                  className="forge-card"
+                  className={`forge-card ${anvilFlashKey === 'armor' ? 'forge-card--anvil-flash' : ''}`}
                   disabled={scrap < forgeItemCost}
-                  onClick={() => forgeItem('armor')}
+                  onClick={() => {
+                    if (forgeItem('armor')) triggerAnvilFlash('armor');
+                  }}
                 >
                   <span className="forge-card-title">Forge Armor</span>
                   <span className="forge-card-sub">Random 1x2 Vest, Chestplate, or Buckler</span>
@@ -793,9 +919,11 @@ export function BackpackDrawer() {
 
                 <button
                   type="button"
-                  className="forge-card"
+                  className={`forge-card ${anvilFlashKey === 'relic' ? 'forge-card--anvil-flash' : ''}`}
                   disabled={scrap < forgeItemCost}
-                  onClick={() => forgeItem('relic')}
+                  onClick={() => {
+                    if (forgeItem('relic')) triggerAnvilFlash('relic');
+                  }}
                 >
                   <span className="forge-card-title">Forge Relic</span>
                   <span className="forge-card-sub">Polyomino Synergy Relic (1x1 / L / T / Hook / Z / 2x2)</span>
@@ -804,9 +932,14 @@ export function BackpackDrawer() {
 
                 <button
                   type="button"
-                  className="forge-card forge-card--accent"
+                  className={`forge-card forge-card--accent ${anvilFlashKey === 'companion' ? 'forge-card--anvil-flash' : ''}`}
                   disabled={scrap < companionBoxCost}
-                  onClick={() => purchaseCompanionBox()}
+                  onClick={() => {
+                    if (purchaseCompanionBox()) {
+                      sfx.playAnvilStrike();
+                      triggerAnvilFlash('companion');
+                    }
+                  }}
                 >
                   <span className="forge-card-title">Buy Companion Box</span>
                   <span className="forge-card-sub">Summon or Fuse an Attack, Defend, or Heal pet</span>
@@ -816,6 +949,7 @@ export function BackpackDrawer() {
 
               <LootTray
                 dragSession={dragSession}
+                hoveredItem={hoveredItem}
                 onStartTrayDrag={startTrayDrag}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -872,6 +1006,7 @@ export function BackpackDrawer() {
 
               <LootTray
                 dragSession={dragSession}
+                hoveredItem={hoveredItem}
                 onStartTrayDrag={startTrayDrag}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -907,9 +1042,10 @@ export function BackpackDrawer() {
         )}
       </section>
 
-      {/* Desktop Hover Tooltip with Dedicated ⚡ Synergy Block */}
+      {/* Desktop Hover Tooltip with Dedicated ⚡ Synergy Block & Viewport Edge Clamping */}
       {hoverTooltipData && (
         <aside
+          ref={tooltipRef}
           className="item-hover-tooltip"
           style={{ left: `${hoverTooltipData.left}px`, top: `${hoverTooltipData.top}px` }}
           role="tooltip"
@@ -973,35 +1109,50 @@ export function BackpackDrawer() {
       )}
 
       {dragSession && dragSession.isDragging && floatingGhostCells && (
-        <div className="floating-drag-ghost" aria-hidden="true">
-          {floatingGhostCells.map(([dr, dc], idx) => {
-            const left =
-              dragSession.currentX +
-              (dc - dragSession.grabOffsetCol - 0.5) * dragSession.cellSizePx;
-            const top =
-              dragSession.currentY +
-              (dr - dragSession.grabOffsetRow - 0.5) * dragSession.cellSizePx;
-            const size = dragSession.cellSizePx - 3;
+        <div
+          className="floating-drag-ghost"
+          style={{
+            left: `${dragSession.currentX}px`,
+            top: `${dragSession.currentY}px`,
+            transform: reducedMotion
+              ? 'none'
+              : `scale(1.04) rotate(${dragSession.tiltDeg}deg)`,
+          }}
+          aria-hidden="true"
+        >
+          <div
+            key={dragSession.spinNonce}
+            className={
+              !reducedMotion && dragSession.spinNonce > 0
+                ? 'floating-drag-rotator floating-drag-rotator--spin'
+                : 'floating-drag-rotator'
+            }
+          >
+            {floatingGhostCells.map(([dr, dc], idx) => {
+              const left = (dc - dragSession.grabOffsetCol - 0.5) * dragSession.cellSizePx;
+              const top = (dr - dragSession.grabOffsetRow - 0.5) * dragSession.cellSizePx;
+              const size = dragSession.cellSizePx - 3;
 
-            return (
-              <div
-                key={`${dr}-${dc}`}
-                className={`floating-drag-cell rarity--${dragSession.item.rarity}`}
-                style={{
-                  left: `${left}px`,
-                  top: `${top}px`,
-                  width: `${size}px`,
-                  height: `${size}px`,
-                }}
-              >
-                {idx === 0 && (
-                  <span className="item-anchor-code">
-                    {getArchetypeShortCode(dragSession.item.archetype)}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+              return (
+                <div
+                  key={`${dr}-${dc}`}
+                  className={`floating-drag-cell rarity--${dragSession.item.rarity}`}
+                  style={{
+                    left: `${left}px`,
+                    top: `${top}px`,
+                    width: `${size}px`,
+                    height: `${size}px`,
+                  }}
+                >
+                  {idx === 0 && (
+                    <span className="item-anchor-code">
+                      {getArchetypeShortCode(dragSession.item.archetype)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { bgm } from '../audio/bgm';
 import { sfx } from '../audio/sfx';
 import { UI_THEMES, isUiThemeUnlocked, type UiThemeId } from '../engine';
 import { useGameStore } from '../store/gameStore';
@@ -207,6 +208,7 @@ export function SettingsModal() {
                 checked={settings.muted}
                 onChange={(e) => {
                   sfx.unlock();
+                  bgm.unlock();
                   updateSettings({ muted: e.target.checked });
                 }}
               />
@@ -225,10 +227,52 @@ export function SettingsModal() {
                 value={Math.round(settings.sfxVolume * 100)}
                 onChange={(e) => {
                   sfx.unlock();
+                  bgm.unlock();
                   const vol = Number(e.target.value) / 100;
-                  updateSettings({ sfxVolume: vol, muted: vol <= 0 ? true : settings.muted && vol <= 0 });
+                  updateSettings({
+                    sfxVolume: vol,
+                    muted: vol <= 0 ? true : settings.muted && vol <= 0,
+                  });
                 }}
                 aria-label="SFX Volume"
+              />
+            </div>
+          </div>
+
+          <div className="settings-audio-row">
+            <label className="settings-mute-check">
+              <input
+                type="checkbox"
+                checked={settings.bgmMuted}
+                onChange={(e) => {
+                  sfx.unlock();
+                  bgm.unlock();
+                  updateSettings({ bgmMuted: e.target.checked });
+                }}
+              />
+              <span>Mute Music</span>
+            </label>
+
+            <div className="settings-volume-wrap">
+              <span className="settings-row-label">
+                Music Volume: {Math.round(settings.bgmVolume * 100)}%
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(settings.bgmVolume * 100)}
+                onChange={(e) => {
+                  sfx.unlock();
+                  bgm.unlock();
+                  const vol = Number(e.target.value) / 100;
+                  updateSettings({
+                    bgmVolume: vol,
+                    bgmMuted: vol <= 0 ? true : false,
+                  });
+                }}
+                aria-label="Music Volume"
               />
             </div>
           </div>

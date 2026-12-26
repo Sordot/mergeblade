@@ -25,6 +25,9 @@
   bottom: 0;
   z-index: 30;
   max-height: calc(100% - 6px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   background-color: var(--obs-stone);
@@ -550,19 +553,128 @@
   z-index: 5;
 }
 
+/* Distinct Arcane Cyan-Violet Synergy-Partner Hint (visually separated from Gold Merge-Twin Beacons) */
 @keyframes compatibleHintPulse {
   0%,
   100% {
-    box-shadow: inset 0 0 0 1.5px rgba(245, 200, 76, 0.5), 0 0 8px rgba(245, 200, 76, 0.3);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(56, 189, 248, 0.52),
+      0 0 8px rgba(168, 85, 247, 0.34);
   }
   50% {
-    box-shadow: inset 0 0 0 2px rgba(255, 231, 147, 0.92), 0 0 14px rgba(245, 200, 76, 0.68);
+    box-shadow:
+      inset 0 0 0 2px rgba(125, 211, 252, 0.92),
+      0 0 14px rgba(56, 189, 248, 0.72);
   }
 }
 
 .grid-item-cell--compatible-hint {
   animation: compatibleHintPulse 0.95s ease-in-out infinite;
   z-index: 4;
+}
+
+/* Instant Shining-Gold Merge-Twin Beacons */
+@keyframes mergeTwinBeaconPulse {
+  0%,
+  100% {
+    outline: 2px solid #f5c84c;
+    outline-offset: -2px;
+    box-shadow:
+      inset 0 0 0 3.5px rgba(12, 8, 20, 0.72),
+      inset 0 0 12px rgba(245, 200, 76, 0.45),
+      0 0 10px rgba(245, 200, 76, 0.52);
+  }
+  50% {
+    outline: 2px solid #fff7d6;
+    outline-offset: -2px;
+    box-shadow:
+      inset 0 0 0 3.5px rgba(245, 200, 76, 0.42),
+      inset 0 0 16px rgba(255, 231, 147, 0.8),
+      0 0 18px rgba(255, 231, 147, 0.88);
+  }
+}
+
+.grid-item-cell--merge-twin {
+  animation: mergeTwinBeaconPulse 0.72s ease-in-out infinite;
+  z-index: 6;
+}
+
+.item-merge-twin-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  z-index: 7;
+  padding: 0.5px 3.5px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #fff3b0 0%, #d9971b 100%);
+  border: 1px solid #ffffff;
+  color: var(--text-obsidian-dark);
+  font-size: 6.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+}
+
+/* Tactile Socket Settle Thump (120ms), Smooth 90° Spin (110ms) & Invalid-Drop Micro-Shake (180ms) */
+@keyframes socketSettleThump {
+  0% {
+    transform: scale(1.045);
+    box-shadow: 0 0 14px rgba(255, 231, 147, 0.78);
+  }
+  55% {
+    transform: scale(0.958);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.grid-item-cell--settle-thump {
+  animation: socketSettleThump 120ms cubic-bezier(0.22, 1.35, 0.36, 1);
+  z-index: 7;
+}
+
+@keyframes tileSpin90 {
+  0% {
+    transform: rotate(-90deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.grid-item-cell--spin-90,
+.tray-item-card--spin-90,
+.floating-drag-rotator--spin {
+  animation: tileSpin90 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes invalidDropShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-5px);
+  }
+  45% {
+    transform: translateX(5px);
+  }
+  70% {
+    transform: translateX(-3.5px);
+  }
+  88% {
+    transform: translateX(2.5px);
+  }
+}
+
+.grid-item-cell--invalid-shake,
+.tray-item-card--invalid-shake {
+  animation: invalidDropShake 180ms ease-in-out;
+  z-index: 7;
 }
 
 .grid-item-cell--synergy-preview {
@@ -897,8 +1009,16 @@
   position: fixed;
   z-index: 100;
   pointer-events: none;
-  opacity: 0.92;
-  filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.72));
+  opacity: 0.96;
+  transform-origin: 0 0;
+  will-change: transform, left, top;
+  filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.84));
+  transition: transform 55ms linear;
+}
+
+.floating-drag-rotator {
+  position: relative;
+  transform-origin: 0 0;
 }
 
 .floating-drag-cell {
@@ -908,6 +1028,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow:
+    0 0 0 1px rgba(255, 231, 147, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 /* ===========================
@@ -955,7 +1078,19 @@
   justify-content: center;
 }
 
+@keyframes trayCardSettleIn {
+  0% {
+    opacity: 0;
+    transform: translateY(7px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .tray-item-card {
+  position: relative;
   width: 100%;
   height: 100%;
   border-radius: 8px;
@@ -970,7 +1105,27 @@
   touch-action: none;
   user-select: none;
   overflow: hidden;
-  transition: opacity 100ms ease, transform 100ms ease;
+  animation: trayCardSettleIn 210ms cubic-bezier(0.22, 1.25, 0.36, 1);
+  transition: opacity 100ms ease, transform 100ms ease, box-shadow 120ms ease;
+}
+
+.tray-item-card--merge-twin {
+  animation: mergeTwinBeaconPulse 0.72s ease-in-out infinite;
+}
+
+.tray-merge-twin-pip {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  z-index: 4;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #fff3b0 0%, #d9971b 100%);
+  color: var(--text-obsidian-dark);
+  font-size: 7.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  pointer-events: none;
 }
 
 .tray-item-card:active {
@@ -1239,6 +1394,7 @@
   z-index: 95;
   width: 248px;
   pointer-events: none;
+  font-variant-numeric: tabular-nums;
   padding: 9px 10px;
   border-radius: 12px;
   background-color: var(--obs-stone);
@@ -1357,6 +1513,29 @@
   cursor: not-allowed;
 }
 
+@keyframes forgeAnvilStrikeFlash {
+  0% {
+    filter: brightness(1.85);
+    box-shadow:
+      inset 0 0 28px rgba(255, 243, 176, 0.92),
+      0 0 26px rgba(245, 200, 76, 0.92);
+    border-color: #ffffff;
+    transform: scale(0.97);
+  }
+  45% {
+    filter: brightness(1.3);
+    transform: scale(1.02);
+  }
+  100% {
+    filter: brightness(1);
+    transform: scale(1);
+  }
+}
+
+.forge-card--anvil-flash {
+  animation: forgeAnvilStrikeFlash 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .forge-card--accent {
   border-color: var(--gold-line-strong);
   background: linear-gradient(175deg, rgba(166, 116, 27, 0.42) 0%, rgba(26, 17, 43, 0.96) 100%);
@@ -1385,6 +1564,26 @@
 /* ===========================
    Centered Obsidian & Gold Road Fork Modal Step (Shown after clicking Start Wave)
    =========================== */
+@keyframes roadForkBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes roadForkCardIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .road-fork-stage-wrap {
   position: absolute;
   inset: 0;
@@ -1392,9 +1591,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding:
+    max(16px, env(safe-area-inset-top, 16px))
+    max(16px, env(safe-area-inset-right, 16px))
+    max(16px, env(safe-area-inset-bottom, 16px))
+    max(16px, env(safe-area-inset-left, 16px));
   background: rgba(8, 5, 14, 0.74);
   backdrop-filter: blur(5px);
+  animation: roadForkBackdropIn 170ms ease-out;
 }
 
 .road-fork-panel {
@@ -1412,6 +1616,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  font-variant-numeric: tabular-nums;
+  animation: roadForkCardIn 220ms cubic-bezier(0.22, 1.15, 0.36, 1);
 }
 
 .road-fork-header {

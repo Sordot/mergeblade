@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CombatEvent } from '../../engine';
+import { bgm } from '../bgm';
 import {
   playCombatHaptics,
   vibrateBossEnrage,
@@ -9,9 +10,9 @@ import {
   vibrateLight,
   vibrateMergeSuccess,
 } from '../haptics';
-import { sfx } from '../sfx';
+import { getStreakPitchMultiplier, sfx } from '../sfx';
 
-describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
+describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Headless Safety)', () => {
   it('toggles mute and volume settings cleanly and notifies subscribers', () => {
     let notified = 0;
     const unsub = sfx.subscribe(() => {
@@ -35,6 +36,70 @@ describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
     expect(notified).toBeGreaterThanOrEqual(4);
 
     unsub();
+  });
+
+  it('steps defenseStreak up a dark pentatonic pitch ladder across streaks 1 -> 6+ and caps cleanly', () => {
+    const p1 = getStreakPitchMultiplier(1);
+    const p2 = getStreakPitchMultiplier(2);
+    const p3 = getStreakPitchMultiplier(3);
+    const p4 = getStreakPitchMultiplier(4);
+    const p5 = getStreakPitchMultiplier(5);
+    const p6 = getStreakPitchMultiplier(6);
+    const p9 = getStreakPitchMultiplier(9);
+
+    expect(p1).toBeCloseTo(1.0, 4);
+    expect(p2).toBeGreaterThan(p1);
+    expect(p3).toBeGreaterThan(p2);
+    expect(p4).toBeGreaterThan(p3);
+    expect(p5).toBeGreaterThan(p4);
+    expect(p6).toBeCloseTo(2.0, 4); // +12 semitones octave cap at streak 6+
+    expect(p9).toBeCloseTo(p6, 4);
+  });
+
+  it('transitions adaptive BGM states, triggers fanfare ducking, suspends on hidden tabs, and no-ops safely in Node', () => {
+    expect(() => {
+      bgm.unlock();
+      bgm.applySettings({ volume: 0.55, muted: false, masterMuted: false });
+    }).not.toThrow();
+
+    expect(bgm.getSettings()).toEqual({
+      volume: 0.55,
+      muted: false,
+      masterMuted: false,
+    });
+    expect(bgm.isEffectivelyMuted()).toBe(false);
+
+    bgm.setState('menu');
+    expect(bgm.getState()).toBe('menu');
+    expect(bgm.isBossEnraged()).toBe(false);
+
+    bgm.setState('backpack');
+    expect(bgm.getState()).toBe('backpack');
+
+    bgm.setState('combat');
+    expect(bgm.getState()).toBe('combat');
+
+    bgm.setState('boss', { bossEnraged: true });
+    expect(bgm.getState()).toBe('boss');
+    expect(bgm.isBossEnraged()).toBe(true);
+
+    // Fanfare triggers automatic BGM ducking
+    sfx.playChestBurst('legendary');
+    expect(bgm.isDucked()).toBe(true);
+
+    // Tab visibility hide suspends effective playback cleanly
+    bgm.setHiddenSuspended(true);
+    expect(bgm.isEffectivelyMuted()).toBe(true);
+    bgm.setHiddenSuspended(false);
+    expect(bgm.isEffectivelyMuted()).toBe(false);
+
+    // Independent music mute vs master mute
+    bgm.applySettings({ muted: true });
+    expect(bgm.isEffectivelyMuted()).toBe(true);
+    bgm.applySettings({ muted: false, masterMuted: true });
+    expect(bgm.isEffectivelyMuted()).toBe(true);
+    bgm.applySettings({ muted: false, masterMuted: false, volume: 0.45 });
+    expect(bgm.isEffectivelyMuted()).toBe(false);
   });
 
   it('safely no-ops all combat and UI audio & haptic calls in Node/headless environments without throwing', () => {
@@ -97,8 +162,12 @@ describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
 
     expect(() => {
       sfx.unlock();
-      sfx.playCombatEvents(sampleEvents);
+      sfx.playCombatEvents(sampleEvents, 4);
+      sfx.playHoverTick();
       sfx.playGridSnap();
+      sfx.playSocketSettle();
+      sfx.playInvalidDrop();
+      sfx.playAnvilStrike();
       sfx.playMergeChime('common');
       sfx.playMergeChime('legendary');
       sfx.playSalvageClink();
@@ -107,6 +176,7 @@ describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
       sfx.playChestBurst('legendary');
       sfx.playCompanionRattle();
       sfx.playCompanionFusion();
+      sfx.playDefeatStinger();
       playCombatHaptics(sampleEvents);
     }).not.toThrow();
 

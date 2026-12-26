@@ -371,6 +371,22 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
           {tab === 'feats' && (
             <div className="codex-section-stack">
               <div className="feats-theme-milestones">
+                <div className="codex-feats-progress-bar-wrap">
+                  <div className="codex-feats-progress-head">
+                    <span>Mastery Progress</span>
+                    <span className="codex-feats-progress-label">
+                      {unlockedFeats.size} / {MASTERY_FEATS.length} Feats
+                    </span>
+                  </div>
+                  <div className="codex-feats-progress-track" aria-hidden="true">
+                    <div
+                      className="codex-feats-progress-fill"
+                      style={{
+                        width: `${Math.round((unlockedFeats.size / Math.max(1, MASTERY_FEATS.length)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
                 {UI_THEMES.filter((t) => t.requiredFeats > 0).map((theme) => {
                   const unlocked = unlockedFeats.size >= theme.requiredFeats;
                   return (

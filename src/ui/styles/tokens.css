@@ -14,6 +14,7 @@
   /* Shining Gold Veins (Primary Accent) */
   --gold-core: #f5c84c;
   --gold-gleam: #ffe793;
+  --gold-bright: #ffe793;
   --gold-shadow: #a6741b;
   --gold-halo: rgba(245, 200, 76, 0.28);
   --gold-line: rgba(245, 200, 76, 0.34);
@@ -182,6 +183,32 @@ body,
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Unified Accessible Shining-Gold Keyboard Focus Rings (clean on pointer clicks) */
+button:focus,
+input:focus,
+textarea:focus,
+select:focus,
+[role='tab']:focus {
+  outline: none;
+}
+
+button:focus-visible,
+input[type='range']:focus-visible,
+input[type='checkbox']:focus-visible,
+textarea:focus-visible,
+[role='tab']:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
+.settings-toggle-row:has(input:focus-visible),
+.dev-toggle-label:has(input:focus-visible),
+.settings-mute-check:has(input:focus-visible) {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
 }
 
 /* Global Reduced Motion Degradation (User Setting + OS Preference) */

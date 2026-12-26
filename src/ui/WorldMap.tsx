@@ -168,6 +168,7 @@ export function WorldMap({
 
       {/* Attached Compact Biome Brief Card */}
       <div
+        key={activeBiome.id}
         className="biome-brief-card"
         style={{ borderLeftColor: activeBiome.palette.accentColor }}
       >

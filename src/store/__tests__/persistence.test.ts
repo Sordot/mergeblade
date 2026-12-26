@@ -147,7 +147,7 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
     expect(resumed.lootTray).toHaveLength(capturedSnapshot.lootTray.length);
   });
 
-  it('persists UserSettings, validates custom keybinds, and falls back on corrupt storage', () => {
+  it('persists UserSettings (including bgmVolume/bgmMuted), hydrates legacy settings defaults, and falls back on corrupt storage', () => {
     const storage = createMemoryStorage();
     const custom = {
       ...createDefaultUserSettings(),
@@ -156,6 +156,8 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
       hapticsEnabled: false,
       sfxVolume: 0.45,
       muted: true,
+      bgmVolume: 0.3,
+      bgmMuted: true,
       keybinds: {
         ...DEFAULT_KEYBINDS,
         attack: 'f',
@@ -165,6 +167,25 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
 
     expect(saveUserSettings(custom, storage)).toBe(true);
     expect(loadUserSettings(storage)).toEqual(custom);
+
+    // Backwards-compatible hydration when legacy v1 settings lack bgmVolume / bgmMuted
+    storage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        reducedMotion: false,
+        highContrastTelegraphs: false,
+        hapticsEnabled: true,
+        sfxVolume: 0.8,
+        muted: false,
+        uiTheme: 'twilight_slate',
+        keybinds: DEFAULT_KEYBINDS,
+      }),
+    );
+    const hydratedLegacy = loadUserSettings(storage);
+    expect(hydratedLegacy.sfxVolume).toBe(0.8);
+    expect(hydratedLegacy.bgmVolume).toBe(0.45);
+    expect(hydratedLegacy.bgmMuted).toBe(false);
 
     // Corrupt JSON & mismatched version fall back to defaults
     storage.setItem(SETTINGS_STORAGE_KEY, '{corrupt');

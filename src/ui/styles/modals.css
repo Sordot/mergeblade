@@ -2,6 +2,26 @@
    Veined Obsidian Modals — Codex, Camp Upgrades, Settings, Run Summary & Chest
    ========================================================================== */
 
+@keyframes modalBackdropEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes modalShellEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -11,7 +31,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding:
+    max(14px, env(safe-area-inset-top, 14px))
+    max(14px, env(safe-area-inset-right, 14px))
+    max(14px, env(safe-area-inset-bottom, 14px))
+    max(14px, env(safe-area-inset-left, 14px));
+  animation: modalBackdropEnter 170ms ease-out;
 }
 
 /* Unified Veined Obsidian Modal Shell */
@@ -37,6 +62,8 @@
   display: flex;
   flex-direction: column;
   gap: 13px;
+  font-variant-numeric: tabular-nums;
+  animation: modalShellEnter 220ms cubic-bezier(0.22, 1.15, 0.36, 1);
 }
 
 .camp-modal-card,
@@ -194,14 +221,20 @@
 }
 
 .camp-pip {
-  width: 14px;
+  width: 13px;
   height: 6px;
   border-radius: 999px;
   background: var(--obs-socket);
   border: 1px solid var(--border-obsidian);
+  transition:
+    width 220ms cubic-bezier(0.22, 1.2, 0.36, 1),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease;
 }
 
 .camp-pip--filled {
+  width: 18px;
   background: linear-gradient(90deg, var(--gold-shadow) 0%, var(--gold-core) 60%, var(--gold-gleam) 100%);
   border-color: var(--gold-gleam);
   box-shadow: 0 0 8px var(--gold-halo);
@@ -454,7 +487,7 @@
   border: 1px solid var(--gold-line);
   background-repeat: no-repeat;
   background-position: 0 0;
-  background-size: 384px 64px;
+  background-size: auto 64px;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
@@ -630,7 +663,48 @@
 .feats-theme-milestones {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+}
+
+.codex-feats-progress-bar-wrap {
+  flex: 1 1 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(17, 11, 28, 0.9);
+  border: 1px solid var(--border-subtle);
+}
+
+.codex-feats-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+
+.codex-feats-progress-label {
+  color: var(--gold-gleam);
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-feats-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--obs-socket);
+  border: 1px solid var(--border-obsidian);
+  overflow: hidden;
+}
+
+.codex-feats-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--gold-shadow) 0%, var(--gold-core) 55%, var(--gold-gleam) 100%);
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .feat-milestone-pill {
@@ -1210,7 +1284,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding:
+    max(14px, env(safe-area-inset-top, 14px))
+    max(14px, env(safe-area-inset-right, 14px))
+    max(14px, env(safe-area-inset-bottom, 14px))
+    max(14px, env(safe-area-inset-left, 14px));
   background: rgba(8, 5, 14, 0.82);
   backdrop-filter: blur(6px);
 }

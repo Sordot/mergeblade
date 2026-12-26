@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { bgm } from '../audio/bgm';
 import { sfx, type AudioSettings } from '../audio/sfx';
 import { useGameStore } from '../store/gameStore';
 
@@ -15,8 +16,8 @@ export function AudioToggleButton() {
       ? '🔊'
       : '🔉';
   const label = settings.muted
-    ? 'Audio Muted (click to cycle volume)'
-    : `Audio Volume ${Math.round(settings.volume * 100)}% (click to cycle or mute)`;
+    ? 'Master Audio Muted (click to cycle volume)'
+    : `Master Audio ${Math.round(settings.volume * 100)}% (click to cycle or mute)`;
 
   return (
     <button
@@ -24,6 +25,7 @@ export function AudioToggleButton() {
       className={`audio-toggle-btn ${settings.muted ? 'audio-toggle-btn--muted' : ''}`}
       onClick={() => {
         sfx.unlock();
+        bgm.unlock();
         const next = sfx.cycleVolume();
         useGameStore.getState().updateSettings({
           sfxVolume: next.volume,

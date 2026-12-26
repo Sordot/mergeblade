@@ -1,3 +1,4 @@
+import { sfx } from '../../audio/sfx';
 import { clearPlayerHeldInputs } from '../../engine';
 import {
   DEFAULT_KEYBINDS,
@@ -154,7 +155,20 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
 
     selectItem: (selection) => set({ selectedItem: selection }),
 
+    triggerInvalidShake: (source, instanceId) => {
+      sfx.playInvalidDrop();
+      set((state) => ({
+        lastInvalidShake: {
+          source,
+          instanceId,
+          seq: (state.lastInvalidShake?.seq ?? 0) + 1,
+        },
+      }));
+    },
+
     clearLastMergeEffect: () => set({ lastMergeEffect: null }),
+
+    clearLastPlacedEffect: () => set({ lastPlacedEffect: null }),
 
     dismissCompanionReveal: () =>
       set((state) => {

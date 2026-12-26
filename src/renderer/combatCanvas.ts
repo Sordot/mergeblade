@@ -66,6 +66,9 @@ export class CombatCanvasRenderer {
   private shakeDuration = 0;
   private shakeMagnitude = 0;
   private enemyFlashRemainingSec = 0;
+  private enemyHitAnimRemainingSec = 0;
+  private enemyStrikeAnimRemainingSec = 0;
+  private enemyStaggerAnimRemainingSec = 0;
   private bobClock = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
   private weaponAnimPunish = false;
@@ -90,6 +93,9 @@ export class CombatCanvasRenderer {
     this.shakeDuration = 0;
     this.shakeMagnitude = 0;
     this.enemyFlashRemainingSec = 0;
+    this.enemyHitAnimRemainingSec = 0;
+    this.enemyStrikeAnimRemainingSec = 0;
+    this.enemyStaggerAnimRemainingSec = 0;
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.weaponAnimPunish = false;
     this.screenFlash = null;
@@ -125,6 +131,7 @@ export class CombatCanvasRenderer {
 
           if (event.hit) {
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashHitSec;
+            this.enemyHitAnimRemainingSec = TIMING_TUNING.enemyHitAnimSec;
             const weaponHitstopSec = profile.hitstopMs / 1000;
             const shakeScale = profile.cameraShakeScale;
 
@@ -210,6 +217,10 @@ export class CombatCanvasRenderer {
 
         case 'enemy_damaged': {
           if (event.staggerAddedSec && event.staggerAddedSec > 0) {
+            this.enemyStaggerAnimRemainingSec = Math.max(
+              this.enemyStaggerAnimRemainingSec,
+              TIMING_TUNING.enemyWeaponStaggerAnimSec,
+            );
             spawnBurstParticles(this.particles, 0.5, 0.52, '#f5c84c', 6);
           }
           break;
@@ -221,6 +232,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'player_blocked': {
+          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
           this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.26 };
           this.triggerShake(event.perfect ? 6.5 : 3.5, 0.2);
           if (event.perfect) {
@@ -253,6 +265,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'player_dodged': {
+          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
           this.weaponAnim = { kind: 'dodge', elapsed: 0, duration: 0.28 };
           if (event.perfect) {
             this.triggerHitstop(HITSTOP_TUNING.perfectDodge);
@@ -284,6 +297,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'guard_crushed': {
+          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
           this.triggerHitstop(HITSTOP_TUNING.guardCrush);
           this.triggerShake(11, 0.34);
           this.screenFlash = {
@@ -378,6 +392,10 @@ export class CombatCanvasRenderer {
         }
 
         case 'counter_shattered': {
+          this.enemyStaggerAnimRemainingSec = Math.max(
+            this.enemyStaggerAnimRemainingSec,
+            TIMING_TUNING.enemyBreakStaggerAnimSec,
+          );
           this.triggerHitstop(HITSTOP_TUNING.counterShattered);
           this.triggerShake(8, 0.24);
           this.screenFlash = {
@@ -402,6 +420,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'player_hit': {
+          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
           this.triggerShake(8, 0.24);
           this.screenFlash = {
             color: '#ef4444',
@@ -439,8 +458,13 @@ export class CombatCanvasRenderer {
         case 'enemy_defeated': {
           this.triggerHitstop(HITSTOP_TUNING.enemyDefeated);
           this.triggerShake(7.5, 0.26);
+          this.enemyHitAnimRemainingSec = 0;
+          this.enemyStrikeAnimRemainingSec = 0;
+          this.enemyStaggerAnimRemainingSec = 0;
+          const isBossArchetype = event.archetype.endsWith('_boss');
           this.dyingEnemy = {
             archetype: event.archetype,
+            isBoss: isBossArchetype,
             elapsed: 0,
             duration: TIMING_TUNING.dyingEnemyDurationSec,
           };
@@ -461,6 +485,7 @@ export class CombatCanvasRenderer {
           const { action } = event;
           if (action.type === 'attack') {
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashCompanionSec;
+            this.enemyHitAnimRemainingSec = TIMING_TUNING.enemyHitAnimSec;
             spawnBurstParticles(this.particles, 0.52, 0.46, '#f87171', 6);
             spawnCoalescedFlankTick(
               this.floatingTextState,
@@ -559,6 +584,10 @@ export class CombatCanvasRenderer {
         }
 
         case 'armor_cracked': {
+          this.enemyStaggerAnimRemainingSec = Math.max(
+            this.enemyStaggerAnimRemainingSec,
+            TIMING_TUNING.enemyBreakStaggerAnimSec,
+          );
           this.triggerHitstop(HITSTOP_TUNING.armorCracked);
           this.triggerShake(7.5, 0.24);
           spawnBurstParticles(this.particles, 0.5, 0.45, '#38bdf8', 16);
@@ -636,6 +665,15 @@ export class CombatCanvasRenderer {
 
     if (this.enemyFlashRemainingSec > 0) {
       this.enemyFlashRemainingSec = Math.max(0, this.enemyFlashRemainingSec - safeDt);
+    }
+    if (this.enemyHitAnimRemainingSec > 0) {
+      this.enemyHitAnimRemainingSec = Math.max(0, this.enemyHitAnimRemainingSec - vfxDt);
+    }
+    if (this.enemyStrikeAnimRemainingSec > 0) {
+      this.enemyStrikeAnimRemainingSec = Math.max(0, this.enemyStrikeAnimRemainingSec - vfxDt);
+    }
+    if (this.enemyStaggerAnimRemainingSec > 0) {
+      this.enemyStaggerAnimRemainingSec = Math.max(0, this.enemyStaggerAnimRemainingSec - vfxDt);
     }
 
     if (this.enemyGhostHp.holdSec > 0) {
@@ -742,10 +780,17 @@ export class CombatCanvasRenderer {
 
     // 3b. Active enemy scaled along perspective road
     if (combat.enemy) {
+      const effectiveBlockBonusSec =
+        combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec;
       drawEnemy(ctx, cssW, cssH, {
         enemy: combat.enemy,
         bobClock: this.bobClock,
         enemyFlashRemainingSec: this.enemyFlashRemainingSec,
+        enemyHitAnimRemainingSec: this.enemyHitAnimRemainingSec,
+        enemyStrikeAnimRemainingSec: this.enemyStrikeAnimRemainingSec,
+        enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
+        blockWindowBonusSec: effectiveBlockBonusSec,
+        dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
         ghostHp: this.enemyGhostHp,
         isPunishActive: combat.player.punishWindowRemainingSec > 0,
         punishMultiplier: combat.loadout.punishDamageMultiplier,
@@ -759,8 +804,7 @@ export class CombatCanvasRenderer {
           bobClock: this.bobClock,
           highContrast,
           reducedMotion,
-          blockWindowBonusSec:
-            combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec,
+          blockWindowBonusSec: effectiveBlockBonusSec,
           dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
         });
       }

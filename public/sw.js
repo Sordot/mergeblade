@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mergeblade-offline-v6';
+const CACHE_NAME = 'mergeblade-offline-v7';
 
 const PRECACHE_URLS = [
   '/',

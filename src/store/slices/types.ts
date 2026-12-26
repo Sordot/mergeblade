@@ -1,4 +1,5 @@
 import type { StoreApi } from 'zustand';
+import { bgm } from '../../audio/bgm';
 import { setHapticsEnabled } from '../../audio/haptics';
 import { sfx } from '../../audio/sfx';
 import { getBiomeWaveEnemies } from '../../data/biomes';
@@ -68,6 +69,24 @@ export interface MergeEffectEvent {
   statDeltas: string[];
   bonusAffixLabel: string | null;
   timestamp: number;
+}
+
+export interface PlacedSettleEvent {
+  id: string;
+  instanceIds: string[];
+  timestamp: number;
+}
+
+export interface RotateSpinEvent {
+  instanceId: string;
+  source: 'grid' | 'tray';
+  seq: number;
+}
+
+export interface InvalidShakeEvent {
+  instanceId: string;
+  source: 'grid' | 'tray';
+  seq: number;
 }
 
 export interface CompanionRevealEvent {
@@ -238,6 +257,9 @@ export interface GameState {
   roadChoiceLocked: boolean;
   tinkerDiscountActive: boolean;
   lastMergeEffect: MergeEffectEvent | null;
+  lastPlacedEffect: PlacedSettleEvent | null;
+  lastRotatedEffect: RotateSpinEvent | null;
+  lastInvalidShake: InvalidShakeEvent | null;
   toastMessage: string | null;
   nextIdSeq: number;
 }
@@ -275,7 +297,9 @@ export interface UiSliceActions {
   closeRoadFork: (openBag?: boolean) => void;
   toggleManualPause: (paused?: boolean) => void;
   selectItem: (selection: SelectedItem | null) => void;
+  triggerInvalidShake: (source: 'grid' | 'tray', instanceId: string) => void;
   clearLastMergeEffect: () => void;
+  clearLastPlacedEffect: () => void;
   dismissCompanionReveal: () => void;
   clearLastCompanionFuse: () => void;
   clearToast: () => void;
@@ -413,6 +437,11 @@ export function persistBetweenWavesIfClear(get: StoreGet, set: StoreSet): void {
 
 export function applyRuntimeSettings(settings: UserSettings): void {
   sfx.applySettings({ volume: settings.sfxVolume, muted: settings.muted });
+  bgm.applySettings({
+    volume: settings.bgmVolume,
+    muted: settings.bgmMuted,
+    masterMuted: settings.muted,
+  });
   setHapticsEnabled(settings.hapticsEnabled);
 }
 
@@ -442,7 +471,7 @@ export function createInitialGameState(
 ): GameState {
   const meta = metaOverride ?? loadMetaProfile();
   const settings = loadUserSettings();
-  setHapticsEnabled(settings.hapticsEnabled);
+  applyRuntimeSettings(settings);
   const savedRun = loadSavedRun();
   const campBonuses = getCampBonuses(meta);
   const safeAscension = Math.max(0, Math.floor(ascensionLevel));
@@ -509,6 +538,9 @@ export function createInitialGameState(
     roadChoiceLocked: false,
     tinkerDiscountActive: false,
     lastMergeEffect: null,
+    lastPlacedEffect: null,
+    lastRotatedEffect: null,
+    lastInvalidShake: null,
     toastMessage: null,
     nextIdSeq: 1,
   };
