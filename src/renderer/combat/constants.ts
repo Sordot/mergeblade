@@ -1,0 +1,292 @@
+import type { BiomePalette, Rarity, WeaponVisualArchetype } from '../../engine';
+import type { EnemyScreenAnchor, FloatingTextTier } from './types';
+
+export interface WeaponFeelProfile {
+  hitstopMs: number;
+  cameraLungeScale: number;
+  cameraShakeScale: number;
+  slashArcWidth: number;
+  slashArcSpan: number;
+  swingDurationSec: number;
+  slashStyle: 'flick' | 'slash' | 'cleave' | 'crush' | 'arcane';
+}
+
+export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, WeaponFeelProfile>> = {
+  dagger: {
+    hitstopMs: 22,
+    cameraLungeScale: 0.65,
+    cameraShakeScale: 0.65,
+    slashArcWidth: 4.6,
+    slashArcSpan: 0.68,
+    swingDurationSec: 0.14,
+    slashStyle: 'flick',
+  },
+  sword: {
+    hitstopMs: 38,
+    cameraLungeScale: 1.0,
+    cameraShakeScale: 1.0,
+    slashArcWidth: 6.5,
+    slashArcSpan: 1.0,
+    swingDurationSec: 0.2,
+    slashStyle: 'slash',
+  },
+  axe: {
+    hitstopMs: 55,
+    cameraLungeScale: 1.2,
+    cameraShakeScale: 1.22,
+    slashArcWidth: 8.6,
+    slashArcSpan: 1.15,
+    swingDurationSec: 0.25,
+    slashStyle: 'cleave',
+  },
+  warhammer: {
+    hitstopMs: 75,
+    cameraLungeScale: 1.35,
+    cameraShakeScale: 1.38,
+    slashArcWidth: 10.5,
+    slashArcSpan: 0.9,
+    swingDurationSec: 0.3,
+    slashStyle: 'crush',
+  },
+  arcane_staff: {
+    hitstopMs: 65,
+    cameraLungeScale: 1.18,
+    cameraShakeScale: 1.2,
+    slashArcWidth: 9.0,
+    slashArcSpan: 1.12,
+    swingDurationSec: 0.31,
+    slashStyle: 'arcane',
+  },
+  greatsword: {
+    hitstopMs: 85,
+    cameraLungeScale: 1.45,
+    cameraShakeScale: 1.45,
+    slashArcWidth: 12.0,
+    slashArcSpan: 1.26,
+    swingDurationSec: 0.34,
+    slashStyle: 'cleave',
+  },
+  unarmed: {
+    hitstopMs: 30,
+    cameraLungeScale: 0.85,
+    cameraShakeScale: 0.85,
+    slashArcWidth: 5.4,
+    slashArcSpan: 0.78,
+    swingDurationSec: 0.18,
+    slashStyle: 'flick',
+  },
+} as const;
+
+export interface FeelRuntimeConfig {
+  hitstopScale: number;
+  cameraMotionScale: number;
+  cameraShakeScale: number;
+  telegraphRingEaseExponent: number;
+  feintShudderScale: number;
+  windowOpenFlashOpacity: number;
+}
+
+export const DEFAULT_FEEL_CONFIG: Readonly<FeelRuntimeConfig> = {
+  hitstopScale: 1.0,
+  cameraMotionScale: 1.0,
+  cameraShakeScale: 1.0,
+  telegraphRingEaseExponent: 1.22,
+  feintShudderScale: 1.0,
+  windowOpenFlashOpacity: 0.85,
+} as const;
+
+const liveFeelConfig: FeelRuntimeConfig = { ...DEFAULT_FEEL_CONFIG };
+
+function clampFeelNumber(val: number, min: number, max: number): number {
+  if (!Number.isFinite(val)) return min;
+  return Math.round(Math.min(max, Math.max(min, val)) * 100) / 100;
+}
+
+export function getFeelConfig(): Readonly<FeelRuntimeConfig> {
+  return liveFeelConfig;
+}
+
+export function updateFeelOverrides(partial: Partial<FeelRuntimeConfig>): FeelRuntimeConfig {
+  if (partial.hitstopScale !== undefined) {
+    liveFeelConfig.hitstopScale = clampFeelNumber(partial.hitstopScale, 0, 2);
+  }
+  if (partial.cameraMotionScale !== undefined) {
+    liveFeelConfig.cameraMotionScale = clampFeelNumber(partial.cameraMotionScale, 0, 2);
+  }
+  if (partial.cameraShakeScale !== undefined) {
+    liveFeelConfig.cameraShakeScale = clampFeelNumber(partial.cameraShakeScale, 0, 2);
+  }
+  if (partial.telegraphRingEaseExponent !== undefined) {
+    liveFeelConfig.telegraphRingEaseExponent = clampFeelNumber(
+      partial.telegraphRingEaseExponent,
+      0.8,
+      1.8,
+    );
+  }
+  if (partial.feintShudderScale !== undefined) {
+    liveFeelConfig.feintShudderScale = clampFeelNumber(partial.feintShudderScale, 0, 2);
+  }
+  if (partial.windowOpenFlashOpacity !== undefined) {
+    liveFeelConfig.windowOpenFlashOpacity = clampFeelNumber(partial.windowOpenFlashOpacity, 0, 1);
+  }
+  return { ...liveFeelConfig };
+}
+
+export function resetFeelOverrides(): FeelRuntimeConfig {
+  Object.assign(liveFeelConfig, DEFAULT_FEEL_CONFIG);
+  return { ...liveFeelConfig };
+}
+
+export const DEFAULT_BIOME_PALETTE: BiomePalette = {
+  skyTop: '#070b16',
+  skyMid: '#111c36',
+  skyBottom: '#26314c',
+  mountainColor: '#0d1527',
+  groundTop: '#131926',
+  groundBottom: '#080b12',
+  roadColor: '#252d3f',
+  roadEdgeColor: 'rgba(148, 163, 184, 0.34)',
+  laneColor: 'rgba(226, 232, 240, 0.22)',
+  accentColor: '#fbbf24',
+};
+
+export const RARITY_GLOW: Record<Rarity, string> = {
+  common: '#cbd5e1',
+  uncommon: '#34d399',
+  rare: '#60a5fa',
+  epic: '#c084fc',
+  legendary: '#fbbf24',
+};
+
+export const VIEWPORT_REF_HEIGHT = 640;
+export const REF_SCALE_MIN = 0.75;
+export const REF_SCALE_MAX = 1.45;
+export const MAX_BACKING_DPR = 2;
+
+export const ROAD_PERSPECTIVE = {
+  horizonYFrac: 0.36,
+  meleeFootYFrac: 0.69,
+  parallaxFactor: 0.35,
+  silhouetteCount: 6,
+  segmentCount: 7,
+} as const;
+
+export const HITSTOP_TUNING = {
+  ultimate: 0.06,
+  special: 0.05,
+  punish: 0.044,
+  crit: 0.048,
+  perfectParry: 0.055,
+  perfectDodge: 0.044,
+  guardCrush: 0.065,
+  comboDefended: 0.05,
+  counterReflected: 0.055,
+  counterShattered: 0.06,
+  enemyDefeated: 0.06,
+  shockDischarge: 0.036,
+  waveOutro: 0.085,
+  armorCracked: 0.055,
+  bossEnraged: 0.075,
+} as const;
+
+export const TIMING_TUNING = {
+  maxVfxDt: 0.1,
+  outroSlowMoSec: 0.42,
+  outroSlowMoScale: 0.45,
+  enemyFlashHitSec: 0.11,
+  enemyFlashCompanionSec: 0.08,
+  enemyGhostHoldSec: 0.16,
+  enemyGhostDrainRate: 0.85,
+  bobSpeedMarching: 7.2,
+  bobSpeedIdle: 1.8,
+  dyingEnemyDurationSec: 0.36,
+  waveOutroTotalSec: 1.2,
+} as const;
+
+export const CAMERA_TUNING = {
+  shakeFreqX: 68,
+  shakeFreqY: 53,
+  shakeYRatio: 0.75,
+  reducedMotionShakeScale: 0.25,
+  attackStrengthBasic: 0.42,
+  attackStrengthSpecial: 0.75,
+  attackStrengthUltimate: 1.0,
+  attackLungeY: -6.5,
+  attackZoomScale: 0.042,
+  dodgeSwayX: -16,
+  dodgeSwayY: 3,
+  dodgeTiltRad: -0.022,
+  blockRecoilY: 5.5,
+  blockShrinkScale: 0.016,
+} as const;
+
+export const TELEGRAPH_TUNING = {
+  targetRadius: 32,
+  outerExpandRadius: 46,
+  sweetSpotBlockSec: 0.18,
+  sweetSpotBlockMaxSec: 0.33,
+  sweetSpotDodgeSec: 0.2,
+  sweetSpotDodgeMaxSec: 0.25,
+  windowOpenFlashDurationSec: 0.07,
+  highContrastStrokeMult: 1.35,
+  feintShudderAmp: 3.5,
+  colors: {
+    blockRing: '#38bdf8',
+    blockAccent: '#fde047',
+    dodgeRing: '#f43f5e',
+    dodgeAccent: '#fda4af',
+    feintRing: '#f59e0b',
+    feintAccent: '#fef08a',
+  },
+} as const;
+
+export const FLOATING_TEXT_TUNING = {
+  maxActiveDamageNumbers: 5,
+  tickCoalesceWindowSec: 0.18,
+  minLaneSeparationYNorm: 24 / VIEWPORT_REF_HEIGHT, // >= 24px vertical separation at 640px ref height
+  fadeStartProgress: 0.65,
+  fadeTailSpan: 0.35,
+  popInDurationSec: 0.09,
+  verdictYFrac: 0.74,
+  verdictPeakProtectSec: 0.18,
+  outlineColor: '#08050e',
+  tierFontPx: {
+    major: 21,
+    standard: 16,
+    micro: 12.5,
+  } as Record<FloatingTextTier, number>,
+  tierStrokePx: {
+    major: 4.5,
+    standard: 4.0,
+    micro: 3.5,
+  } as Record<FloatingTextTier, number>,
+} as const;
+
+export const PARTICLE_TUNING = {
+  ambientPoolCount: 26,
+  ambientReducedCount: 8,
+  hitGravityYNorm: 0.55,
+} as const;
+
+/**
+ * Computes a viewport-height-based reference scale (capped cleanly for large displays)
+ * so enemy size, road perspective, telegraph rings, and weapon rig preserve strict
+ * gameplay parity across phones, tablets, and widescreen desktop monitors.
+ */
+export function getRefScale(h: number): number {
+  return Math.min(REF_SCALE_MAX, Math.max(REF_SCALE_MIN, h / VIEWPORT_REF_HEIGHT));
+}
+
+export function getEnemyScreenAnchor(
+  w: number,
+  h: number,
+  distance: number,
+): EnemyScreenAnchor {
+  const horizonY = h * ROAD_PERSPECTIVE.horizonYFrac;
+  const meleeFootY = h * ROAD_PERSPECTIVE.meleeFootYFrac;
+  const progress = 1 - Math.min(1, Math.max(0, distance));
+  const persp = Math.pow(progress, 1.45);
+  const footY = horizonY + 14 + (meleeFootY - (horizonY + 14)) * persp;
+  const scale = (0.26 + persp * 0.74) * getRefScale(h);
+  return { x: w * 0.5, footY, scale };
+}

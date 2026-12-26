@@ -12,9 +12,11 @@ import {
   MAX_DODGE_WINDOW_BONUS_SEC,
   MAX_PLAYER_CRIT_CHANCE,
   STORM_RELIC_CRIT_PER_WEAPON,
+  canItemsSynergize,
   computePlayerLoadout,
   createEmptyGrid,
   createItemInstance,
+  getItemSynergyInfo,
   mergeItems,
   moveItem,
   placeItem,
@@ -308,13 +310,13 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(flameLoadout.activeSetBonuses.some((s) => s.id === 'set_flame_2')).toBe(true);
     expect(flameLoadout.statusProfile.burnTickIntervalSec).toBeCloseTo(0.4, 3);
 
-    // 2x Bastion (+10% Max HP) + Duelist Buckler (+0.06s Parry window & +15% Punish) + Iron Warhammer (0.46s swing)
+    // 2x Bastion (+10% Max HP) + Duelist Buckler (+0.06s Parry window & +15% Punish) + Iron Warhammer (0.54s swing)
     let tankGrid = createEmptyGrid();
     tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.iron_warhammer, 'common', 'ham'), 0, 0, 0);
     tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.parry_buckler, 'common', 'bck'), 0, 1, 0);
     const singleBastion = computePlayerLoadout(tankGrid);
     expect(singleBastion.weaponArchetype).toBe('warhammer');
-    expect(singleBastion.attackCooldownSec).toBeCloseTo(0.46, 3);
+    expect(singleBastion.attackCooldownSec).toBeCloseTo(0.54, 3);
     expect(singleBastion.punishDamageMultiplier).toBeCloseTo(1.65, 3);
     expect(singleBastion.activeSetBonuses.some((s) => s.id === 'set_bastion_2')).toBe(false);
 
@@ -416,5 +418,111 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(mergeDelta!.attackDamage).toBeGreaterThan(0);
     expect(mergeDelta!.after.weaponRarity).toBe('uncommon');
     expect(JSON.stringify(swapGrid)).toBe(mergeSnapshot);
+  });
+
+  it('explains synergies bidirectionally via getItemSynergyInfo and checks exact pair compatibility', () => {
+    let grid = createEmptyGrid();
+    const storm = createItemInstance(ITEMS_BY_ID.storm_sigil, 'common', 'storm_1');
+    const bastion = createItemInstance(ITEMS_BY_ID.bastion_idol, 'common', 'bastion_1');
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sword_1');
+    const armor = createItemInstance(ITEMS_BY_ID.iron_chestplate, 'common', 'armor_1');
+
+    // Exact compatibility rules
+    expect(canItemsSynergize(storm, sword)).toBe(true);
+    expect(canItemsSynergize(storm, armor)).toBe(false);
+    expect(canItemsSynergize(bastion, armor)).toBe(true);
+    expect(canItemsSynergize(bastion, sword)).toBe(false);
+
+    // Unplaced item still provides clear ruleBadge & ruleDescription
+    const unplacedStorm = getItemSynergyInfo(storm);
+    expect(unplacedStorm.ruleBadge).toContain('Weapon');
+    expect(unplacedStorm.ruleDescription).toContain('+6% Crit');
+    expect(unplacedStorm.activeConnections).toHaveLength(0);
+
+    // Placed adjacent -> BOTH Storm Sigil ('grants') and Iron Sword ('receives') report the active link
+    grid = placeItem(grid, storm, 0, 2, 0);
+    grid = placeItem(grid, sword, 0, 1, 0);
+    const loadout = computePlayerLoadout(grid);
+
+    const relicInfo = getItemSynergyInfo(grid.items.storm_1, grid, loadout);
+    expect(relicInfo.activeConnections).toHaveLength(1);
+    expect(relicInfo.activeConnections[0]).toMatchObject({
+      partnerId: 'sword_1',
+      partnerName: 'Iron Sword',
+      direction: 'grants',
+    });
+
+    const weaponInfo = getItemSynergyInfo(grid.items.sword_1, grid, loadout);
+    expect(weaponInfo.ruleBadge).toContain('Relic');
+    expect(weaponInfo.activeConnections).toHaveLength(1);
+    expect(weaponInfo.activeConnections[0]).toMatchObject({
+      partnerId: 'storm_1',
+      partnerName: 'Storm Sigil',
+      direction: 'receives',
+    });
+  });
+
+  it('derives exact per-weapon tempo, commitment, stagger, and charge multiplier for all 6 weapons + unarmed and Runic Staff elemental synergy', () => {
+    const empty = computePlayerLoadout(createEmptyGrid());
+    expect(empty.primaryWeaponArchetype).toBe('unarmed');
+    expect(empty.attackCooldownSec).toBe(0.35);
+    expect(empty.attackCommitSec).toBe(0.15);
+    expect(empty.staggerSec).toBe(0);
+    expect(empty.chargeGainMultiplier).toBe(1.0);
+
+    const cases = [
+      { id: 'rogue_dagger', arch: 'dagger', cd: 0.24, commit: 0.1, stagger: 0, charge: 1.0 },
+      { id: 'iron_sword', arch: 'sword', cd: 0.35, commit: 0.15, stagger: 0, charge: 1.0 },
+      { id: 'woodcutter_axe', arch: 'axe', cd: 0.44, commit: 0.19, stagger: 0.08, charge: 1.0 },
+      { id: 'iron_warhammer', arch: 'warhammer', cd: 0.54, commit: 0.22, stagger: 0.16, charge: 1.0 },
+      { id: 'arcane_staff', arch: 'arcane_staff', cd: 0.58, commit: 0.23, stagger: 0.18, charge: 1.3 },
+      { id: 'obsidian_greatsword', arch: 'greatsword', cd: 0.62, commit: 0.25, stagger: 0.22, charge: 1.0 },
+    ] as const;
+
+    for (const c of cases) {
+      const grid = placeItem(
+        createEmptyGrid(),
+        createItemInstance(ITEMS_BY_ID[c.id], 'common', `w_${c.id}`),
+        0,
+        0,
+        0,
+      );
+      const loadout = computePlayerLoadout(grid);
+      expect(loadout.primaryWeaponArchetype).toBe(c.arch);
+      expect(loadout.attackCooldownSec).toBeCloseTo(c.cd, 3);
+      expect(loadout.attackCommitSec).toBeCloseTo(c.commit, 3);
+      expect(loadout.staggerSec).toBeCloseTo(c.stagger, 3);
+      expect(loadout.chargeGainMultiplier).toBeCloseTo(c.charge, 3);
+    }
+
+    // Runic Staff adjacent to Flame Relic grants +5% bonus Burn trigger chance
+    let staffGrid = createEmptyGrid();
+    staffGrid = placeItem(
+      staffGrid,
+      createItemInstance(ITEMS_BY_ID.arcane_staff, 'common', 'stf_1'),
+      0,
+      0,
+      0,
+    );
+    staffGrid = placeItem(
+      staffGrid,
+      createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'flm_1'),
+      0,
+      1,
+      0,
+    );
+    const adjLoadout = computePlayerLoadout(staffGrid);
+    const farGrid = moveItem(staffGrid, 'flm_1', 5, 5, 0);
+    const farLoadout = computePlayerLoadout(farGrid);
+
+    expect(adjLoadout.statusProfile.burnChance).toBeCloseTo(
+      farLoadout.statusProfile.burnChance + 0.05,
+      3,
+    );
+    expect(
+      adjLoadout.activeSynergies.some(
+        (link) => link.sourceId === 'stf_1' && link.targetId === 'flm_1',
+      ),
+    ).toBe(true);
   });
 });

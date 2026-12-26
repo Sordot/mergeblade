@@ -69,9 +69,14 @@ export const PERFECT_DODGE_WINDOW_SEC = 0.1;
 export const CLEAN_DODGE_POST_COOLDOWN_SEC = 0.15;
 export const GUARD_CRUSH_STAGGER_SEC = 0.35;
 export const DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC = 0.18;
+export const DEFEND_INPUT_BUFFER_SEC = 0.045;
 
-export const PRIMARY_ATTACK_COMMIT_SEC = 0.16;
+export const PRIMARY_ATTACK_COMMIT_SEC = 0.15;
 export const SPECIAL_ATTACK_COMMIT_SEC = 0.24;
+
+export const MAX_STD_WEAPON_STAGGER_SEC = 0.45;
+export const MAX_BOSS_WEAPON_STAGGER_SEC = 0.22;
+export const PUNISH_HEAVY_PUSHBACK_SEC = 0.06;
 
 export const CRIT_DAMAGE_MULTIPLIER = 1.75;
 export const SPECIAL_DAMAGE_MULTIPLIER = 2.2;
@@ -140,6 +145,7 @@ function clearHeldInputsInPlace(player: PlayerCombatRuntime): void {
   player.defendHeld = false;
   player.defendHoldElapsedSec = 0;
   player.defendDefendedThisHold = false;
+  player.defendBufferRemainingSec = 0;
 }
 
 function computePerfectParryWindowSec(state: CombatState): number {
@@ -212,6 +218,8 @@ function instantiateEnemy(
     comboStep: 0,
     comboFirstHitDefended: false,
     counterStanceRemainingSec: 0,
+    cycleWeaponStaggerAppliedSec: 0,
+    cyclePunishPushbackDone: false,
     moves: definition.moves.map(cloneMove),
     distance: inMelee ? 0 : clampedDistance,
     phase: inMelee ? 'idle' : 'approaching',
@@ -325,6 +333,55 @@ function isPastSpawnCutoff(waveElapsedSec: number, waveDurationSec: number): boo
   return waveElapsedSec + TIME_EPSILON >= waveDurationSec - WAVE_SPAWN_CUTOFF_LEAD_SEC;
 }
 
+function applyWeaponStaggerInPlace(
+  state: CombatState,
+  enemy: ActiveEnemy,
+  isPunish: boolean,
+): number {
+  const rawStagger = state.loadout.staggerSec ?? 0;
+  if (rawStagger <= TIME_EPSILON || enemy.hp <= 0 || state.status !== 'fighting') {
+    return 0;
+  }
+
+  const cap = enemy.isBoss ? MAX_BOSS_WEAPON_STAGGER_SEC : MAX_STD_WEAPON_STAGGER_SEC;
+  const remainingBudget = Math.max(0, roundTime(cap - enemy.cycleWeaponStaggerAppliedSec));
+  if (remainingBudget <= TIME_EPSILON) {
+    return 0;
+  }
+
+  // Never interrupt feints or active 2-hit combo follow-up delays
+  if (enemy.feintRemainingSec > TIME_EPSILON || enemy.pendingComboMoveId !== null) {
+    return 0;
+  }
+
+  if (enemy.phase === 'recover' || enemy.phase === 'idle') {
+    const scaledStagger = roundTime(enemy.isBoss ? rawStagger * 0.5 : rawStagger);
+    const delta = Math.min(remainingBudget, scaledStagger);
+    if (delta <= TIME_EPSILON) return 0;
+    enemy.phaseDurationSec = roundTime(enemy.phaseDurationSec + delta);
+    enemy.cycleWeaponStaggerAppliedSec = roundTime(enemy.cycleWeaponStaggerAppliedSec + delta);
+    return delta;
+  }
+
+  // On non-boss standard enemies during an active Punish Window, heavy hits apply one tiny 0.06s pushback per cycle
+  if (
+    !enemy.isBoss &&
+    isPunish &&
+    !enemy.cyclePunishPushbackDone &&
+    enemy.phase === 'telegraph' &&
+    enemy.comboStep === 0
+  ) {
+    const delta = Math.min(remainingBudget, PUNISH_HEAVY_PUSHBACK_SEC);
+    if (delta <= TIME_EPSILON) return 0;
+    enemy.phaseElapsedSec = Math.max(0, roundTime(enemy.phaseElapsedSec - delta));
+    enemy.cyclePunishPushbackDone = true;
+    enemy.cycleWeaponStaggerAppliedSec = roundTime(enemy.cycleWeaponStaggerAppliedSec + delta);
+    return delta;
+  }
+
+  return 0;
+}
+
 function damageEnemyInPlace(
   state: CombatState,
   events: CombatEvent[],
@@ -380,12 +437,18 @@ function damageEnemyInPlace(
 
   target.hp = Math.max(0, target.hp - effectiveDamage);
 
+  let staggerAddedSec = 0;
+  if (target.hp > 0 && (source === 'attack' || source === 'special')) {
+    staggerAddedSec = applyWeaponStaggerInPlace(state, target, isPunish);
+  }
+
   events.push({
     type: 'enemy_damaged',
     enemyInstanceId: target.instanceId,
     damage: effectiveDamage,
     crit,
     ...(isPunish ? { isPunish: true } : {}),
+    ...(staggerAddedSec > 0 ? { staggerAddedSec } : {}),
     source,
     remainingHp: target.hp,
   });
@@ -673,7 +736,8 @@ function executePrimaryAttackInPlace(
   }
 
   state.player.attackCooldownRemainingSec = state.loadout.attackCooldownSec;
-  state.player.attackCommitRemainingSec = PRIMARY_ATTACK_COMMIT_SEC;
+  state.player.attackCommitRemainingSec =
+    state.loadout.attackCommitSec ?? PRIMARY_ATTACK_COMMIT_SEC;
 
   const inMelee = state.enemy !== null && state.enemy.distance <= TIME_EPSILON;
   if (!inMelee || !state.enemy) {
@@ -741,8 +805,13 @@ function executePrimaryAttackInPlace(
     return true;
   }
 
-  state.player.specialCharge = clampCharge(state.player.specialCharge + (isCrit ? 24 : 18));
-  state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + (isCrit ? 14 : 10));
+  const chargeMult = state.loadout.chargeGainMultiplier ?? 1.0;
+  state.player.specialCharge = clampCharge(
+    state.player.specialCharge + Math.round((isCrit ? 24 : 18) * chargeMult),
+  );
+  state.player.ultimateCharge = clampCharge(
+    state.player.ultimateCharge + Math.round((isCrit ? 14 : 10) * chargeMult),
+  );
 
   const effectiveDisplayDamage = state.enemy.armorIntact
     ? Math.max(1, Math.round(damage * ARMORED_NORMAL_ATTACK_MULTIPLIER))
@@ -848,9 +917,16 @@ function advancePlayerTimers(
     defendHoldElapsedBeforeTick: state.player.defendHoldElapsedSec,
   };
 
+  const prevCommitSec = state.player.attackCommitRemainingSec;
+  const prevBufferSec = state.player.defendBufferRemainingSec;
+
   state.player.attackCommitRemainingSec = Math.max(
     0,
     roundTime(state.player.attackCommitRemainingSec - dt),
+  );
+  state.player.defendBufferRemainingSec = Math.max(
+    0,
+    roundTime(state.player.defendBufferRemainingSec - dt),
   );
   state.player.attackCooldownRemainingSec = Math.max(
     0,
@@ -873,6 +949,25 @@ function advancePlayerTimers(
     state.player.defendHoldElapsedSec = roundTime(state.player.defendHoldElapsedSec + dt);
   }
 
+  // Execute micro-buffered Defend on the exact tick swing commitment finishes
+  if (
+    prevBufferSec > TIME_EPSILON &&
+    state.status === 'fighting' &&
+    !state.player.defendHeld &&
+    state.player.attackCommitRemainingSec <= TIME_EPSILON &&
+    prevCommitSec <= prevBufferSec + TIME_EPSILON &&
+    state.player.guardCrushRemainingSec <= TIME_EPSILON &&
+    state.player.defendCooldownRemainingSec <= TIME_EPSILON
+  ) {
+    state.player.defendBufferRemainingSec = 0;
+    state.player.defendHeld = true;
+    state.player.defendHoldElapsedSec = Math.max(0, roundTime(dt - prevCommitSec));
+    state.player.defendDefendedThisHold = false;
+    snapshot.defendHeldBeforeTick = true;
+    snapshot.defendHoldElapsedBeforeTick = roundTime(-prevCommitSec);
+    events.push({ type: 'player_defend_start' });
+  }
+
   if (state.player.companionBlockBuffRemainingSec > 0) {
     state.player.companionBlockBuffRemainingSec = Math.max(
       0,
@@ -892,6 +987,7 @@ function advancePlayerTimers(
     state.enemy.distance <= TIME_EPSILON &&
     state.player.attackCooldownRemainingSec <= TIME_EPSILON &&
     state.player.guardCrushRemainingSec <= TIME_EPSILON &&
+    state.player.defendBufferRemainingSec <= TIME_EPSILON &&
     !state.player.defendHeld
   ) {
     executePrimaryAttackInPlace(state, rng, events);
@@ -937,14 +1033,16 @@ function resolveEnemyStrike(
   events: CombatEvent[],
 ): void {
   const { defendHeldBeforeTick, defendHoldElapsedBeforeTick } = defendWindowSnapshot;
-  const impactHoldAgeSec = roundTime(defendHoldElapsedBeforeTick + subFrameOffsetSec);
+  const rawImpactHoldAgeSec = roundTime(defendHoldElapsedBeforeTick + subFrameOffsetSec);
+  const defendActiveAtImpact = defendHeldBeforeTick && rawImpactHoldAgeSec >= -TIME_EPSILON;
+  const impactHoldAgeSec = Math.max(0, rawImpactHoldAgeSec);
   const scaledRawDamage = Math.max(1, Math.round(enemy.attackDamage * move.damageMultiplier));
 
   let enemyRecoveryBonusSec = 0;
   let strikeDefended = false;
 
   if (move.defenseType === 'block_only') {
-    if (defendHeldBeforeTick) {
+    if (defendActiveAtImpact) {
       strikeDefended = true;
       const perfectParryWindowSec = computePerfectParryWindowSec(state);
       const isPerfectParry = impactHoldAgeSec <= perfectParryWindowSec + TIME_EPSILON;
@@ -1071,7 +1169,7 @@ function resolveEnemyStrike(
       MAX_DODGE_WINDOW_SEC,
       roundTime(DODGE_WINDOW_SEC + state.loadout.dodgeWindowBonusSec),
     );
-    if (defendHeldBeforeTick && impactHoldAgeSec <= effectiveDodgeWindowSec + TIME_EPSILON) {
+    if (defendActiveAtImpact && impactHoldAgeSec <= effectiveDodgeWindowSec + TIME_EPSILON) {
       strikeDefended = true;
       // Tight Dodge (0.20s window; <= 0.10s is Perfect Dodge)
       const isPerfectDodge = impactHoldAgeSec <= PERFECT_DODGE_WINDOW_SEC + TIME_EPSILON;
@@ -1111,7 +1209,7 @@ function resolveEnemyStrike(
           );
         }
       }
-    } else if (defendHeldBeforeTick) {
+    } else if (defendActiveAtImpact) {
       // Guard Crush: early/held guard shattered by unblockable attack
       const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
         state.player,
@@ -1253,6 +1351,8 @@ function resolveEnemyStrike(
     active.comboFirstHitDefended = false;
     active.pendingComboMoveId = null;
     active.pendingComboDelayRemainingSec = 0;
+    active.cycleWeaponStaggerAppliedSec = 0;
+    active.cyclePunishPushbackDone = false;
     active.phase = 'recover';
     active.phaseElapsedSec = 0;
     const baseRecovery = roundTime(
@@ -1630,6 +1730,7 @@ export function createCombatState(
       shield: 0,
       attackCooldownRemainingSec: 0,
       attackCommitRemainingSec: 0,
+      defendBufferRemainingSec: 0,
       attackHeld: false,
       defendHeld: false,
       defendHoldElapsedSec: 0,
@@ -1838,10 +1939,20 @@ export function pressPlayerDefend(state: CombatState): CombatStepResult {
   if (
     state.status !== 'fighting' ||
     state.player.defendHeld ||
-    state.player.attackCommitRemainingSec > TIME_EPSILON ||
     state.player.guardCrushRemainingSec > TIME_EPSILON ||
     state.player.defendCooldownRemainingSec > TIME_EPSILON
   ) {
+    return { state, events: [] };
+  }
+
+  // Tight 45ms micro input buffer: captures Defend pressed on the final sliver of swing commitment
+  // while continuing to reject early greedy commits (> 45ms remaining).
+  if (state.player.attackCommitRemainingSec > TIME_EPSILON) {
+    if (state.player.attackCommitRemainingSec <= DEFEND_INPUT_BUFFER_SEC + TIME_EPSILON) {
+      const next = cloneCombatState(state);
+      next.player.defendBufferRemainingSec = DEFEND_INPUT_BUFFER_SEC;
+      return { state: next, events: [] };
+    }
     return { state, events: [] };
   }
 
@@ -1849,6 +1960,7 @@ export function pressPlayerDefend(state: CombatState): CombatStepResult {
   next.player.defendHeld = true;
   next.player.defendHoldElapsedSec = 0;
   next.player.defendDefendedThisHold = false;
+  next.player.defendBufferRemainingSec = 0;
 
   return {
     state: next,
@@ -1857,11 +1969,16 @@ export function pressPlayerDefend(state: CombatState): CombatStepResult {
 }
 
 /**
- * Releases a held Defend stance. Applies a brief `0.18s` recovery cooldown if no
- * strike was defended during that hold (prevents rapid macro tapping).
+ * Releases a held Defend stance (or cancels a pending 45ms buffered Defend press).
+ * Applies a brief `0.18s` recovery cooldown if no strike was defended during an active hold.
  */
 export function releasePlayerDefend(state: CombatState): CombatStepResult {
   if (!state.player.defendHeld) {
+    if (state.player.defendBufferRemainingSec > TIME_EPSILON) {
+      const next = cloneCombatState(state);
+      next.player.defendBufferRemainingSec = 0;
+      return { state: next, events: [] };
+    }
     return { state, events: [] };
   }
 
@@ -1911,7 +2028,11 @@ export function setPlayerAttackHeld(
  * penalty on window blur, pause, bag open, or wave transitions.
  */
 export function clearPlayerHeldInputs(state: CombatState): CombatState {
-  if (!state.player.attackHeld && !state.player.defendHeld) {
+  if (
+    !state.player.attackHeld &&
+    !state.player.defendHeld &&
+    state.player.defendBufferRemainingSec <= TIME_EPSILON
+  ) {
     return state;
   }
   const next = cloneCombatState(state);
@@ -1965,8 +2086,11 @@ export function triggerPlayerSpecial(
   const next = cloneCombatState(state);
   const events: CombatEvent[] = [];
 
+  const chargeMult = next.loadout.chargeGainMultiplier ?? 1.0;
   next.player.specialCharge = 0;
-  next.player.ultimateCharge = clampCharge(next.player.ultimateCharge + 15);
+  next.player.ultimateCharge = clampCharge(
+    next.player.ultimateCharge + Math.round(15 * chargeMult),
+  );
   next.player.attackCooldownRemainingSec = Math.max(
     next.player.attackCooldownRemainingSec,
     next.loadout.attackCooldownSec,
@@ -1974,6 +2098,7 @@ export function triggerPlayerSpecial(
   next.player.attackCommitRemainingSec = Math.max(
     next.player.attackCommitRemainingSec,
     SPECIAL_ATTACK_COMMIT_SEC,
+    next.loadout.attackCommitSec ?? PRIMARY_ATTACK_COMMIT_SEC,
   );
 
   const isCrit = rng() < next.loadout.critChance;

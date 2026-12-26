@@ -14,6 +14,7 @@ import {
   getOrthogonallyAdjacentItems,
   getShapeDimensions,
   getSwapPlan,
+  mergeItems,
   moveItem,
   normalizeShape,
   placeItem,
@@ -24,9 +25,13 @@ import {
 } from '../index';
 
 describe('Shapes & Rotation', () => {
-  it('defines uniform 1x2 footprints for weapons and armor and varied polyominoes for relics', () => {
+  it('defines 1x2 footprints for one-handed weapons/armor, 1x3 for two-handed weapons, and varied polyominoes for relics', () => {
     for (const weapon of STARTER_WEAPONS) {
-      expect(weapon.shape).toEqual(SHAPES['1x2']);
+      if (weapon.archetype === 'greatsword' || weapon.archetype === 'arcane_staff') {
+        expect(weapon.shape).toEqual(SHAPES['1x3']);
+      } else {
+        expect(weapon.shape).toEqual(SHAPES['1x2']);
+      }
     }
     for (const armor of STARTER_ARMOR) {
       expect(armor.shape).toEqual(SHAPES['1x2']);
@@ -37,6 +42,59 @@ describe('Shapes & Rotation', () => {
     expect(relicShapes).toContainEqual(SHAPES.L);
     expect(relicShapes).toContainEqual(SHAPES.T);
     expect(relicShapes).toContainEqual(SHAPES.hook);
+  });
+
+  it('normalizes 1x3 two-handed weapon rotations and supports placement, findFirstFit, swap & merge', () => {
+    expect(SHAPES['1x3']).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    expect(rotateShape(SHAPES['1x3'], 1)).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+    ]);
+    expect(rotateShape(SHAPES['1x3'], 2)).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    expect(rotateShape(SHAPES['1x3'], 3)).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+    ]);
+    expect(getShapeDimensions(SHAPES['1x3'])).toEqual({ rows: 3, cols: 1 });
+    expect(getShapeDimensions(rotateShapeByDegrees(SHAPES['1x3'], 90))).toEqual({
+      rows: 1,
+      cols: 3,
+    });
+
+    let grid = createEmptyGrid();
+    const gs1 = createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'common', 'gs_1');
+    const gs2 = createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'common', 'gs_2');
+    const staff = createItemInstance(ITEMS_BY_ID.arcane_staff, 'common', 'stf_1');
+
+    const fit1 = findFirstFit(grid, gs1.shape);
+    expect(fit1).toEqual({ row: 0, col: 0, rotation: 0 });
+    grid = placeItem(grid, gs1, 0, 0, 0);
+    grid = placeItem(grid, gs2, 0, 1, 0);
+    grid = placeItem(grid, staff, 3, 0, 90);
+    expect(getOccupiedCellCount(grid)).toBe(9);
+
+    // Swap horizontal staff onto vertical gs2 column cleanly
+    expect(canSwapGridItem(grid, 'stf_1', 0, 2, 0)).toBe(false);
+    expect(canSwapGridItem(grid, 'stf_1', 0, 1, 0)).toBe(true);
+    const swapped = swapGridItems(grid, 'stf_1', 0, 1, 0);
+    expect(swapped.displacedId).toBe('gs_2');
+
+    // Merge two 1x3 Greatswords -> preserves 1x3 footprint and tempo stats
+    const merged = mergeItems(grid, 'gs_1', 'gs_2', { newInstanceId: 'gs_unc' });
+    expect(merged.mergedItem.rarity).toBe('uncommon');
+    expect(merged.mergedItem.shape).toEqual(SHAPES['1x3']);
+    expect(merged.mergedItem.attackCooldownSec).toBe(0.62);
+    expect(merged.mergedItem.staggerSec).toBe(0.22);
   });
 
   it('normalizes 90°, 180°, 270°, and 360° clockwise rotations back to (0, 0) origin', () => {

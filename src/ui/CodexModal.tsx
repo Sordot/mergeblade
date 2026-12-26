@@ -4,7 +4,13 @@ import { BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES_BY_ID } from '../data/classes';
 import { ALL_ENEMIES } from '../data/enemies';
 import { STARTER_ARMOR, STARTER_ITEMS, STARTER_RELICS, STARTER_WEAPONS } from '../data/items';
-import { MASTERY_FEATS, UI_THEMES, getShapeDimensions, type ItemDefinition } from '../engine';
+import {
+  MASTERY_FEATS,
+  UI_THEMES,
+  getShapeDimensions,
+  getWeaponTempoProfile,
+  type ItemDefinition,
+} from '../engine';
 import { useGameStore } from '../store/gameStore';
 
 export type CodexTab = 'gear' | 'bestiary' | 'history' | 'feats';
@@ -103,7 +109,36 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
               </div>
 
               {isSeen ? (
-                <p className="codex-item-desc">{item.description ?? 'Standard combat equipment.'}</p>
+                <>
+                  {item.category === 'weapon' &&
+                    (() => {
+                      const tempo = getWeaponTempoProfile(item);
+                      const baseDmg = item.baseStats.damage ?? 0;
+                      const dps = Math.round((baseDmg / tempo.attackCooldownSec) * 10) / 10;
+                      return (
+                        <div className="inspector-stats-row">
+                          <span className="stat-chip">
+                            {tempo.attackCooldownSec.toFixed(2)}s • {tempo.speedLabel}
+                          </span>
+                          <span className="stat-chip">
+                            ATK {baseDmg} ({dps} DPS)
+                          </span>
+                          {tempo.staggerSec > 0 && (
+                            <span className="stat-chip">
+                              +{tempo.staggerSec.toFixed(2)}s Stagger (Boss +
+                              {(tempo.staggerSec * 0.5).toFixed(2)}s)
+                            </span>
+                          )}
+                          {tempo.chargeGainMultiplier > 1 && (
+                            <span className="affix-chip">
+                              +{Math.round((tempo.chargeGainMultiplier - 1) * 100)}% Charge
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  <p className="codex-item-desc">{item.description ?? 'Standard combat equipment.'}</p>
+                </>
               ) : (
                 <p className="codex-item-desc codex-item-desc--muted">
                   Loot, equip, or forge this piece in a run to record it.
@@ -188,7 +223,7 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
         <div className="codex-body">
           {tab === 'gear' && (
             <div className="codex-section-stack">
-              {renderGearGroup('Weapons (1×2)', STARTER_WEAPONS)}
+              {renderGearGroup('Weapons (1×2 & 1×3)', STARTER_WEAPONS)}
               {renderGearGroup('Armor (1×2)', STARTER_ARMOR)}
               {renderGearGroup('Polyomino Synergy Relics', STARTER_RELICS)}
 

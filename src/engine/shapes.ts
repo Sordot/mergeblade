@@ -13,6 +13,11 @@ export const SHAPES: Readonly<Record<ShapeId, ShapeCells>> = {
     [0, 0],
     [1, 0],
   ],
+  '1x3': [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+  ],
   L: [
     [0, 0],
     [1, 0],

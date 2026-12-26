@@ -1,4 +1,4 @@
-import type { CombatEvent, Rarity } from '../engine';
+import type { CombatEvent, Rarity, WeaponVisualArchetype } from '../engine';
 
 const AUDIO_STORAGE_KEY = 'mergeblade_audio_v1';
 
@@ -246,7 +246,12 @@ class ProceduralSfxEngine {
     src.stop(startTime + durationSec + 0.02);
   }
 
-  public playAttack(kind: 'basic' | 'special' | 'ultimate', crit: boolean, punish: boolean): void {
+  public playAttack(
+    kind: 'basic' | 'special' | 'ultimate',
+    crit: boolean,
+    punish: boolean,
+    weaponArchetype: WeaponVisualArchetype = 'sword',
+  ): void {
     this.withActiveContext((ctx, now, master) => {
       const pitchBoost = (crit ? 1.24 : 1) * (punish ? 1.18 : 1);
       if (kind === 'ultimate') {
@@ -256,10 +261,39 @@ class ProceduralSfxEngine {
       } else if (kind === 'special') {
         this.playFilteredNoise(ctx, now, 0.14, 'bandpass', 1450 * pitchBoost, 1.8, 0.2 * master);
         this.playTone(ctx, now, 0.17, 360 * pitchBoost, 190, 'sawtooth', 0.16 * master);
+      } else if (weaponArchetype === 'dagger') {
+        // Quick high-frequency metallic flick
+        this.playFilteredNoise(ctx, now, 0.06, 'highpass', 2400 * pitchBoost, 1.3, 0.13 * master);
+        this.playTone(ctx, now, 0.055, 680 * pitchBoost, 410 * pitchBoost, 'triangle', 0.1 * master);
+      } else if (weaponArchetype === 'axe') {
+        // Chunky medium-heavy chopping cleave
+        this.playFilteredNoise(ctx, now, 0.11, 'bandpass', 1150 * pitchBoost, 1.2, 0.16 * master);
+        this.playTone(ctx, now, 0.11, 310 * pitchBoost, 145 * pitchBoost, 'sawtooth', 0.12 * master);
+      } else if (weaponArchetype === 'warhammer') {
+        // Deep resonant crushing thud + iron ring
+        this.playFilteredNoise(ctx, now, 0.13, 'lowpass', 720 * pitchBoost, 1.0, 0.19 * master);
+        this.playTone(ctx, now, 0.15, 175 * pitchBoost, 68, 'sawtooth', 0.18 * master);
+        this.playTone(ctx, now + 0.015, 0.12, 420 * pitchBoost, 260, 'triangle', 0.09 * master);
+      } else if (weaponArchetype === 'greatsword') {
+        // Massive heavy obsidian cleave + steel overtone
+        this.playFilteredNoise(ctx, now, 0.15, 'bandpass', 920 * pitchBoost, 1.1, 0.2 * master);
+        this.playTone(ctx, now, 0.17, 210 * pitchBoost, 84, 'sawtooth', 0.18 * master);
+        this.playTone(ctx, now + 0.02, 0.16, 520 * pitchBoost, 340, 'triangle', 0.11 * master);
+      } else if (weaponArchetype === 'arcane_staff') {
+        // Crystalline chime-boom
+        this.playTone(ctx, now, 0.14, 240 * pitchBoost, 105, 'triangle', 0.15 * master);
+        this.playTone(ctx, now, 0.18, 880 * pitchBoost, 1320 * pitchBoost, 'sine', 0.12 * master);
+        this.playFilteredNoise(ctx, now, 0.1, 'highpass', 2100 * pitchBoost, 1.5, 0.11 * master);
       } else {
         this.playFilteredNoise(ctx, now, 0.09, 'highpass', 1600 * pitchBoost, 1.1, 0.14 * master);
         this.playTone(ctx, now, 0.085, 420 * pitchBoost, 220 * pitchBoost, 'triangle', 0.11 * master);
       }
+    });
+  }
+
+  public playHeavyStagger(): void {
+    this.withActiveContext((ctx, now, master) => {
+      this.playTone(ctx, now, 0.11, 135, 62, 'sine', 0.14 * master);
     });
   }
 
@@ -419,6 +453,33 @@ class ProceduralSfxEngine {
     });
   }
 
+  public playCompanionRattle(): void {
+    this.withActiveContext((ctx, now, master) => {
+      // Arcane violet-gold rising summoning chime
+      this.playTone(ctx, now, 0.44, 310, 860, 'sine', 0.11 * master);
+      this.playTone(ctx, now + 0.1, 0.12, 587.33, 783.99, 'triangle', 0.09 * master);
+      this.playTone(ctx, now + 0.24, 0.14, 783.99, 1046.5, 'sine', 0.1 * master);
+    });
+  }
+
+  public playCompanionFusion(): void {
+    this.withActiveContext((ctx, now, master) => {
+      // Ascending celebratory harmonic fusion arpeggio + octave shimmer
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      notes.forEach((freq, idx) => {
+        this.playTone(
+          ctx,
+          now + idx * 0.065,
+          0.36,
+          freq,
+          freq * 1.01,
+          idx % 2 === 0 ? 'triangle' : 'sine',
+          0.15 * master,
+        );
+      });
+    });
+  }
+
   public playSalvageClink(): void {
     this.withActiveContext((ctx, now, master) => {
       this.playTone(ctx, now, 0.09, 1180, 1480, 'sine', 0.11 * master);
@@ -439,7 +500,12 @@ class ProceduralSfxEngine {
       switch (event.type) {
         case 'player_attack':
           if (event.hit) {
-            this.playAttack(event.kind, event.crit, Boolean(event.isPunish));
+            this.playAttack(event.kind, event.crit, Boolean(event.isPunish), event.weaponArchetype);
+          }
+          break;
+        case 'enemy_damaged':
+          if (event.staggerAddedSec && event.staggerAddedSec >= 0.08) {
+            this.playHeavyStagger();
           }
           break;
         case 'player_blocked':

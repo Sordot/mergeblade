@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import { calculateCompanionEffectivePower } from '../engine';
-import { useGameStore } from '../store/gameStore';
+import { useGameStore, type CompanionFuseFlash } from '../store/gameStore';
 
 const ROLE_LABELS = {
   attack: 'ATK',
@@ -11,6 +12,26 @@ const ROLE_LABELS = {
 export function CompanionBar() {
   // Stable roster metadata reference (only changes when recruiting/leveling companions)
   const roster = useGameStore((state) => state.companions.companions);
+  const lastCompanionFuse = useGameStore((state) => state.lastCompanionFuse);
+  const clearLastCompanionFuse = useGameStore((state) => state.clearLastCompanionFuse);
+  const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
+
+  const [activeFuse, setActiveFuse] = useState<CompanionFuseFlash | null>(null);
+
+  useEffect(() => {
+    if (!lastCompanionFuse) return;
+    setActiveFuse(lastCompanionFuse);
+    const timer = window.setTimeout(
+      () => {
+        setActiveFuse((curr) =>
+          curr?.timestamp === lastCompanionFuse.timestamp ? null : curr,
+        );
+        clearLastCompanionFuse();
+      },
+      reducedMotion ? 500 : 1250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [lastCompanionFuse, reducedMotion, clearLastCompanionFuse]);
 
   // Primitive quantized signature (~10-15Hz bar steps + immediate trigger pulse toggle)
   const progressSignature = useGameStore((state) => {
@@ -41,6 +62,7 @@ export function CompanionBar() {
             const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
             const readinessPct = Number(pctStr);
             const justTriggered = pulseStr === '1';
+            const justFused = activeFuse?.instanceId === companion.instanceId;
 
             return (
               <div
@@ -49,11 +71,17 @@ export function CompanionBar() {
                   'companion-pill',
                   `companion-pill--${companion.rarity}`,
                   justTriggered ? 'companion-pill--pulse' : '',
+                  justFused ? 'companion-pill--fused-celebration' : '',
                 ]
                   .filter(Boolean)
                   .join(' ')}
                 title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${effectivePower} power / ${companion.cooldownSec}s)`}
               >
+                {justFused && activeFuse && (
+                  <span className="companion-fuse-float" aria-live="polite">
+                    ★ LV.{activeFuse.newLevel}!
+                  </span>
+                )}
                 {spriteAtlas.getCompanionIconUrl(companion.id) ? (
                   <img
                     src={spriteAtlas.getCompanionIconUrl(companion.id)!}

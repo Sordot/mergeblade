@@ -19,12 +19,15 @@ import {
   COUNTER_STANCE_DAMAGE_DEALT_RATIO,
   COUNTER_STANCE_REFLECT_RATIO,
   DEFEND_COMPANION_PARRY_SHIELD_BASE,
+  DEFEND_INPUT_BUFFER_SEC,
   DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
   ENDLESS_BOSS_MIN_TELEGRAPH_MULT,
   GUARD_CRUSH_STAGGER_SEC,
   HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
   INTER_SPAWN_DELAY_SEC,
+  MAX_BOSS_WEAPON_STAGGER_SEC,
   MAX_COMBAT_DT_SEC,
+  MAX_STD_WEAPON_STAGGER_SEC,
   NORMAL_BLOCK_MITIGATION_RATIO,
   PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC,
   PRIMARY_ATTACK_COMMIT_SEC,
@@ -205,8 +208,8 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
 
           if (
             !state.player.defendHeld &&
-            sinceLastSwingSec >= 0.08 &&
-            sinceLastSwingSec <= PRIMARY_ATTACK_COMMIT_SEC
+            sinceLastSwingSec >= 0.05 &&
+            sinceLastSwingSec < Math.max(0.06, state.loadout.attackCommitSec - DEFEND_INPUT_BUFFER_SEC)
           ) {
             const before = state;
             const res = pressPlayerDefend(state);
@@ -1761,5 +1764,199 @@ describe('Pure Combat Simulation Engine', () => {
     state = triggerPlayerSpecial(state, () => 0.99).state;
     expect(state.enemy?.armorIntact).toBe(true);
     expect(state.enemy?.endlessPoiseRefreshesDone).toBe(2);
+  });
+
+  it('differentiates Dagger vs Greatsword attack cadence, per-hit damage, and Runic Staff 1.3x charge gain', () => {
+    const dummy: EnemyDefinition = {
+      ...ENEMIES_BY_ID.iron_brute,
+      id: 'tempo_dummy',
+      maxHp: 5000,
+      firstIdleSec: 5,
+    };
+
+    const runHoldWindow = (weaponId: string) => {
+      const grid = placeItem(
+        createEmptyGrid(),
+        createItemInstance(ITEMS_BY_ID[weaponId], 'common', `w_${weaponId}`),
+        0,
+        0,
+        0,
+      );
+      const loadout = computePlayerLoadout(grid);
+      let state = createCombatState(loadout, createCompanionSystem([]), 1, [dummy]);
+      state = spawnCombatEnemy(state, dummy, 0);
+      const startRes = setPlayerAttackHeld(state, true, () => 0.99);
+      state = startRes.state;
+      const events: CombatEvent[] = [...startRes.events];
+      const sim = advanceCombat(state, 2.5, 0.02, () => 0.99);
+      events.push(...sim.events);
+      const hits = events.filter((e) => e.type === 'player_attack' && e.hit);
+      const firstHit = hits[0];
+      return {
+        hitCount: hits.length,
+        dmgPerHit: firstHit?.type === 'player_attack' ? firstHit.damage : 0,
+        specialChargeAfterFirst: startRes.state.player.specialCharge,
+      };
+    };
+
+    const daggerRes = runHoldWindow('rogue_dagger');
+    const swordRes = runHoldWindow('iron_sword');
+    const staffRes = runHoldWindow('arcane_staff');
+    const gsRes = runHoldWindow('obsidian_greatsword');
+
+    expect(daggerRes.hitCount).toBeGreaterThan(swordRes.hitCount);
+    expect(swordRes.hitCount).toBeGreaterThan(gsRes.hitCount);
+    expect(gsRes.dmgPerHit).toBeGreaterThan(swordRes.dmgPerHit);
+    expect(swordRes.dmgPerHit).toBeGreaterThan(daggerRes.dmgPerHit);
+    // Runic Staff gains 1.30x Special charge per hit (Math.round(18 * 1.3) = 23 vs 18)
+    expect(staffRes.specialChargeAfterFirst).toBe(Math.round(18 * 1.3));
+    expect(swordRes.specialChargeAfterFirst).toBe(18);
+  });
+
+  it('caps heavy weapon stagger per move cycle (0.45s std / 0.22s boss) and never interrupts Boss telegraphs', () => {
+    const gsGrid = placeItem(
+      createEmptyGrid(),
+      createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'common', 'gs_1'),
+      0,
+      0,
+      0,
+    );
+    const loadout = computePlayerLoadout(gsGrid);
+
+    // 1. Standard enemy in recovery: repeated Greatsword hits cap cleanly at MAX_STD_WEAPON_STAGGER_SEC (0.45s)
+    const dummy: EnemyDefinition = {
+      ...ENEMIES_BY_ID.iron_brute,
+      id: 'stagger_std',
+      maxHp: 3000,
+    };
+    let stdState = createCombatState(loadout, createCompanionSystem([]), 1, [dummy]);
+    stdState = spawnCombatEnemy(stdState, dummy, 0);
+    stdState = {
+      ...stdState,
+      enemy: {
+        ...stdState.enemy!,
+        phase: 'recover',
+        phaseElapsedSec: 0,
+        phaseDurationSec: 0.6,
+        cycleWeaponStaggerAppliedSec: 0,
+      },
+    };
+
+    let totalAddedStd = 0;
+    for (let i = 0; i < 4; i++) {
+      const ready: CombatState = {
+        ...stdState,
+        player: { ...stdState.player, attackCooldownRemainingSec: 0 },
+      };
+      const res = triggerPlayerAttack(ready, () => 0.99);
+      stdState = res.state;
+      for (const ev of res.events) {
+        if (ev.type === 'enemy_damaged' && ev.staggerAddedSec) {
+          totalAddedStd += ev.staggerAddedSec;
+        }
+      }
+    }
+    expect(totalAddedStd).toBeCloseTo(MAX_STD_WEAPON_STAGGER_SEC, 4);
+    expect(stdState.enemy!.cycleWeaponStaggerAppliedSec).toBeCloseTo(MAX_STD_WEAPON_STAGGER_SEC, 4);
+    expect(stdState.enemy!.phaseDurationSec).toBeCloseTo(0.6 + MAX_STD_WEAPON_STAGGER_SEC, 4);
+
+    // 2. Boss in recovery receives halved stagger (+0.11s/hit) capped at MAX_BOSS_WEAPON_STAGGER_SEC (0.22s)
+    const bossDef = ENEMIES_BY_ID.iron_warlord;
+    let bossState = createCombatState(loadout, createCompanionSystem([]), 5, [bossDef]);
+    bossState = spawnCombatEnemy(bossState, bossDef, 0);
+    bossState = {
+      ...bossState,
+      enemy: {
+        ...bossState.enemy!,
+        phase: 'recover',
+        phaseElapsedSec: 0,
+        phaseDurationSec: 0.6,
+        cycleWeaponStaggerAppliedSec: 0,
+      },
+    };
+    let totalAddedBoss = 0;
+    for (let i = 0; i < 4; i++) {
+      const ready: CombatState = {
+        ...bossState,
+        player: { ...bossState.player, attackCooldownRemainingSec: 0 },
+      };
+      const res = triggerPlayerAttack(ready, () => 0.99);
+      bossState = res.state;
+      for (const ev of res.events) {
+        if (ev.type === 'enemy_damaged' && ev.staggerAddedSec) {
+          totalAddedBoss += ev.staggerAddedSec;
+        }
+      }
+    }
+    expect(totalAddedBoss).toBeCloseTo(MAX_BOSS_WEAPON_STAGGER_SEC, 4);
+    expect(bossState.enemy!.cycleWeaponStaggerAppliedSec).toBeCloseTo(
+      MAX_BOSS_WEAPON_STAGGER_SEC,
+      4,
+    );
+
+    // 3. Boss active telegraph is NEVER interrupted or pushed back by heavy weapon stagger
+    const bossTelegraph: CombatState = {
+      ...bossState,
+      player: {
+        ...bossState.player,
+        attackCooldownRemainingSec: 0,
+        punishWindowRemainingSec: 1.0,
+      },
+      enemy: {
+        ...bossState.enemy!,
+        phase: 'telegraph',
+        phaseElapsedSec: 0.3,
+        phaseDurationSec: 0.8,
+        cycleWeaponStaggerAppliedSec: 0,
+      },
+    };
+    const hitDuringTelegraph = triggerPlayerAttack(bossTelegraph, () => 0.99);
+    expect(hitDuringTelegraph.state.enemy!.phase).toBe('telegraph');
+    expect(hitDuringTelegraph.state.enemy!.phaseElapsedSec).toBe(0.3);
+    expect(hitDuringTelegraph.state.enemy!.phaseDurationSec).toBe(0.8);
+  });
+
+  it('buffers Defend pressed within the final 45ms of swing commit while rejecting early mid-swing presses', () => {
+    const swordGrid = placeItem(
+      createEmptyGrid(),
+      createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sw_1'),
+      0,
+      0,
+      0,
+    );
+    const loadout = computePlayerLoadout(swordGrid);
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, getWaveEnemyDefinitions(1));
+    state = spawnCombatEnemy(state, ENEMIES_BY_ID.road_bandit, 0);
+
+    // Trigger primary Sword swing -> 0.15s commit
+    const swung = triggerPlayerAttack(state, () => 0.99).state;
+    expect(swung.player.attackCommitRemainingSec).toBeCloseTo(0.15, 4);
+
+    // Early mid-swing press (0.10s left > 0.045s) is strictly rejected
+    const midSwing = tickCombat(swung, 0.05, () => 0.99).state;
+    expect(midSwing.player.attackCommitRemainingSec).toBeCloseTo(0.1, 4);
+    const rejected = pressPlayerDefend(midSwing);
+    expect(rejected.state).toBe(midSwing);
+    expect(rejected.state.player.defendHeld).toBe(false);
+    expect(rejected.state.player.defendBufferRemainingSec).toBe(0);
+
+    // Tail-end press (0.03s left <= 0.045s) buffers cleanly and executes automatically when commit clears
+    const tailSwing = tickCombat(midSwing, 0.07, () => 0.99).state;
+    expect(tailSwing.player.attackCommitRemainingSec).toBeCloseTo(0.03, 4);
+    const buffered = pressPlayerDefend(tailSwing).state;
+    expect(buffered.player.defendHeld).toBe(false);
+    expect(buffered.player.defendBufferRemainingSec).toBeCloseTo(DEFEND_INPUT_BUFFER_SEC, 4);
+
+    // Releasing before commit clears cancels buffer cleanly with 0 cooldown penalty
+    const cancelled = releasePlayerDefend(buffered).state;
+    expect(cancelled.player.defendBufferRemainingSec).toBe(0);
+    expect(cancelled.player.defendCooldownRemainingSec).toBe(0);
+
+    // Re-buffer and tick past commit -> Defend activates automatically!
+    const rebuffered = pressPlayerDefend(tailSwing).state;
+    const afterCommit = tickCombat(rebuffered, 0.04, () => 0.99);
+    expect(afterCommit.state.player.defendHeld).toBe(true);
+    expect(afterCommit.state.player.defendBufferRemainingSec).toBe(0);
+    expect(afterCommit.events.some((e) => e.type === 'player_defend_start')).toBe(true);
   });
 });

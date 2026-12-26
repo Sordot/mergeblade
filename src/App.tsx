@@ -5,19 +5,32 @@ import { sfx } from './audio/sfx';
 import { isUiThemeUnlocked } from './engine';
 import { subscribeCombatEvents, useGameStore } from './store/gameStore';
 import { BackpackDrawer } from './ui/BackpackDrawer';
-import { ChestRevealOverlay } from './ui/ChestRevealOverlay';
 import { CombatViewport } from './ui/CombatViewport';
-import { RunSummaryModal } from './ui/RunSummaryModal';
-import { SandboxToolbar } from './ui/SandboxToolbar';
+import { RoadForkBar } from './ui/RoadForkBar';
 import { TitleScreen } from './ui/TitleScreen';
 
 const LazySettingsModal = lazy(() =>
   import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
+const LazyRunSummaryModal = lazy(() =>
+  import('./ui/RunSummaryModal').then((m) => ({ default: m.RunSummaryModal })),
+);
+const LazyCompanionBoxOverlay = lazy(() =>
+  import('./ui/CompanionBoxOverlay').then((m) => ({ default: m.CompanionBoxOverlay })),
+);
+const LazyChestRevealOverlay = lazy(() =>
+  import('./ui/ChestRevealOverlay').then((m) => ({ default: m.ChestRevealOverlay })),
+);
+const LazySandboxToolbar = lazy(() =>
+  import('./ui/SandboxToolbar').then((m) => ({ default: m.SandboxToolbar })),
+);
 
 export function App() {
   const screen = useGameStore((state) => state.screen);
   const isSettingsOpen = useGameStore((state) => state.isSettingsOpen);
+  const showRunSummary = useGameStore((state) => state.showRunSummary);
+  const hasChestReveal = useGameStore((state) => state.pendingChestReveal !== null);
+  const hasCompanionReveal = useGameStore((state) => state.pendingCompanionReveal !== null);
   const devModeEnabled = useGameStore((state) => state.devModeEnabled);
   const toastMessage = useGameStore((state) => state.toastMessage);
   const clearToast = useGameStore((state) => state.clearToast);
@@ -62,7 +75,11 @@ export function App() {
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
     >
       <main className="app-shell">
-        {devModeEnabled && screen === 'playing' && <SandboxToolbar />}
+        {devModeEnabled && screen === 'playing' && (
+          <Suspense fallback={null}>
+            <LazySandboxToolbar />
+          </Suspense>
+        )}
 
         <div className="stage-shell">
           {toastMessage && (
@@ -84,9 +101,23 @@ export function App() {
           ) : (
             <>
               <CombatViewport />
+              <RoadForkBar />
               <BackpackDrawer />
-              <ChestRevealOverlay />
-              <RunSummaryModal />
+              {hasChestReveal && (
+                <Suspense fallback={null}>
+                  <LazyChestRevealOverlay />
+                </Suspense>
+              )}
+              {hasCompanionReveal && (
+                <Suspense fallback={null}>
+                  <LazyCompanionBoxOverlay />
+                </Suspense>
+              )}
+              {showRunSummary && (
+                <Suspense fallback={null}>
+                  <LazyRunSummaryModal />
+                </Suspense>
+              )}
             </>
           )}
 

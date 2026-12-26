@@ -3,15 +3,16 @@ import {
   getAscensionModifiers,
   getCampBonuses,
   getDiscountedForgeCost,
+  getItemSynergyInfo,
   getSalvageValue,
+  getWeaponTempoProfile,
   isEpicOrHigher,
   type BonusAffix,
   type ItemInstance,
-  type Rotation,
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
-function formatAffixLabel(affix: BonusAffix): string {
+export function formatAffixLabel(affix: BonusAffix): string {
   switch (affix.type) {
     case 'bonusDamage':
       return `+${affix.value} DMG`;
@@ -32,9 +33,25 @@ function formatAffixLabel(affix: BonusAffix): string {
   }
 }
 
-function formatStatChips(item: ItemInstance): string[] {
+export function formatStatChips(item: ItemInstance): string[] {
   const chips: string[] = [];
   if (item.stats.damage !== undefined) chips.push(`DMG ${item.stats.damage}`);
+  if (item.category === 'weapon') {
+    const tempo = getWeaponTempoProfile(item);
+    chips.push(`${tempo.attackCooldownSec.toFixed(2)}s • ${tempo.speedLabel}`);
+    if (item.stats.damage !== undefined) {
+      const dps = Math.round((item.stats.damage / tempo.attackCooldownSec) * 10) / 10;
+      chips.push(`${dps} DPS`);
+    }
+    if (tempo.staggerSec > 0) {
+      chips.push(
+        `+${tempo.staggerSec.toFixed(2)}s Stagger (Boss +${(tempo.staggerSec * 0.5).toFixed(2)}s)`,
+      );
+    }
+    if (tempo.chargeGainMultiplier > 1) {
+      chips.push(`+${Math.round((tempo.chargeGainMultiplier - 1) * 100)}% Charge`);
+    }
+  }
   if (item.stats.armor !== undefined) chips.push(`ARM ${item.stats.armor}`);
   if (item.stats.maxHp !== undefined) chips.push(`HP +${item.stats.maxHp}`);
   if (item.stats.critChance !== undefined) {
@@ -50,60 +67,33 @@ function formatStatChips(item: ItemInstance): string[] {
   return chips;
 }
 
-function getRelicSynergyHint(archetype: string): string | null {
-  switch (archetype) {
-    case 'flame_relic':
-      return 'Status: Applies Burn (stacking DoT every 0.5s). Synergy: Adjacent Weapon +10% DMG.';
-    case 'frost_relic':
-      return 'Status: Applies Chill (-15% enemy recovery, +8% non-boss telegraph). Synergy: Adjacent Gear +0.15x Punish.';
-    case 'storm_relic':
-      return 'Status: Applies Shock (3 stacks burst 0.6x ATK +10 Spec). Synergy: Adjacent Weapon +6% Crit.';
-    case 'bastion_relic':
-      return 'Synergy: Each adjacent Armor grants +15% Armor & Max HP.';
-    case 'blood_relic':
-      return 'Status: Crits/Punish apply Bleed (procs on enemy strike & Special). Synergy: Adj Weapon +12% DMG, Armor +15%.';
-    case 'chrono_prism':
-      return 'Status: Applies Chill & Shock. Synergy: Each adjacent Weapon or Armor grants +0.15x Punish & +4% Crit.';
-    case 'titan_core':
-      return '2x2 Anchor: Adjacent Weapons +12% DMG • Adjacent Armor +15% Armor & HP • Counts toward 2× Bastion.';
-    default:
-      return null;
-  }
-}
-
 export function ItemInspector() {
   const selectedItem = useGameStore((state) => state.selectedItem);
   const grid = useGameStore((state) => state.grid);
+  const loadout = useGameStore((state) => state.loadout);
   const scrap = useGameStore((state) => state.scrap);
   const meta = useGameStore((state) => state.meta);
   const ascensionLevel = useGameStore((state) => state.ascensionLevel);
-  const activeSynergies = useGameStore((state) => state.loadout.activeSynergies);
   const lootTray = useGameStore((state) => state.lootTray);
-  const trayRotations = useGameStore((state) => state.trayRotations);
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
   const autoFitTrayItem = useGameStore((state) => state.autoFitTrayItem);
   const salvageItem = useGameStore((state) => state.salvageItem);
   const rerollGridItemAffix = useGameStore((state) => state.rerollGridItemAffix);
 
   let resolvedItem: ItemInstance | undefined;
-  let currentRotation: Rotation = 0;
 
   if (selectedItem?.source === 'grid') {
-    const placed = grid.items[selectedItem.instanceId];
-    resolvedItem = placed;
-    if (placed) currentRotation = placed.rotation;
+    resolvedItem = grid.items[selectedItem.instanceId];
   } else if (selectedItem?.source === 'tray') {
     resolvedItem = lootTray.find((entry) => entry.instanceId === selectedItem.instanceId);
-    if (resolvedItem) {
-      currentRotation = trayRotations[resolvedItem.instanceId] ?? 0;
-    }
   }
 
   if (!selectedItem || !resolvedItem) {
     return (
       <section className="item-inspector" aria-label="Item inspector">
         <p className="inspector-hint">
-          Tap any item to inspect or rotate • Drag to move or merge • Press R to rotate
+          Hover or tap any piece to inspect stats & ⚡ Synergies • Drag to place, swap, or merge •
+          Press R to rotate
         </p>
       </section>
     );
@@ -116,15 +106,12 @@ export function ItemInspector() {
   const rerollCost = getDiscountedForgeCost(REROLL_AFFIX_BASE_COST, campBonuses.forgeDiscountRatio);
   const canRerollAffix =
     selectedItem.source === 'grid' && isEpicOrHigher(resolvedItem.rarity);
-  const itemSynergies =
-    selectedItem.source === 'grid'
-      ? activeSynergies.filter(
-          (link) =>
-            link.sourceId === resolvedItem!.instanceId || link.targetId === resolvedItem!.instanceId,
-        )
-      : [];
-  const relicHint =
-    resolvedItem.category === 'relic' ? getRelicSynergyHint(resolvedItem.archetype) : null;
+  const synergyInfo = getItemSynergyInfo(
+    resolvedItem,
+    selectedItem.source === 'grid' ? grid : undefined,
+    loadout,
+  );
+  const hasActiveSynergy = synergyInfo.activeConnections.length > 0;
 
   return (
     <section className="item-inspector" aria-label="Selected item details">
@@ -136,9 +123,6 @@ export function ItemInspector() {
               {resolvedItem.rarity}
             </span>
           </div>
-          <p className="inspector-subtitle">
-            {resolvedItem.category} • {resolvedItem.archetype.replace('_', ' ')} • {currentRotation}°
-          </p>
         </div>
 
         <div className="inspector-actions">
@@ -147,7 +131,7 @@ export function ItemInspector() {
             className="inspector-btn inspector-btn--primary"
             onClick={() => rotateSelectedItem()}
           >
-            Rotate 90°
+            Rotate
           </button>
 
           {selectedItem.source === 'tray' && (
@@ -156,7 +140,7 @@ export function ItemInspector() {
               className="inspector-btn inspector-btn--fit"
               onClick={() => autoFitTrayItem(resolvedItem.instanceId)}
             >
-              Auto-Fit
+              Fit
             </button>
           )}
 
@@ -194,25 +178,34 @@ export function ItemInspector() {
         ))}
       </div>
 
-      {itemSynergies.length > 0 && (
-        <div className="inspector-synergies" aria-label="Active Synergies">
-          <span className="inspector-synergies-label">Active Synergies:</span>
-          {itemSynergies.map((link, idx) => {
-            const partnerId =
-              link.sourceId === resolvedItem.instanceId ? link.targetId : link.sourceId;
-            const partnerName = grid.items[partnerId]?.name ?? 'Neighbor';
-            return (
-              <span key={`${link.sourceId}_${link.targetId}_${idx}`} className="synergy-chip">
-                ⚡ {link.label} ↔ {partnerName}
-              </span>
-            );
-          })}
+      {/* Dedicated Bidirectional ⚡ Synergy Block (Active Links vs Inactive Hint) */}
+      <div
+        className={`synergy-callout-box ${
+          hasActiveSynergy ? 'synergy-callout-box--active' : 'synergy-callout-box--inactive'
+        }`}
+        aria-label="Synergy details"
+      >
+        <div className="synergy-callout-head">
+          <span className="synergy-callout-title">
+            ⚡ Synergy{hasActiveSynergy ? ` (${synergyInfo.activeConnections.length} Active)` : ' — Inactive'}
+          </span>
+          <span className="synergy-rule-badge">{synergyInfo.ruleBadge}</span>
         </div>
-      )}
 
-      {relicHint && itemSynergies.length === 0 && (
-        <p className="inspector-synergy-hint">{relicHint}</p>
-      )}
+        {hasActiveSynergy ? (
+          <div className="synergy-links-list">
+            {synergyInfo.activeConnections.map((conn, idx) => (
+              <span key={`${conn.partnerId}_${idx}`} className="synergy-chip">
+                {conn.direction === 'grants'
+                  ? `⚡ ↔ ${conn.partnerName}: ${conn.label}`
+                  : `⚡ Buffed by ${conn.partnerName}: ${conn.label}`}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="synergy-callout-desc">{synergyInfo.ruleDescription}</p>
+        )}
+      </div>
     </section>
   );
 }

@@ -37,6 +37,8 @@ export function CombatViewport() {
     totalDefendWindowMs,
     isCombatPaused,
     isBagOpen,
+    isRoadForkOpen,
+    selectedRoadChoiceTitle,
     showRunSummary,
     hasSeenTutorial,
     reducedMotion,
@@ -74,6 +76,8 @@ export function CombatViewport() {
         ),
         isCombatPaused: state.isCombatPaused,
         isBagOpen: state.isBagOpen,
+        isRoadForkOpen: state.isRoadForkOpen,
+        selectedRoadChoiceTitle: state.selectedRoadChoice?.title ?? null,
         showRunSummary: state.showRunSummary,
         hasSeenTutorial: state.meta.hasSeenTutorial,
         reducedMotion: state.settings.reducedMotion,
@@ -83,7 +87,7 @@ export function CombatViewport() {
 
   const toggleBag = useGameStore((state) => state.toggleBag);
   const openSettings = useGameStore((state) => state.openSettings);
-  const startNextWave = useGameStore((state) => state.startNextWave);
+  const requestStartNextWave = useGameStore((state) => state.requestStartNextWave);
   const restartWave = useGameStore((state) => state.restartWave);
   const endRunToSummary = useGameStore((state) => state.endRunToSummary);
   const returnToTitle = useGameStore((state) => state.returnToTitle);
@@ -270,7 +274,7 @@ export function CombatViewport() {
       // Scoped Tab handling: preserve native focus navigation inside modals & BackpackDrawer;
       // only toggle bag on Tab if between waves with no modal/drawer open
       if (key === 'Tab') {
-        if (!inActiveCombat && !state.isBagOpen && !event.repeat) {
+        if (!inActiveCombat && !state.isBagOpen && !state.isRoadForkOpen && !event.repeat) {
           const targetEl = event.target as HTMLElement | null;
           const insideDialog = targetEl?.closest?.('[role="dialog"], .backpack-drawer') !== null;
           if (!insideDialog) {
@@ -386,10 +390,11 @@ export function CombatViewport() {
 
   const showResultOverlay =
     !isBagOpen &&
+    !isRoadForkOpen &&
     !showRunSummary &&
     (status === 'defeated' || (status === 'wave_clear' && !hasAliveEnemy));
   const showDesktopBetweenWavesCta =
-    isBagOpen && (status === 'wave_clear' || status === 'defeated');
+    isBagOpen && !isRoadForkOpen && (status === 'wave_clear' || status === 'defeated');
 
   return (
     <section className="combat-stage" aria-label="First-person combat viewport">
@@ -551,13 +556,15 @@ export function CombatViewport() {
                 : `Defeated on Wave ${waveNumber}`}
             </p>
             <p className="desktop-wave-cta-sub">
-              Merge loot & arrange your pack, then launch back into combat at full HP.
+              {selectedRoadChoiceTitle
+                ? `Path locked: ${selectedRoadChoiceTitle}. Launch when ready.`
+                : 'Merge loot & arrange your pack, then launch back into combat at full HP.'}
             </p>
             {status === 'wave_clear' ? (
               <button
                 type="button"
                 className="desktop-wave-cta-btn"
-                onClick={() => startNextWave()}
+                onClick={() => requestStartNextWave()}
               >
                 Start Wave {waveNumber + 1} ▸
               </button>
@@ -597,7 +604,7 @@ export function CombatViewport() {
                   <button
                     type="button"
                     className="wave-result-btn wave-result-btn--primary"
-                    onClick={() => startNextWave()}
+                    onClick={() => requestStartNextWave()}
                   >
                     Start Wave {waveNumber + 1} ▸
                   </button>

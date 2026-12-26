@@ -546,6 +546,56 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     }
   });
 
+  it('keeps Road Fork closed until Start Wave is requested, avoiding overlap when bag closes, and launches directly once chosen or on boss waves', () => {
+    useGameStore.getState().instantClearWave();
+    const rng = createSequenceRng([0.1, 0.2, 0.3, 0.1, 0.9, 0.2]);
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, rng);
+    }
+
+    // After wave clear, bag is open and fork step is NOT open yet
+    expect(useGameStore.getState().combat.status).toBe('wave_clear');
+    expect(useGameStore.getState().isBagOpen).toBe(true);
+    expect(useGameStore.getState().isRoadForkOpen).toBe(false);
+
+    // Closing the bag shows Wave Cleared overlay without opening Road Fork
+    useGameStore.getState().toggleBag(false);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+    expect(useGameStore.getState().isRoadForkOpen).toBe(false);
+
+    // Requesting Start Wave 2 opens the Road Fork step cleanly instead of launching immediately
+    useGameStore.getState().requestStartNextWave();
+    expect(useGameStore.getState().isRoadForkOpen).toBe(true);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+    expect(useGameStore.getState().combat.waveNumber).toBe(1);
+
+    // Selecting a path and returning to bag closes fork & reopens bag
+    const firstChoice = useGameStore.getState().roadChoices[0];
+    expect(useGameStore.getState().selectRoadChoice(firstChoice.id, () => 0.1)).toBe(true);
+    useGameStore.getState().closeRoadFork(true);
+    expect(useGameStore.getState().isRoadForkOpen).toBe(false);
+    expect(useGameStore.getState().isBagOpen).toBe(true);
+
+    // Requesting Start Wave 2 again now launches Wave 2 immediately since path is already selected
+    useGameStore.getState().requestStartNextWave();
+    expect(useGameStore.getState().combat.waveNumber).toBe(2);
+    expect(useGameStore.getState().combat.status).toBe('fighting');
+    expect(useGameStore.getState().isRoadForkOpen).toBe(false);
+    expect(useGameStore.getState().isBagOpen).toBe(false);
+
+    // On boss waves (no roadChoices), requestStartNextWave launches immediately
+    useGameStore.setState({
+      combat: { ...useGameStore.getState().combat, waveNumber: 4, status: 'wave_clear' },
+      roadChoices: [],
+      selectedRoadChoice: null,
+      isRoadForkOpen: false,
+    });
+    useGameStore.getState().requestStartNextWave();
+    expect(useGameStore.getState().combat.waveNumber).toBe(5);
+    expect(useGameStore.getState().combat.status).toBe('fighting');
+    expect(useGameStore.getState().isRoadForkOpen).toBe(false);
+  });
+
   it('populates transient lastMergeEffect with rarity, anchor coords, and stat gains on merge and clears cleanly', () => {
     const store = useGameStore.getState();
     const sword2 = store.spawnRandomGear(createSequenceRng([0.0, 0.0]))!;
@@ -564,5 +614,33 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
 
     useGameStore.getState().clearLastMergeEffect();
     expect(useGameStore.getState().lastMergeEffect).toBeNull();
+  });
+
+  it('populates pendingCompanionReveal on companion box open & tracks Fusion metadata + CompanionBar flash on dismiss', () => {
+    // Starter companion is Ember Fox (index 0 in STARTER_COMPANIONS, common Lv.1)
+    // Roll a Rare Ember Fox duplicate (rarityRoll 0.85 -> rare, templateRoll 0.0 -> ember_fox)
+    const fused = useGameStore.getState().openCompanionBox(createSequenceRng([0.85, 0.0]));
+    expect(fused.id).toBe('ember_fox');
+    expect(fused.level).toBe(2);
+    expect(fused.rarity).toBe('rare');
+
+    const reveal = useGameStore.getState().pendingCompanionReveal;
+    expect(reveal).not.toBeNull();
+    expect(reveal!.wasFused).toBe(true);
+    expect(reveal!.previousLevel).toBe(1);
+    expect(reveal!.newLevel).toBe(2);
+    expect(reveal!.newPower).toBeGreaterThan(reveal!.previousPower);
+    expect(reveal!.promotedRarity).toBe(true);
+
+    // Dismissing a fused reveal triggers lastCompanionFuse for CompanionBar celebration
+    useGameStore.getState().dismissCompanionReveal();
+    expect(useGameStore.getState().pendingCompanionReveal).toBeNull();
+    const fuseFlash = useGameStore.getState().lastCompanionFuse;
+    expect(fuseFlash).not.toBeNull();
+    expect(fuseFlash!.instanceId).toBe(fused.instanceId);
+    expect(fuseFlash!.newLevel).toBe(2);
+
+    useGameStore.getState().clearLastCompanionFuse();
+    expect(useGameStore.getState().lastCompanionFuse).toBeNull();
   });
 });

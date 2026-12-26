@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { spriteAtlas } from '../assets/sprites';
-import { rotateShapeByDegrees, type PlacedItem, type Rarity } from '../engine';
+import { canItemsSynergize, rotateShapeByDegrees, type PlacedItem, type Rarity } from '../engine';
 import { useGameStore, type MergeEffectEvent } from '../store/gameStore';
+import {
+  getArchetypeShortCode,
+  getRarityPips,
+  type DragSession,
+  type GridDropPreview,
+  type HoveredItemInfo,
+} from './BackpackDrawer';
 
 const MERGE_RING_COLORS: Readonly<Record<Rarity, string>> = {
   common: '#cbd5e1',
@@ -22,17 +29,13 @@ const MERGE_SPARK_VECTORS = [
   { sx: '0px', sy: '36px' },
   { sx: '28px', sy: '30px' },
 ] as const;
-import {
-  getArchetypeShortCode,
-  getRarityPips,
-  type DragSession,
-  type GridDropPreview,
-} from './BackpackDrawer';
 
 interface BackpackGridProps {
   gridRef: RefObject<HTMLDivElement | null>;
   dragSession: DragSession | null;
   preview: GridDropPreview | null;
+  hoveredItem: HoveredItemInfo | null;
+  onHoverItem: (info: HoveredItemInfo | null) => void;
   onStartGridDrag: (
     event: ReactPointerEvent<HTMLElement>,
     item: PlacedItem,
@@ -48,12 +51,15 @@ export function BackpackGrid({
   gridRef,
   dragSession,
   preview,
+  hoveredItem,
+  onHoverItem,
   onStartGridDrag,
   onPointerMove,
   onPointerUp,
   onPointerCancel,
 }: BackpackGridProps) {
   const grid = useGameStore((state) => state.grid);
+  const lootTray = useGameStore((state) => state.lootTray);
   const activeSynergies = useGameStore((state) => state.loadout.activeSynergies);
   const selectedItem = useGameStore((state) => state.selectedItem);
   const selectItem = useGameStore((state) => state.selectItem);
@@ -74,23 +80,50 @@ export function BackpackGrid({
     return () => window.clearTimeout(timer);
   }, [lastMergeEffect, reducedMotion, clearLastMergeEffect]);
 
-  // Track items with any active synergy and direct synergy partners of the selected item
-  const { synergizedIds, selectedPartnerIds } = useMemo(() => {
-    const allSynergized = new Set<string>();
+  // Resolve currently focused item (hovered item takes precedence when not dragging, else selected item)
+  const focusedItem = useMemo(() => {
+    if (dragSession?.isDragging) return dragSession.item;
+    if (hoveredItem) return hoveredItem.item;
+    if (selectedItem?.source === 'grid') return grid.items[selectedItem.instanceId] ?? null;
+    if (selectedItem?.source === 'tray') {
+      return lootTray.find((i) => i.instanceId === selectedItem.instanceId) ?? null;
+    }
+    return null;
+  }, [dragSession, hoveredItem, selectedItem, grid.items, lootTray]);
+
+  // Track synergy link counts per item, focused item's active partners, and compatible drop hints
+  const { synergyCountById, focusedPartnerIds, compatibleHintIds } = useMemo(() => {
+    const countMap = new Map<string, number>();
     const partners = new Set<string>();
-    const selectedGridId = selectedItem?.source === 'grid' ? selectedItem.instanceId : null;
+    const compatible = new Set<string>();
+    const focusedGridId =
+      focusedItem && grid.items[focusedItem.instanceId] ? focusedItem.instanceId : null;
 
     for (const link of activeSynergies) {
-      allSynergized.add(link.sourceId);
-      allSynergized.add(link.targetId);
-      if (selectedGridId) {
-        if (link.sourceId === selectedGridId) partners.add(link.targetId);
-        if (link.targetId === selectedGridId) partners.add(link.sourceId);
+      countMap.set(link.sourceId, (countMap.get(link.sourceId) ?? 0) + 1);
+      countMap.set(link.targetId, (countMap.get(link.targetId) ?? 0) + 1);
+      if (focusedGridId) {
+        if (link.sourceId === focusedGridId) partners.add(link.targetId);
+        if (link.targetId === focusedGridId) partners.add(link.sourceId);
       }
     }
 
-    return { synergizedIds: allSynergized, selectedPartnerIds: partners };
-  }, [activeSynergies, selectedItem]);
+    if (focusedItem) {
+      for (const placed of Object.values(grid.items)) {
+        if (placed.instanceId === focusedItem.instanceId) continue;
+        if (partners.has(placed.instanceId)) continue;
+        if (canItemsSynergize(focusedItem, placed)) {
+          compatible.add(placed.instanceId);
+        }
+      }
+    }
+
+    return {
+      synergyCountById: countMap,
+      focusedPartnerIds: partners,
+      compatibleHintIds: compatible,
+    };
+  }, [activeSynergies, focusedItem, grid.items]);
 
   // Map each placed item's instanceId to its canonical top-left anchor cell "row,col"
   // and its visual SVG centroid (in 0..700 coordinates) for molten-gold synergy beams
@@ -161,7 +194,8 @@ export function BackpackGrid({
 
   // Build deduplicated molten-gold SVG synergy beam segments (active links + live drag previews)
   const { activeBeams, previewBeams } = useMemo(() => {
-    const selectedGridId = selectedItem?.source === 'grid' ? selectedItem.instanceId : null;
+    const focusedGridId =
+      focusedItem && grid.items[focusedItem.instanceId] ? focusedItem.instanceId : null;
     const seen = new Set<string>();
     const active: {
       key: string;
@@ -195,8 +229,8 @@ export function BackpackGrid({
         x2: p2.x,
         y2: p2.y,
         highlighted:
-          selectedGridId !== null &&
-          (link.sourceId === selectedGridId || link.targetId === selectedGridId),
+          focusedGridId !== null &&
+          (link.sourceId === focusedGridId || link.targetId === focusedGridId),
       });
     }
 
@@ -238,7 +272,7 @@ export function BackpackGrid({
     }
 
     return { activeBeams: active, previewBeams: prospective };
-  }, [activeSynergies, draggingGridId, itemCentroids, preview, dragSession, selectedItem]);
+  }, [activeSynergies, draggingGridId, itemCentroids, preview, dragSession, focusedItem, grid.items]);
 
   return (
     <div className="grid-section">
@@ -257,8 +291,13 @@ export function BackpackGrid({
                 selectedItem?.source === 'grid' &&
                 occupantId !== null &&
                 selectedItem.instanceId === occupantId;
-              const isSynergyActive = occupantId !== null && synergizedIds.has(occupantId);
-              const isSynergyPartner = occupantId !== null && selectedPartnerIds.has(occupantId);
+              const synergyCount = occupantId !== null ? (synergyCountById.get(occupantId) ?? 0) : 0;
+              const isSynergyActive = synergyCount > 0;
+              const isSynergyPartner = occupantId !== null && focusedPartnerIds.has(occupantId);
+              const isCompatibleHint =
+                !dragSession?.isDragging &&
+                occupantId !== null &&
+                compatibleHintIds.has(occupantId);
               const isPreviewSynergyPartner =
                 occupantId !== null && previewPartnerIds.has(occupantId);
               const isSwapTarget = occupantId !== null && swapDisplacedId === occupantId;
@@ -304,6 +343,7 @@ export function BackpackGrid({
                         isSelected ? 'grid-item-cell--selected' : '',
                         isSynergyActive ? 'grid-item-cell--synergy-active' : '',
                         isSynergyPartner ? 'grid-item-cell--synergy-partner' : '',
+                        isCompatibleHint ? 'grid-item-cell--compatible-hint' : '',
                         isPreviewSynergyPartner ? 'grid-item-cell--synergy-preview' : '',
                         isSwapTarget ? 'grid-item-cell--swap-target' : '',
                         isDragSource ? 'grid-item-cell--dragging-source' : '',
@@ -315,6 +355,17 @@ export function BackpackGrid({
                       onPointerMove={onPointerMove}
                       onPointerUp={onPointerUp}
                       onPointerCancel={onPointerCancel}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType === 'mouse') {
+                          onHoverItem({
+                            source: 'grid',
+                            item: placedItem,
+                            x: event.clientX,
+                            y: event.clientY,
+                          });
+                        }
+                      }}
+                      onPointerLeave={() => onHoverItem(null)}
                       aria-label={`${placedItem.rarity} ${placedItem.name}`}
                     >
                       {isAnchor ? (
@@ -325,8 +376,11 @@ export function BackpackGrid({
                             </span>
                           )}
                           {isSynergyActive && (
-                            <span className="item-synergy-pip" aria-label="Active adjacency synergy">
-                              ⚡
+                            <span
+                              className="item-synergy-pip"
+                              aria-label={`${synergyCount} active adjacency ${synergyCount === 1 ? 'synergy' : 'synergies'}`}
+                            >
+                              {synergyCount > 1 ? `⚡${synergyCount}` : '⚡'}
                             </span>
                           )}
                           {isSwapTarget && (
@@ -395,7 +449,11 @@ export function BackpackGrid({
               </defs>
 
               {activeBeams.map((beam) => (
-                <g key={beam.key} opacity={beam.highlighted ? 1 : 0.72}>
+                <g
+                  key={beam.key}
+                  className={beam.highlighted ? 'synergy-beam--focused' : undefined}
+                  opacity={beam.highlighted ? 1 : 0.72}
+                >
                   <line
                     x1={beam.x1}
                     y1={beam.y1}

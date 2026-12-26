@@ -7,7 +7,7 @@ import {
   type Rotation,
 } from '../engine';
 import { MAX_LOOT_TRAY_SIZE, useGameStore } from '../store/gameStore';
-import { getArchetypeShortCode, type DragSession } from './BackpackDrawer';
+import { getArchetypeShortCode, type DragSession, type HoveredItemInfo } from './BackpackDrawer';
 
 interface LootTrayProps {
   dragSession: DragSession | null;
@@ -19,6 +19,7 @@ interface LootTrayProps {
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void;
+  onHoverItem?: (info: HoveredItemInfo | null) => void;
 }
 
 function MiniPolyomino({ item, rotation }: { item: ItemInstance; rotation: Rotation }) {
@@ -37,8 +38,8 @@ function MiniPolyomino({ item, rotation }: { item: ItemInstance; rotation: Rotat
     <div
       className="mini-shape-grid"
       style={{
-        gridTemplateColumns: `repeat(${cols}, 8px)`,
-        gridTemplateRows: `repeat(${rows}, 8px)`,
+        gridTemplateColumns: `repeat(${cols}, 6.5px)`,
+        gridTemplateRows: `repeat(${rows}, 6.5px)`,
       }}
       aria-hidden="true"
     >
@@ -58,6 +59,7 @@ export function LootTray({
   onPointerMove,
   onPointerUp,
   onPointerCancel,
+  onHoverItem,
 }: LootTrayProps) {
   const lootTray = useGameStore((state) => state.lootTray);
   const trayRotations = useGameStore((state) => state.trayRotations);
@@ -68,14 +70,14 @@ export function LootTray({
       ? dragSession.item.instanceId
       : null;
 
-  const totalSlots = Math.max(MAX_LOOT_TRAY_SIZE, lootTray.length);
+  const totalSlots = Math.max(6, Math.min(MAX_LOOT_TRAY_SIZE, Math.max(lootTray.length + 1, 6)));
 
   return (
     <section className="loot-tray" aria-label="Loot holding tray">
       <div className="loot-tray-header">
         <span>Loot Tray (Drag onto Grid)</span>
         <span>
-          {lootTray.length}/{totalSlots}
+          {lootTray.length}/{MAX_LOOT_TRAY_SIZE}
         </span>
       </div>
 
@@ -106,6 +108,17 @@ export function LootTray({
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerCancel}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse' && onHoverItem) {
+                    onHoverItem({
+                      source: 'tray',
+                      item,
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }
+                }}
+                onPointerLeave={() => onHoverItem?.(null)}
                 aria-label={`${item.rarity} ${item.name} in loot tray`}
               >
                 <div className="tray-item-visual">

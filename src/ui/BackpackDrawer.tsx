@@ -9,6 +9,7 @@ import {
   getCampBonuses,
   getDiscountedForgeCost,
   getItemAtCell,
+  getItemSynergyInfo,
   getOccupiedCellCount,
   getOccupiedCells,
   getRarityIndex,
@@ -28,12 +29,18 @@ import {
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { BackpackGrid } from './BackpackGrid';
-import { ItemInspector } from './ItemInspector';
+import { ItemInspector, formatAffixLabel, formatStatChips } from './ItemInspector';
 import { LootTray } from './LootTray';
-import { RoadForkBar } from './RoadForkBar';
 import { RouteStrip } from './RouteStrip';
 
 const DRAG_THRESHOLD_PX = 6;
+
+export interface HoveredItemInfo {
+  source: 'grid' | 'tray';
+  item: ItemInstance;
+  x: number;
+  y: number;
+}
 
 export interface DragSession {
   pointerId: number;
@@ -89,6 +96,10 @@ export function getArchetypeShortCode(archetype: string): string {
       return 'DAG';
     case 'warhammer':
       return 'HAM';
+    case 'greatsword':
+      return 'GTS';
+    case 'arcane_staff':
+      return 'STF';
     case 'chestplate':
       return 'ARM';
     case 'shield':
@@ -252,16 +263,24 @@ export function BackpackDrawer() {
   const rotateSelectedItem = useGameStore((state) => state.rotateSelectedItem);
   const forgeItem = useGameStore((state) => state.forgeItem);
   const purchaseCompanionBox = useGameStore((state) => state.purchaseCompanionBox);
-  const startNextWave = useGameStore((state) => state.startNextWave);
+  const requestStartNextWave = useGameStore((state) => state.requestStartNextWave);
   const restartWave = useGameStore((state) => state.restartWave);
   const claimRewardCompanionBox = useGameStore((state) => state.claimRewardCompanionBox);
   const markTutorialSeen = useGameStore((state) => state.markTutorialSeen);
 
   const [activeTab, setActiveTab] = useState<'backpack' | 'forge'>('backpack');
+  const [hoveredItem, setHoveredItem] = useState<HoveredItemInfo | null>(null);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+
+  // Clear hover tooltip whenever bag closes or drag begins
+  useEffect(() => {
+    if (!isBagOpen || dragSession?.isDragging) {
+      setHoveredItem(null);
+    }
+  }, [isBagOpen, dragSession?.isDragging]);
 
   const updateDragSession = useCallback(
     (updater: DragSession | null | ((prev: DragSession | null) => DragSession | null)) => {
@@ -563,6 +582,36 @@ export function BackpackDrawer() {
     return rotateShapeByDegrees(dragSession.item.shape, dragSession.rotation);
   }, [dragSession]);
 
+  const hoverTooltipData = useMemo(() => {
+    if (!hoveredItem || dragSession?.isDragging || !isBagOpen) return null;
+    const item =
+      hoveredItem.source === 'grid'
+        ? (grid.items[hoveredItem.item.instanceId] ?? hoveredItem.item)
+        : hoveredItem.item;
+    const synergyInfo = getItemSynergyInfo(
+      item,
+      hoveredItem.source === 'grid' ? grid : undefined,
+      loadout,
+    );
+    const viewW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const viewH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const tooltipW = 248;
+    const tooltipH = 164;
+    // Prefer positioning cleanly to the LEFT of the hovered piece so it sits over the open stage
+    const left =
+      hoveredItem.x - tooltipW - 18 >= 12
+        ? hoveredItem.x - tooltipW - 18
+        : Math.min(viewW - tooltipW - 12, hoveredItem.x + 18);
+    const top = Math.max(12, Math.min(viewH - tooltipH - 12, hoveredItem.y - 40));
+    return {
+      item,
+      statChips: formatStatChips(item),
+      synergyInfo,
+      left,
+      top,
+    };
+  }, [hoveredItem, dragSession?.isDragging, isBagOpen, grid, loadout]);
+
   return (
     <>
       <div
@@ -577,48 +626,55 @@ export function BackpackDrawer() {
         inert={!isBagOpen}
       >
         <div className="drawer-header">
+          {/* Row 1: Title, Capacity, Scrap, inline Backpack|Forge switch, Hide */}
           <div className="drawer-header-top">
             <div className="drawer-title-group">
-              <h2 className="drawer-title">7x7 Backpack</h2>
+              <h2 className="drawer-title">7x7 Bag</h2>
               <span className="drawer-capacity-pill">
                 {occupiedCells}/{totalCells}
               </span>
               <span className="drawer-scrap-pill" aria-label="Available scrap">
-                ⚙ {scrap} Scrap
+                ⚙ {scrap}
               </span>
             </div>
 
-            <button
-              type="button"
-              className="drawer-close-btn"
-              onClick={() => toggleBag(false)}
-            >
-              Hide ▾
-            </button>
+            <div className="drawer-header-actions">
+              <div
+                className="drawer-tab-bar drawer-tab-bar--compact"
+                role="tablist"
+                aria-label="Backpack sections"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'backpack'}
+                  className={`drawer-tab-btn ${activeTab === 'backpack' ? 'drawer-tab-btn--active' : ''}`}
+                  onClick={() => setActiveTab('backpack')}
+                >
+                  Bag
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'forge'}
+                  className={`drawer-tab-btn ${activeTab === 'forge' ? 'drawer-tab-btn--active' : ''}`}
+                  onClick={() => setActiveTab('forge')}
+                >
+                  Forge
+                </button>
+              </div>
+              <button
+                type="button"
+                className="drawer-close-btn"
+                onClick={() => toggleBag(false)}
+              >
+                ▾
+              </button>
+            </div>
           </div>
 
+          {/* Row 2: Compact RouteStrip + Single-Line Live Loadout Stats & Set Bonuses */}
           <RouteStrip />
-
-          <div className="drawer-tab-bar" role="tablist" aria-label="Backpack sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'backpack'}
-              className={`drawer-tab-btn ${activeTab === 'backpack' ? 'drawer-tab-btn--active' : ''}`}
-              onClick={() => setActiveTab('backpack')}
-            >
-              Backpack
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'forge'}
-              className={`drawer-tab-btn ${activeTab === 'forge' ? 'drawer-tab-btn--active' : ''}`}
-              onClick={() => setActiveTab('forge')}
-            >
-              Scrap Forge
-            </button>
-          </div>
 
           <div className="drawer-loadout-strip" aria-label="Live loadout stats summary">
             {renderStatPill(
@@ -650,55 +706,50 @@ export function BackpackDrawer() {
               `${loadoutDelta?.totalArmor ?? 0}`,
             )}
             {renderStatPill(
-              'PUNISH',
+              'PUN',
               `${loadout.punishDamageMultiplier.toFixed(2)}x`,
               `${(loadoutDelta?.after.punishDamageMultiplier ?? loadout.punishDamageMultiplier).toFixed(2)}x`,
               loadoutDelta?.punishDamageMultiplier ?? 0,
               `${(loadoutDelta?.punishDamageMultiplier ?? 0).toFixed(2)}x`,
             )}
             {renderStatPill(
-              'SYN',
+              '⚡SYN',
               `${loadout.activeSynergies.length}`,
               `${loadoutDelta?.after.activeSynergies.length ?? loadout.activeSynergies.length}`,
               loadoutDelta?.synergyCount ?? 0,
               `${loadoutDelta?.synergyCount ?? 0}`,
               loadout.activeSynergies.length > 0 ? 'drawer-stat-pill--synergy' : '',
             )}
+            {loadout.activeSetBonuses.map((bonus) => (
+              <span
+                key={bonus.id}
+                className="set-bonus-pill"
+                title={`${bonus.name}: ${bonus.description}`}
+              >
+                ★ {bonus.name}
+              </span>
+            ))}
             {loadout.statusProfile.burnChance > 0 && (
               <span className="drawer-stat-pill">
-                🔥 {Math.round(loadout.statusProfile.burnChance * 100)}%
+                🔥{Math.round(loadout.statusProfile.burnChance * 100)}%
               </span>
             )}
             {loadout.statusProfile.chillChance > 0 && (
               <span className="drawer-stat-pill">
-                ❄️ {Math.round(loadout.statusProfile.chillChance * 100)}%
+                ❄️{Math.round(loadout.statusProfile.chillChance * 100)}%
               </span>
             )}
             {loadout.statusProfile.bleedChance > 0 && (
               <span className="drawer-stat-pill">
-                🩸 {Math.round(loadout.statusProfile.bleedChance * 100)}%
+                🩸{Math.round(loadout.statusProfile.bleedChance * 100)}%
               </span>
             )}
             {loadout.statusProfile.shockChance > 0 && (
               <span className="drawer-stat-pill">
-                ⚡ {Math.round(loadout.statusProfile.shockChance * 100)}%
+                ⚡{Math.round(loadout.statusProfile.shockChance * 100)}%
               </span>
             )}
           </div>
-
-          {loadout.activeSetBonuses.length > 0 && (
-            <div className="drawer-set-bonuses" aria-label="Active Set Bonuses">
-              {loadout.activeSetBonuses.map((bonus) => (
-                <span
-                  key={bonus.id}
-                  className="set-bonus-pill"
-                  title={`${bonus.name}: ${bonus.description}`}
-                >
-                  ★ {bonus.name} ({bonus.description})
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="drawer-body">
@@ -725,7 +776,7 @@ export function BackpackDrawer() {
                   onClick={() => forgeItem('weapon')}
                 >
                   <span className="forge-card-title">Forge Weapon</span>
-                  <span className="forge-card-sub">Random 1x2 Sword, Axe, or Dagger</span>
+                  <span className="forge-card-sub">Random 1×2 / 1×3 Weapon (incl. Greatsword & Staff)</span>
                   <span className="forge-card-cost">⚙ {forgeItemCost} Scrap</span>
                 </button>
 
@@ -747,7 +798,7 @@ export function BackpackDrawer() {
                   onClick={() => forgeItem('relic')}
                 >
                   <span className="forge-card-title">Forge Relic</span>
-                  <span className="forge-card-sub">Polyomino Synergy Relic (1x1 / L / T / Hook)</span>
+                  <span className="forge-card-sub">Polyomino Synergy Relic (1x1 / L / T / Hook / Z / 2x2)</span>
                   <span className="forge-card-cost">⚙ {forgeItemCost} Scrap</span>
                 </button>
 
@@ -758,7 +809,7 @@ export function BackpackDrawer() {
                   onClick={() => purchaseCompanionBox()}
                 >
                   <span className="forge-card-title">Buy Companion Box</span>
-                  <span className="forge-card-sub">Recruit a new Attack, Defend, or Heal pet</span>
+                  <span className="forge-card-sub">Summon or Fuse an Attack, Defend, or Heal pet</span>
                   <span className="forge-card-cost">⚙ {companionBoxCost} Scrap</span>
                 </button>
               </div>
@@ -769,6 +820,7 @@ export function BackpackDrawer() {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
+                onHoverItem={setHoveredItem}
               />
             </section>
           ) : (
@@ -786,43 +838,22 @@ export function BackpackDrawer() {
                 </div>
               )}
 
-              {combatStatus === 'wave_clear' && (lastWaveReward || pendingCompanionBoxes > 0) && (
-                <section className="wave-reward-banner" aria-label="Wave clear rewards">
-                  <div className="wave-reward-banner-top">
-                    <div className="wave-reward-headline">
-                      <span className="wave-reward-title">
-                        {lastWaveReward
-                          ? `Wave ${lastWaveReward.waveNumber} Cleared! +${lastWaveReward.items.length} Items Dropped`
-                          : `Wave ${waveNumber} Cleared!`}
-                      </span>
-                      <span className="wave-reward-sub">
-                        Drag or merge your loot into the 7x7 grid before the next wave.
-                      </span>
-                    </div>
-
-                    {pendingCompanionBoxes > 0 && (
-                      <button
-                        type="button"
-                        className="wave-reward-box-btn"
-                        onClick={() => claimRewardCompanionBox()}
-                      >
-                        Open Companion Box
-                        {pendingCompanionBoxes > 1 ? ` (${pendingCompanionBoxes})` : ''}
-                      </button>
-                    )}
-                  </div>
-
-                  {lastWaveReward && lastWaveReward.items.length > 0 && (
-                    <div className="wave-reward-chips">
-                      {lastWaveReward.items.map((item) => (
-                        <span
-                          key={item.instanceId}
-                          className={`wave-reward-chip rarity--${item.rarity}`}
-                        >
-                          {item.name}
-                        </span>
-                      ))}
-                    </div>
+              {combatStatus === 'wave_clear' && (pendingCompanionBoxes > 0 || lastWaveReward) && (
+                <section className="wave-reward-ribbon" aria-label="Wave clear rewards">
+                  <span className="wave-reward-ribbon-text">
+                    {lastWaveReward
+                      ? `Wave ${lastWaveReward.waveNumber} Cleared • +${lastWaveReward.items.length} Drops`
+                      : `Wave ${waveNumber} Cleared`}
+                  </span>
+                  {pendingCompanionBoxes > 0 && (
+                    <button
+                      type="button"
+                      className="wave-reward-box-btn"
+                      onClick={() => claimRewardCompanionBox()}
+                    >
+                      🐾 Open Companion Box
+                      {pendingCompanionBoxes > 1 ? ` (${pendingCompanionBoxes})` : ''}
+                    </button>
                   )}
                 </section>
               )}
@@ -831,13 +862,13 @@ export function BackpackDrawer() {
                 gridRef={gridRef}
                 dragSession={dragSession}
                 preview={preview}
+                hoveredItem={hoveredItem}
+                onHoverItem={setHoveredItem}
                 onStartGridDrag={startGridDrag}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
               />
-
-              <ItemInspector />
 
               <LootTray
                 dragSession={dragSession}
@@ -845,19 +876,21 @@ export function BackpackDrawer() {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
+                onHoverItem={setHoveredItem}
               />
+
+              <ItemInspector />
             </>
           )}
         </div>
 
         {(combatStatus === 'wave_clear' || combatStatus === 'defeated') && (
           <div className="drawer-footer-cta">
-            {combatStatus === 'wave_clear' && <RoadForkBar />}
             {combatStatus === 'wave_clear' ? (
               <button
                 type="button"
                 className="drawer-start-wave-btn"
-                onClick={() => startNextWave()}
+                onClick={() => requestStartNextWave()}
               >
                 Start Wave {waveNumber + 1} ▸
               </button>
@@ -873,6 +906,71 @@ export function BackpackDrawer() {
           </div>
         )}
       </section>
+
+      {/* Desktop Hover Tooltip with Dedicated ⚡ Synergy Block */}
+      {hoverTooltipData && (
+        <aside
+          className="item-hover-tooltip"
+          style={{ left: `${hoverTooltipData.left}px`, top: `${hoverTooltipData.top}px` }}
+          role="tooltip"
+        >
+          <div className="tooltip-header">
+            <span className="tooltip-name">{hoverTooltipData.item.name}</span>
+            <span className={`rarity-tag rarity--${hoverTooltipData.item.rarity}`}>
+              {hoverTooltipData.item.rarity}
+            </span>
+          </div>
+
+          <div className="inspector-stats-row">
+            {hoverTooltipData.statChips.map((chip) => (
+              <span key={chip} className="stat-chip">
+                {chip}
+              </span>
+            ))}
+            {hoverTooltipData.item.bonusAffixes.map((affix, idx) => (
+              <span key={`${affix.type}_${idx}`} className="affix-chip">
+                ✦ {formatAffixLabel(affix)}
+              </span>
+            ))}
+          </div>
+
+          <div
+            className={`synergy-callout-box ${
+              hoverTooltipData.synergyInfo.activeConnections.length > 0
+                ? 'synergy-callout-box--active'
+                : 'synergy-callout-box--inactive'
+            }`}
+          >
+            <div className="synergy-callout-head">
+              <span className="synergy-callout-title">
+                ⚡ Synergy
+                {hoverTooltipData.synergyInfo.activeConnections.length > 0
+                  ? ` (${hoverTooltipData.synergyInfo.activeConnections.length} Active)`
+                  : ' — Inactive'}
+              </span>
+              <span className="synergy-rule-badge">
+                {hoverTooltipData.synergyInfo.ruleBadge}
+              </span>
+            </div>
+
+            {hoverTooltipData.synergyInfo.activeConnections.length > 0 ? (
+              <div className="synergy-links-list">
+                {hoverTooltipData.synergyInfo.activeConnections.map((conn, idx) => (
+                  <span key={`${conn.partnerId}_${idx}`} className="synergy-chip">
+                    {conn.direction === 'grants'
+                      ? `⚡ ↔ ${conn.partnerName}: ${conn.label}`
+                      : `⚡ Buffed by ${conn.partnerName}: ${conn.label}`}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="synergy-callout-desc">
+                {hoverTooltipData.synergyInfo.ruleDescription}
+              </p>
+            )}
+          </div>
+        </aside>
+      )}
 
       {dragSession && dragSession.isDragging && floatingGhostCells && (
         <div className="floating-drag-ghost" aria-hidden="true">

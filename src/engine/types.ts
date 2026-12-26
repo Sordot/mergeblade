@@ -3,7 +3,7 @@ export const GRID_SIZE = 7 as const;
 export type CellOffset = readonly [row: number, col: number];
 export type ShapeCells = readonly CellOffset[];
 
-export type ShapeId = '1x1' | '1x2' | 'L' | 'T' | 'hook' | 'Z' | '2x2';
+export type ShapeId = '1x1' | '1x2' | '1x3' | 'L' | 'T' | 'hook' | 'Z' | '2x2';
 
 /** Clockwise rotation in degrees. */
 export type Rotation = 0 | 90 | 180 | 270;
@@ -86,6 +86,14 @@ export interface ItemDefinition {
   archetype: ItemArchetype;
   shape: ShapeCells;
   baseStats: ItemStats;
+  /** Intrinsic primary swing cooldown in seconds (weapons only; unscaled by rarity). */
+  attackCooldownSec?: number;
+  /** Intrinsic active swing commitment lock before Defend is accepted (weapons only). */
+  attackCommitSec?: number;
+  /** Bonus recovery stagger added on hit for heavy weapons (halved vs bosses). */
+  staggerSec?: number;
+  /** Special/Ultimate charge gain multiplier on weapon hits (defaults to 1.0; 1.30 on Runic Staff). */
+  chargeGainMultiplier?: number;
   description?: string;
 }
 
@@ -99,6 +107,10 @@ export interface ItemInstance {
   shape: ShapeCells;
   baseStats: ItemStats;
   stats: ItemStats;
+  attackCooldownSec?: number;
+  attackCommitSec?: number;
+  staggerSec?: number;
+  chargeGainMultiplier?: number;
   bonusAffixes: readonly BonusAffix[];
 }
 
@@ -228,7 +240,14 @@ export interface CombatSnapshot {
   enemyHp: number;
 }
 
-export type WeaponVisualArchetype = 'sword' | 'axe' | 'dagger' | 'warhammer' | 'unarmed';
+export type WeaponVisualArchetype =
+  | 'sword'
+  | 'axe'
+  | 'dagger'
+  | 'warhammer'
+  | 'greatsword'
+  | 'arcane_staff'
+  | 'unarmed';
 
 export type HeroClassId = 'vanguard' | 'skirmisher' | 'runesmith';
 
@@ -286,7 +305,11 @@ export interface PlayerCombatStats {
   perfectDodgeSpecialChargeBonusRatio: number;
   heroClassId?: HeroClassId;
   attackCooldownSec: number;
+  attackCommitSec: number;
+  staggerSec: number;
+  chargeGainMultiplier: number;
   weaponArchetype: WeaponVisualArchetype;
+  primaryWeaponArchetype: WeaponVisualArchetype;
   weaponRarity: Rarity | null;
   activeSynergies: readonly SynergyLink[];
   activeSetBonuses: readonly SetBonusInfo[];
@@ -452,6 +475,10 @@ export interface ActiveEnemy {
   comboFirstHitDefended: boolean;
   /** Remaining reflective Counter-Stance duration (`> 0` reflects basic Attacks). */
   counterStanceRemainingSec: number;
+  /** Total weapon stagger applied during the current move cycle (anti-stunlock cap). */
+  cycleWeaponStaggerAppliedSec: number;
+  /** True once a non-boss enemy received its single heavy Punish-window pushback this cycle. */
+  cyclePunishPushbackDone: boolean;
   moves: readonly EnemyMove[];
   /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
   distance: number;
@@ -482,6 +509,7 @@ export interface PlayerCombatRuntime {
   shield: number;
   attackCooldownRemainingSec: number;
   attackCommitRemainingSec: number;
+  defendBufferRemainingSec: number;
   attackHeld: boolean;
   defendHeld: boolean;
   defendHoldElapsedSec: number;
@@ -540,6 +568,7 @@ export type CombatEvent =
       damage: number;
       crit: boolean;
       isPunish?: boolean;
+      staggerAddedSec?: number;
       source: 'attack' | 'special' | 'ultimate' | 'counter' | 'companion' | 'status';
       remainingHp: number;
     }

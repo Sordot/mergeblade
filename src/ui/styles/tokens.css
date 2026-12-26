@@ -8,7 +8,6 @@
   --obs-stone: #110b1c;
   --obs-card: #1a112b;
   --obs-card-hi: #221638;
-  --obs-bevel: #2a1d44;
   --obs-socket: #0c0814;
   --obs-rim-glow: rgba(147, 94, 232, 0.22);
 
@@ -16,7 +15,6 @@
   --gold-core: #f5c84c;
   --gold-gleam: #ffe793;
   --gold-shadow: #a6741b;
-  --gold-deep: #5e3c09;
   --gold-halo: rgba(245, 200, 76, 0.28);
   --gold-line: rgba(245, 200, 76, 0.34);
   --gold-line-strong: rgba(255, 231, 147, 0.72);
@@ -24,12 +22,8 @@
   /* Semantic Surface Aliases (consumed across modules & themes) */
   --bg-desktop: var(--obs-void);
   --bg-shell: #0b0714;
-  --bg-panel: var(--obs-stone);
-  --bg-panel-elevated: var(--obs-card);
-  --bg-slot: var(--obs-socket);
   --bg-slot-border: rgba(147, 94, 232, 0.2);
   --border-subtle: rgba(245, 200, 76, 0.24);
-  --border-strong: rgba(255, 231, 147, 0.56);
   --border-obsidian: rgba(147, 94, 232, 0.28);
 
   /* Inline SVG Data-URI Gold-Vein Fracture Motifs (Zero-Bloat, Razor Sharp) */
@@ -42,37 +36,31 @@
   --text-muted: #7b6c96;
   --text-obsidian-dark: #160c02;
 
-  /* Rarity Palette (High-Contrast Against Purplish-Black Obsidian) */
-  --rarity-common-fill: #2c2840;
-  --rarity-common-bg: rgba(44, 40, 64, 0.92);
-  --rarity-common-border: #9a94b8;
-  --rarity-common-text: #ebe7f8;
+  /* Rarity Palette (High-Contrast Vivid Coding Against #0c0814 Recessed Obsidian Sockets) */
+  --rarity-common-bg: linear-gradient(160deg, rgba(71, 85, 105, 0.94) 0%, rgba(44, 54, 72, 0.96) 100%);
+  --rarity-common-border: #94a3b8;
+  --rarity-common-text: #f1f5f9;
 
-  --rarity-uncommon-fill: #0b5a44;
-  --rarity-uncommon-bg: rgba(11, 90, 68, 0.92);
-  --rarity-uncommon-border: #34d399;
-  --rarity-uncommon-text: #bbf7d0;
+  --rarity-uncommon-bg: linear-gradient(160deg, rgba(21, 128, 86, 0.95) 0%, rgba(10, 82, 54, 0.97) 100%);
+  --rarity-uncommon-border: #22c55e;
+  --rarity-uncommon-text: #dcfce7;
 
-  --rarity-rare-fill: #1c3a7a;
-  --rarity-rare-bg: rgba(28, 58, 122, 0.94);
-  --rarity-rare-border: #60a5fa;
+  --rarity-rare-bg: linear-gradient(160deg, rgba(37, 99, 235, 0.94) 0%, rgba(23, 58, 138, 0.97) 100%);
+  --rarity-rare-border: #3b82f6;
   --rarity-rare-text: #dbeafe;
 
-  --rarity-epic-fill: #541c82;
-  --rarity-epic-bg: rgba(84, 28, 130, 0.94);
-  --rarity-epic-border: #c084fc;
+  --rarity-epic-bg: linear-gradient(160deg, rgba(126, 34, 206, 0.95) 0%, rgba(76, 20, 124, 0.97) 100%);
+  --rarity-epic-border: #a855f7;
   --rarity-epic-text: #f3e8ff;
 
-  --rarity-legendary-fill: #6e3b09;
-  --rarity-legendary-bg: rgba(110, 59, 9, 0.96);
+  --rarity-legendary-bg: linear-gradient(160deg, rgba(180, 102, 16, 0.96) 0%, rgba(112, 58, 8, 0.98) 100%);
   --rarity-legendary-border: #f5c84c;
-  --rarity-legendary-text: #fff4c9;
+  --rarity-legendary-text: #fef9c3;
 
   /* Combat Telegraph Colors (Preserved High Contrast) */
   --telegraph-block: #38bdf8;
   --telegraph-block-gold: #ffe793;
   --telegraph-dodge: #fb7185;
-  --telegraph-dodge-deep: #be123c;
 
   /* Placement Feedback Colors */
   --ghost-valid-bg: rgba(34, 197, 94, 0.34);
@@ -89,8 +77,6 @@
 
   /* Spacing, Radii & Typography */
   --radius-sm: 6px;
-  --radius-md: 11px;
-  --radius-lg: 16px;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -108,7 +94,6 @@
   --obs-stone: #19100b;
   --obs-card: #241710;
   --obs-card-hi: #2f1f14;
-  --obs-bevel: #3f2818;
   --obs-socket: #120b07;
   --obs-rim-glow: rgba(245, 158, 11, 0.28);
   --gold-core: #fbbf24;
@@ -120,7 +105,6 @@
   --bg-shell: #120b07;
   --bg-slot-border: rgba(245, 158, 11, 0.24);
   --border-subtle: rgba(251, 191, 36, 0.34);
-  --border-strong: rgba(254, 240, 138, 0.68);
   --border-obsidian: rgba(217, 119, 6, 0.34);
   --text-secondary: #ccb294;
   --text-muted: #8f7459;
@@ -132,7 +116,6 @@
   --obs-stone: #12081c;
   --obs-card: #1d0e2e;
   --obs-card-hi: #27133e;
-  --obs-bevel: #3a1a52;
   --obs-socket: #0b0512;
   --obs-rim-glow: rgba(244, 63, 94, 0.26);
   --gold-core: #f59e42;
@@ -144,7 +127,6 @@
   --bg-shell: #0a0411;
   --bg-slot-border: rgba(244, 63, 94, 0.24);
   --border-subtle: rgba(244, 63, 94, 0.36);
-  --border-strong: rgba(255, 216, 155, 0.68);
   --border-obsidian: rgba(168, 85, 247, 0.36);
   --text-secondary: #c9a7cc;
   --text-muted: #8b6994;
@@ -212,10 +194,8 @@ body,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .obsidian-sheen::after,
   .rarity--epic::after,
-  .rarity--legendary::after,
-  .title-logo-gleam {
+  .rarity--legendary::after {
     animation: none !important;
   }
 }

@@ -121,6 +121,8 @@ export const WEAPON_SPRITE_MANIFEST: Readonly<Record<WeaponVisualArchetype, stri
   axe: '/assets/weapons/axe.png',
   dagger: '/assets/weapons/dagger.png',
   warhammer: '/assets/weapons/warhammer.png',
+  greatsword: '/assets/weapons/greatsword.png',
+  arcane_staff: '/assets/weapons/arcane_staff.png',
   unarmed: '/assets/weapons/unarmed.png',
 } as const;
 
@@ -129,6 +131,8 @@ export const ITEM_ICON_MANIFEST: Readonly<Record<string, string>> = {
   axe: '/assets/items/axe.png',
   dagger: '/assets/items/dagger.png',
   warhammer: '/assets/items/warhammer.png',
+  greatsword: '/assets/items/greatsword.png',
+  arcane_staff: '/assets/items/arcane_staff.png',
   chestplate: '/assets/items/chestplate.png',
   shield: '/assets/items/shield.png',
   buckler: '/assets/items/buckler.png',
@@ -150,11 +154,17 @@ export const COMPANION_ICON_MANIFEST: Readonly<Record<string, string>> = {
   sun_wisp: '/assets/companions/sun_wisp.png',
 } as const;
 
-export type EnvSpriteId = 'chest_closed' | 'chest_open';
+export type EnvSpriteId =
+  | 'chest_closed'
+  | 'chest_open'
+  | 'companion_box_closed'
+  | 'companion_box_open';
 
 export const ENV_SPRITE_MANIFEST: Readonly<Record<EnvSpriteId, string>> = {
   chest_closed: '/assets/env/chest_closed.png',
   chest_open: '/assets/env/chest_open.png',
+  companion_box_closed: '/assets/env/companion_box_closed.png',
+  companion_box_open: '/assets/env/companion_box_open.png',
 } as const;
 
 const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {

@@ -260,6 +260,16 @@ function executeMergeIntoTarget(
     shape: target.shape,
     baseStats: { ...target.baseStats },
     stats: scaleStats(target.baseStats, nextRarity),
+    ...(target.attackCooldownSec !== undefined
+      ? { attackCooldownSec: target.attackCooldownSec }
+      : {}),
+    ...(target.attackCommitSec !== undefined
+      ? { attackCommitSec: target.attackCommitSec }
+      : {}),
+    ...(target.staggerSec !== undefined ? { staggerSec: target.staggerSec } : {}),
+    ...(target.chargeGainMultiplier !== undefined
+      ? { chargeGainMultiplier: target.chargeGainMultiplier }
+      : {}),
     bonusAffixes,
   };
 

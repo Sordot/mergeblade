@@ -105,6 +105,8 @@ describe('Procedural Web Audio SFX & Mobile Haptics (Headless Safety)', () => {
       sfx.playChestPop();
       sfx.playChestRattle();
       sfx.playChestBurst('legendary');
+      sfx.playCompanionRattle();
+      sfx.playCompanionFusion();
       playCombatHaptics(sampleEvents);
     }).not.toThrow();
 

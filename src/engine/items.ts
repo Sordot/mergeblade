@@ -68,6 +68,16 @@ export function createItemInstance(
     shape: definition.shape,
     baseStats: { ...definition.baseStats },
     stats: scaleStats(definition.baseStats, rarity),
+    ...(definition.attackCooldownSec !== undefined
+      ? { attackCooldownSec: definition.attackCooldownSec }
+      : {}),
+    ...(definition.attackCommitSec !== undefined
+      ? { attackCommitSec: definition.attackCommitSec }
+      : {}),
+    ...(definition.staggerSec !== undefined ? { staggerSec: definition.staggerSec } : {}),
+    ...(definition.chargeGainMultiplier !== undefined
+      ? { chargeGainMultiplier: definition.chargeGainMultiplier }
+      : {}),
     bonusAffixes: bonusAffixes.map((affix) => ({ ...affix })),
   };
 }

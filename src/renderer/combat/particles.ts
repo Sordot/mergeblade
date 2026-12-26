@@ -1,0 +1,220 @@
+import type { ActiveEnemy, BiomeId, BiomePalette } from '../../engine';
+import { getRefScale, PARTICLE_TUNING } from './constants';
+import type { AmbientParticle, HitParticle } from './types';
+
+export function createAmbientParticlePool(): AmbientParticle[] {
+  return Array.from({ length: PARTICLE_TUNING.ambientPoolCount }, (_, i) => {
+    const seed = (i * 9301 + 49297) % 233280;
+    const r1 = seed / 233280;
+    const r2 = ((seed * 7 + 131) % 233280) / 233280;
+    return {
+      xNorm: r1,
+      yNorm: 0.14 + r2 * 0.72,
+      vxNorm: (r1 - 0.5) * 0.045,
+      vyNorm: -0.025 - r2 * 0.05,
+      size: 1.4 + (i % 3) * 0.85,
+      phase: i * 0.73,
+    };
+  });
+}
+
+export function updateAmbientParticles(
+  pool: readonly AmbientParticle[],
+  vfxDt: number,
+): void {
+  // Advance ambient biome weather particle pool in-place (zero GC pressure)
+  for (const ap of pool) {
+    ap.xNorm += ap.vxNorm * vfxDt;
+    ap.yNorm += ap.vyNorm * vfxDt;
+    ap.phase += vfxDt * 3.1;
+    if (ap.yNorm < 0.08) {
+      ap.yNorm = 0.88;
+      ap.xNorm = (ap.xNorm + 0.37) % 1;
+    } else if (ap.yNorm > 0.92) {
+      ap.yNorm = 0.12;
+    }
+    if (ap.xNorm < 0) ap.xNorm += 1;
+    if (ap.xNorm > 1) ap.xNorm -= 1;
+  }
+}
+
+export function drawBiomeWeather(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  pool: readonly AmbientParticle[],
+  biomeId: BiomeId,
+  palette: BiomePalette,
+  reducedMotion: boolean,
+): void {
+  const refScale = getRefScale(h);
+  const count = reducedMotion ? PARTICLE_TUNING.ambientReducedCount : pool.length;
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const p = pool[i];
+    const sway = Math.sin(p.phase) * (biomeId === 'twilight_road' ? 14 : 6) * refScale;
+    const px = p.xNorm * w + sway;
+    const py = p.yNorm * h;
+    const twinkle = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
+
+    ctx.globalAlpha = reducedMotion ? twinkle * 0.5 : twinkle;
+    if (biomeId === 'blighted_mire') {
+      // Drifting toxic emerald & violet swamp spores
+      ctx.fillStyle = i % 3 === 0 ? '#c084fc' : '#34d399';
+      ctx.beginPath();
+      ctx.arc(px + Math.cos(p.phase) * 6 * refScale, py, p.size * 1.2 * refScale, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (biomeId === 'ashen_wastes') {
+      ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+      ctx.fillRect(px, py, p.size * 1.3 * refScale, p.size * 1.8 * refScale);
+    } else if (biomeId === 'frostspire_keep') {
+      // Diagonal driving snow streaks
+      ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#7dd3fc';
+      ctx.lineWidth = Math.max(1.2, p.size * 0.7 * refScale);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - 6 * refScale, py + 7 * refScale);
+      ctx.stroke();
+    } else if (biomeId === 'iron_citadel') {
+      ctx.fillStyle = i % 2 === 0 ? '#d8b4fe' : '#94a3b8';
+      ctx.fillRect(px, py, p.size * 0.9 * refScale, p.size * 2.4 * refScale);
+    } else {
+      ctx.fillStyle = i % 3 === 0 ? '#7dd3fc' : palette.accentColor;
+      ctx.beginPath();
+      ctx.arc(px, py, p.size * refScale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+export function spawnBurstParticles(
+  particles: HitParticle[],
+  xNorm: number,
+  yNorm: number,
+  color: string,
+  count: number,
+): void {
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+    const speed = 0.12 + Math.random() * 0.24;
+    particles.push({
+      xNorm,
+      yNorm,
+      vxNorm: Math.cos(angle) * speed,
+      vyNorm: Math.sin(angle) * speed - 0.08,
+      size: 2.2 + Math.random() * 2.8,
+      color,
+      elapsed: 0,
+      duration: 0.34 + Math.random() * 0.22,
+    });
+  }
+}
+
+export function updateHitParticles(particles: HitParticle[], vfxDt: number): void {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.elapsed += vfxDt;
+    p.xNorm += p.vxNorm * vfxDt;
+    p.yNorm += p.vyNorm * vfxDt;
+    p.vyNorm += PARTICLE_TUNING.hitGravityYNorm * vfxDt;
+    if (p.elapsed >= p.duration) {
+      particles.splice(i, 1);
+    }
+  }
+}
+
+export function drawHitParticles(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  particles: readonly HitParticle[],
+): void {
+  const cx = w * 0.5;
+  const laneSpan = Math.min(w, h * 0.72);
+  const refScale = getRefScale(h);
+
+  for (const p of particles) {
+    const alpha = Math.max(0, 1 - p.elapsed / p.duration);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(cx + (p.xNorm - 0.5) * laneSpan, p.yNorm * h, p.size * refScale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+export function drawEnemyStatusMicroParticles(
+  ctx: CanvasRenderingContext2D,
+  ex: number,
+  ey: number,
+  scale: number,
+  enemy: ActiveEnemy,
+  bobClock: number,
+  reducedMotion: boolean,
+): void {
+  const { burnStacks, chillRemainingSec, bleedStacks, shockStacks } = enemy.statuses;
+  if (burnStacks <= 0 && chillRemainingSec <= 0 && bleedStacks <= 0 && shockStacks <= 0) {
+    return;
+  }
+
+  const t = bobClock;
+  ctx.save();
+
+  if (burnStacks > 0) {
+    const n = reducedMotion ? 2 : Math.min(6, 2 + burnStacks);
+    for (let i = 0; i < n; i++) {
+      const phase = (t * 0.55 + i * 0.37) % 1;
+      const px = ex + Math.sin(t * 2.1 + i * 2.3) * 32 * scale;
+      const py = ey - (18 + phase * 94) * scale;
+      ctx.globalAlpha = (1 - phase) * 0.85;
+      ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+      ctx.fillRect(px, py, 3 * scale, 3 * scale);
+    }
+  }
+
+  if (chillRemainingSec > 0) {
+    const n = reducedMotion ? 2 : 4;
+    for (let i = 0; i < n; i++) {
+      const ang = t * 0.7 + i * 1.57;
+      const px = ex + Math.cos(ang) * 42 * scale;
+      const py = ey - (52 + Math.sin(ang * 1.5) * 26) * scale;
+      ctx.globalAlpha = 0.65;
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillRect(px - 2 * scale, py - 2 * scale, 4 * scale, 4 * scale);
+    }
+  }
+
+  if (bleedStacks > 0) {
+    const n = reducedMotion ? 2 : Math.min(5, 1 + bleedStacks);
+    for (let i = 0; i < n; i++) {
+      const phase = (t * 0.65 + i * 0.43) % 1;
+      const px = ex + Math.cos(i * 1.9) * 28 * scale;
+      const py = ey - (78 - phase * 68) * scale;
+      ctx.globalAlpha = (1 - phase) * 0.85;
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(px, py, 2.5 * scale, 4.5 * scale);
+    }
+  }
+
+  if (shockStacks > 0) {
+    const n = reducedMotion ? 1 : Math.min(3, shockStacks);
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    ctx.globalAlpha = 0.82;
+    for (let i = 0; i < n; i++) {
+      const baseAng = t * 2.4 + i * 2.1;
+      const sx = ex + Math.cos(baseAng) * 34 * scale;
+      const sy = ey - (58 + Math.sin(baseAng) * 28) * scale;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + 7 * scale, sy - 6 * scale);
+      ctx.lineTo(sx + 3 * scale, sy - 13 * scale);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mergeblade-offline-v4';
+const CACHE_NAME = 'mergeblade-offline-v6';
 
 const PRECACHE_URLS = [
   '/',
@@ -44,6 +44,9 @@ const PRECACHE_URLS = [
   '/assets/enemies/warlord_boss.png',
   '/assets/env/chest_closed.png',
   '/assets/env/chest_open.png',
+  '/assets/env/companion_box_closed.png',
+  '/assets/env/companion_box_open.png',
+  '/assets/items/arcane_staff.png',
   '/assets/items/axe.png',
   '/assets/items/bastion_relic.png',
   '/assets/items/blood_relic.png',
@@ -53,13 +56,16 @@ const PRECACHE_URLS = [
   '/assets/items/dagger.png',
   '/assets/items/flame_relic.png',
   '/assets/items/frost_relic.png',
+  '/assets/items/greatsword.png',
   '/assets/items/shield.png',
   '/assets/items/storm_relic.png',
   '/assets/items/sword.png',
   '/assets/items/titan_core.png',
   '/assets/items/warhammer.png',
+  '/assets/weapons/arcane_staff.png',
   '/assets/weapons/axe.png',
   '/assets/weapons/dagger.png',
+  '/assets/weapons/greatsword.png',
   '/assets/weapons/sword.png',
   '/assets/weapons/unarmed.png',
   '/assets/weapons/warhammer.png',

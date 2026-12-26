@@ -33,11 +33,24 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       expect(entry.dataUrl).toMatch(/^\/assets\/enemies\/.*\.json$/);
     }
 
-    for (const weapon of ['sword', 'axe', 'dagger', 'warhammer', 'unarmed'] as const) {
+    for (const weapon of [
+      'sword',
+      'axe',
+      'dagger',
+      'warhammer',
+      'greatsword',
+      'arcane_staff',
+      'unarmed',
+    ] as const) {
       expect(WEAPON_SPRITE_MANIFEST[weapon]).toMatch(/^\/assets\/weapons\/.*\.png$/);
     }
 
-    for (const envId of ['chest_closed', 'chest_open'] as const) {
+    for (const envId of [
+      'chest_closed',
+      'chest_open',
+      'companion_box_closed',
+      'companion_box_open',
+    ] as const) {
       expect(atlas.getEnvSpriteUrl(envId)).toBe(ENV_SPRITE_MANIFEST[envId]);
       expect(ENV_SPRITE_MANIFEST[envId]).toMatch(/^\/assets\/env\/.*\.png$/);
     }

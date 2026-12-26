@@ -374,6 +374,7 @@
 }
 
 .companion-pill {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -384,6 +385,65 @@
   border: 1.5px solid var(--rarity-common-border);
   min-width: 112px;
   transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+@keyframes companionFuseBounce {
+  0% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(245, 200, 76, 0.9);
+  }
+  42% {
+    transform: scale(1.12);
+    box-shadow: 0 0 24px rgba(255, 231, 147, 0.95), 0 0 0 4px rgba(168, 85, 247, 0.55);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 12px var(--gold-halo);
+  }
+}
+
+@keyframes companionFuseFloatRise {
+  0% {
+    transform: translate(-50%, 2px) scale(0.82);
+    opacity: 0;
+  }
+  20% {
+    transform: translate(-50%, -10px) scale(1.08);
+    opacity: 1;
+  }
+  80% {
+    transform: translate(-50%, -22px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -30px) scale(0.94);
+    opacity: 0;
+  }
+}
+
+.companion-pill--fused-celebration {
+  border-color: var(--gold-gleam) !important;
+  animation: companionFuseBounce 580ms cubic-bezier(0.22, 1.35, 0.36, 1);
+  z-index: 6;
+}
+
+.companion-fuse-float {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  z-index: 12;
+  white-space: nowrap;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe382 0%, #c68d21 100%);
+  border: 1px solid #fff8dc;
+  color: var(--text-obsidian-dark);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  animation: companionFuseFloatRise 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .companion-pill--common { border-color: var(--rarity-common-border); }
@@ -615,15 +675,6 @@
   color: var(--text-secondary);
   line-height: 1.05;
   white-space: nowrap;
-}
-
-.thumb-btn-sweep {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: rgba(8, 5, 14, 0.64);
-  transform-origin: bottom;
-  pointer-events: none;
 }
 
 .thumb-btn-radial-sweep {

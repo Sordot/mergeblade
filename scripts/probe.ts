@@ -3,7 +3,7 @@ import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../src/data/classes';
 import { getWaveEnemyDefinitions } from '../src/data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID, STARTER_COMPANIONS } from '../src/data/items';
 import {
-  PRIMARY_ATTACK_COMMIT_SEC,
+  DEFEND_INPUT_BUFFER_SEC,
   addOrFuseCompanion,
   applyRoadChoiceToCombatState,
   applyRoadChoiceToEnemies,
@@ -194,8 +194,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
 
           if (
             !state.player.defendHeld &&
-            sinceLastSwingSec >= 0.08 &&
-            sinceLastSwingSec <= PRIMARY_ATTACK_COMMIT_SEC
+            sinceLastSwingSec >= 0.05 &&
+            sinceLastSwingSec < Math.max(0.06, state.loadout.attackCommitSec - DEFEND_INPUT_BUFFER_SEC)
           ) {
             const before = state;
             const res = pressPlayerDefend(state);
@@ -970,6 +970,141 @@ export function runFullBiomeBossSuite(): BiomeRunProbeResult[] {
   return results;
 }
 
+export interface WeaponWave1BenchmarkResult {
+  weaponId: string;
+  weaponName: string;
+  archetype: string;
+  shape: string;
+  cooldownSec: number;
+  hitsLanded: number;
+  avgDmgPerHit: number;
+  staggerAddedSec: number;
+  specialsCast: number;
+  kills: number;
+  endHp: number;
+  maxHp: number;
+  finalStatus: CombatState['status'];
+}
+
+export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1BenchmarkResult[] {
+  const weaponIds = [
+    'rogue_dagger',
+    'iron_sword',
+    'woodcutter_axe',
+    'iron_warhammer',
+    'arcane_staff',
+    'obsidian_greatsword',
+  ] as const;
+
+  const dt = 1 / 60;
+  return weaponIds.map((weaponId) => {
+    const def = ITEMS_BY_ID[weaponId];
+    let grid = createEmptyGrid();
+    grid = placeItem(grid, createItemInstance(def, 'common', `bench_${weaponId}`), 0, 0, 0);
+    grid = placeItem(
+      grid,
+      createItemInstance(ITEMS_BY_ID.bastion_idol, 'common', 'bench_relic'),
+      1,
+      2,
+      0,
+    );
+    const loadout = computePlayerLoadout(grid);
+    const companions = createCompanionSystem([
+      createCompanionFromTemplate(COMPANIONS_BY_ID.ember_fox, 'common', 'bench_pet', 1),
+    ]);
+
+    const rng = createDeterministicRng(seed);
+    let state = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
+
+    let hitsLanded = 0;
+    let totalDamage = 0;
+    let staggerAddedSec = 0;
+    let specialsCast = 0;
+
+    const record = (events: readonly import('../src/engine').CombatEvent[]) => {
+      for (const ev of events) {
+        if (ev.type === 'player_attack' && ev.hit) {
+          hitsLanded += 1;
+          totalDamage += ev.damage;
+          if (ev.kind === 'special') specialsCast += 1;
+        } else if (ev.type === 'enemy_damaged' && ev.staggerAddedSec) {
+          staggerAddedSec += ev.staggerAddedSec;
+        }
+      }
+    };
+
+    for (let frame = 0; frame < 60 * 45; frame++) {
+      if (state.status === 'wave_clear' || state.status === 'defeated') break;
+
+      if (state.status === 'fighting') {
+        const enemy = state.enemy;
+        const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
+        const remainingSec = inTelegraph
+          ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
+          : 999;
+        // Stop swinging early enough for heavy weapon commit windows to clear before reaction beat
+        const stopLeadSec = Math.max(0.34, loadout.attackCommitSec + 0.16);
+        const imminentStrike =
+          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
+
+        if (imminentStrike) {
+          if (state.player.attackHeld) {
+            const r = setPlayerAttackHeld(state, false, rng);
+            state = r.state;
+            record(r.events);
+          }
+          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
+          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+            const r = pressPlayerDefend(state);
+            state = r.state;
+            record(r.events);
+          }
+        } else {
+          if (state.player.defendHeld) {
+            const r = releasePlayerDefend(state);
+            state = r.state;
+            record(r.events);
+          }
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.specialCharge >= 100 &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const r = triggerPlayerSpecial(state, rng);
+            state = r.state;
+            record(r.events);
+          } else if (!state.player.attackHeld) {
+            const r = setPlayerAttackHeld(state, true, rng);
+            state = r.state;
+            record(r.events);
+          }
+        }
+      }
+
+      const step = tickCombat(state, dt, rng);
+      state = step.state;
+      record(step.events);
+    }
+
+    return {
+      weaponId,
+      weaponName: def.name,
+      archetype: def.archetype,
+      shape: def.shape.length === 3 ? '1x3' : '1x2',
+      cooldownSec: loadout.attackCooldownSec,
+      hitsLanded,
+      avgDmgPerHit: hitsLanded > 0 ? Number((totalDamage / hitsLanded).toFixed(1)) : 0,
+      staggerAddedSec: Number(staggerAddedSec.toFixed(2)),
+      specialsCast,
+      kills: state.enemiesDefeated,
+      endHp: state.player.hp,
+      maxHp: state.player.maxHp,
+      finalStatus: state.status,
+    };
+  });
+}
+
 const isFullMode = typeof process !== 'undefined' && process.argv.includes('--full');
 const wave1Results = runAllFourPolicies();
 
@@ -977,10 +1112,12 @@ if (isFullMode) {
   const biomeResults = runFullBiomeBossSuite();
   const classResults = runThreeClassWave1Suite();
   const endlessResult = runEndlessWave15Probe();
+  const weaponBenchmarks = runSixWeaponWave1Benchmark();
   console.log(
     JSON.stringify(
       {
         wave1: wave1Results,
+        weaponsWave1: weaponBenchmarks,
         biomes: biomeResults,
         classes: classResults,
         endless: endlessResult,

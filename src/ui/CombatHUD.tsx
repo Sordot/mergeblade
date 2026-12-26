@@ -9,6 +9,8 @@ const WEAPON_LABELS = {
   axe: 'Axe',
   dagger: 'Dagger',
   warhammer: 'Hammer',
+  greatsword: 'Greatsword',
+  arcane_staff: 'Staff',
   unarmed: 'Fist',
 } as const;
 
