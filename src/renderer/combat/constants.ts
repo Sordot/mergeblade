@@ -42,7 +42,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
   axe: {
     hitstopMs: 22,
     critHitstopMs: 34,
-    normalShakePx: 0.8,
+    normalShakePx: 0,
     cameraLungeScale: 1.18,
     cameraShakeScale: 1.15,
     slashArcWidth: 8.6,
@@ -53,7 +53,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
   warhammer: {
     hitstopMs: 34,
     critHitstopMs: 48,
-    normalShakePx: 1.1,
+    normalShakePx: 0,
     cameraLungeScale: 1.32,
     cameraShakeScale: 1.32,
     slashArcWidth: 10.5,
@@ -64,7 +64,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
   arcane_staff: {
     hitstopMs: 26,
     critHitstopMs: 40,
-    normalShakePx: 0.9,
+    normalShakePx: 0,
     cameraLungeScale: 1.15,
     cameraShakeScale: 1.18,
     slashArcWidth: 9.0,
@@ -75,7 +75,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
   greatsword: {
     hitstopMs: 42,
     critHitstopMs: 56,
-    normalShakePx: 1.2,
+    normalShakePx: 0,
     cameraLungeScale: 1.4,
     cameraShakeScale: 1.42,
     slashArcWidth: 12.0,
@@ -100,6 +100,7 @@ export interface FeelRuntimeConfig {
   hitstopScale: number;
   cameraMotionScale: number;
   cameraShakeScale: number;
+  enemyRecoilScale: number;
   telegraphRingEaseExponent: number;
   telegraphRingScale: number;
   feintShudderScale: number;
@@ -111,7 +112,8 @@ export const DEFAULT_FEEL_CONFIG: Readonly<FeelRuntimeConfig> = {
   hitstopScale: 1.0,
   cameraMotionScale: 1.0,
   cameraShakeScale: 1.0,
-  telegraphRingEaseExponent: 1.22,
+  enemyRecoilScale: 1.0,
+  telegraphRingEaseExponent: 1.0,
   telegraphRingScale: 1.0,
   feintShudderScale: 1.0,
   windowOpenFlashOpacity: 0.85,
@@ -138,6 +140,9 @@ export function updateFeelOverrides(partial: Partial<FeelRuntimeConfig>): FeelRu
   }
   if (partial.cameraShakeScale !== undefined) {
     liveFeelConfig.cameraShakeScale = clampFeelNumber(partial.cameraShakeScale, 0, 2);
+  }
+  if (partial.enemyRecoilScale !== undefined) {
+    liveFeelConfig.enemyRecoilScale = clampFeelNumber(partial.enemyRecoilScale, 0, 1.5);
   }
   if (partial.telegraphRingEaseExponent !== undefined) {
     liveFeelConfig.telegraphRingEaseExponent = clampFeelNumber(
@@ -223,28 +228,29 @@ export const HITSTOP_TUNING = {
 } as const;
 
 export const SHAKE_TUNING = {
-  maxDesktopPx: 5.5,
-  maxPortraitPx: 3.5,
+  maxDesktopPx: 2.6,
+  maxPortraitPx: 1.8,
   portraitBreakpointPx: 768,
-  expDecayRate: 3.4,
-  normalDurationSec: 0.12,
-  impactDurationSec: 0.14,
-  majorDurationSec: 0.16,
-  critPunishBasePx: 2.1,
-  specialBasePx: 2.8,
-  ultimateBasePx: 4.0,
-  normalBlockPx: 1.4,
-  perfectParryPx: 2.8,
-  enemyDefeatedPx: 3.2,
-  bossDefeatedPx: 3.5,
-  shockDischargePx: 1.8,
-  armorCrackedPx: 3.0,
-  counterShatteredPx: 3.0,
-  playerHitPx: 3.4,
-  counterReflectedPx: 3.8,
-  waveOutroPx: 3.5,
-  guardCrushPx: 4.8,
-  bossEnragedPx: 5.2,
+  expDecayRate: 3.6,
+  normalDurationSec: 0.08,
+  impactDurationSec: 0.09,
+  majorDurationSec: 0.115,
+  critPunishBasePx: 0.85,
+  specialBasePx: 1.05,
+  ultimateBasePx: 1.75,
+  normalBlockPx: 0.55,
+  perfectParryPx: 1.25,
+  enemyDefeatedPx: 1.35,
+  bossDefeatedPx: 1.5,
+  shockDischargePx: 0.75,
+  armorCrackedPx: 1.2,
+  counterShatteredPx: 1.2,
+  playerHitPx: 1.4,
+  counterReflectedPx: 1.6,
+  waveOutroPx: 1.5,
+  guardCrushPx: 2.2,
+  bossSignatureImpactPx: 2.4,
+  bossEnragedPx: 2.5,
 } as const;
 
 export const TIMING_TUNING = {
@@ -253,7 +259,8 @@ export const TIMING_TUNING = {
   outroSlowMoScale: 0.45,
   enemyFlashHitSec: 0.11,
   enemyFlashCompanionSec: 0.08,
-  enemyHitAnimSec: 0.09,
+  enemyHitAnimSec: 0.085,
+  enemyRecoilDurationSec: 0.085,
   enemyStrikeAnimSec: 0.16,
   enemyStrikeFollowSplitSec: 0.075,
   enemySignatureStrikeAnimSec: 0.2,
@@ -277,34 +284,38 @@ export const CAMERA_TUNING = {
   attackStrengthBasic: 0.42,
   attackStrengthSpecial: 0.75,
   attackStrengthUltimate: 1.0,
-  attackLungeY: -4.8,
-  attackZoomScale: 0.03,
-  dodgeSwayX: -12,
-  dodgeSwayY: 2.2,
-  dodgeTiltRad: -0.016,
-  blockRecoilY: 4.1,
-  blockShrinkScale: 0.012,
+  attackLungeY: -3.3,
+  attackZoomScale: 0.02,
+  dodgeSwayX: -8.2,
+  dodgeSwayY: 1.5,
+  dodgeTiltRad: -0.011,
+  blockRecoilY: 2.8,
+  blockShrinkScale: 0.008,
 } as const;
 
 export const TELEGRAPH_TUNING = {
-  /** Compact target sweet-spot inner radius (~13–17px at standard 1x scale; ~53% smaller than Slice 4.5). */
-  targetRadius: 15,
-  /** Compact outer ring contraction span (starts at ~32–40px total radius, snapping into targetRadius). */
-  outerExpandRadius: 21,
+  /** Minimalist static finish-line Target Ring radius (12px at 1.0x scale). */
+  targetRadius: 12,
+  /** Closing Timing Ring start offset (12 + 26 = 38px outer start converging onto 12px). */
+  outerExpandRadius: 26,
   sweetSpotBlockSec: 0.23,
   sweetSpotBlockMaxSec: 0.38,
   sweetSpotDodgeSec: 0.26,
   sweetSpotDodgeMaxSec: 0.31,
-  windowOpenFlashDurationSec: 0.07,
-  highContrastScaleMult: 1.18,
+  /** One-shot binary window-open snap pulse (1.12x over 45ms, disabled under reducedMotion). */
+  windowOpenSnapDurationSec: 0.045,
+  windowOpenSnapScale: 1.12,
+  windowOpenFlashDurationSec: 0.045,
+  highContrastScaleMult: 1.15,
   highContrastStrokeMult: 1.35,
-  feintShudderAmp: 2.6,
+  /** Subtle feint tension tremor cap (<= 1.0px). */
+  feintShudderAmp: 0.65,
   colors: {
     blockRing: '#38bdf8',
-    blockAccent: '#fde047',
-    dodgeRing: '#f43f5e',
-    dodgeAccent: '#fda4af',
-    feintRing: '#f59e0b',
+    blockAccent: '#ffe793',
+    dodgeRing: '#fb7185',
+    dodgeAccent: '#fecdd3',
+    feintRing: '#fbbf24',
     feintAccent: '#fef08a',
   },
 } as const;

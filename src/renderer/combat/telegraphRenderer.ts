@@ -19,13 +19,11 @@ export interface TelegraphDrawOptions {
 }
 
 const OBSIDIAN_BACKING = '#08050e';
-const TICK_ANGLES: readonly number[] = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
 
 // Reusable scratch structs to guarantee zero per-frame object allocations in hot draw loop
 const FALLBACK_SPRITE_RECT: SpriteRectBounds = { x: 0, y: 0, width: 156, height: 156 };
 const VIEWPORT_BOUNDS_SCRATCH: ViewportClampBounds = { width: 0, height: 0, hudSafeTopY: 0 };
 const RESOLVED_APEX_SCRATCH: ResolvedStrikeApex = { x: 0, y: 0, px: 32, py: 24, clamped: false };
-const DASH_PATTERN_SCRATCH: [number, number] = [0, 0];
 
 export function drawTelegraphOverlay(
   ctx: CanvasRenderingContext2D,
@@ -35,7 +33,6 @@ export function drawTelegraphOverlay(
   options: TelegraphDrawOptions,
 ): void {
   const {
-    bobClock,
     highContrast,
     reducedMotion,
     blockWindowBonusSec = 0,
@@ -69,7 +66,7 @@ export function drawTelegraphOverlay(
   }
 
   const duration = Math.max(0.01, enemy.phaseDurationSec);
-  const progress = Math.min(1, enemy.phaseElapsedSec / duration);
+  const totalProgress = Math.min(1, enemy.phaseElapsedSec / duration);
   const remainingSec = Math.max(0, duration - enemy.phaseElapsedSec);
   const isBlockOnly = enemy.currentDefenseType === 'block_only';
   const isFeinting = enemy.feintRemainingSec > 0;
@@ -86,24 +83,20 @@ export function drawTelegraphOverlay(
   const isSweetSpot = !isFeinting && remainingSec <= sweetSpotThresholdSec;
   const timeSinceWindowOpen = isSweetSpot ? sweetSpotThresholdSec - remainingSec : -1;
 
-  // Compact reticle sizing (~45-50% smaller than Slice 4.5, softly scaled with sprite & Feel Tuner)
-  const narrowPhoneClamp = w < 420 ? 0.9 : 1.0;
-  const spriteFactor = Math.max(0.84, Math.min(1.12, spriteScale));
+  // Minimalist 2-ring geometry: 38px closing ring converging linearly onto 12px target ring
+  const narrowPhoneClamp = w < 420 ? 0.92 : 1.0;
+  const spriteFactor = Math.max(0.86, Math.min(1.1, spriteScale));
   const hcScale = highContrast ? TELEGRAPH_TUNING.highContrastScaleMult : 1.0;
   const reticleScale = spriteFactor * narrowPhoneClamp * feel.telegraphRingScale * hcScale;
 
-  const targetRadius = Math.max(11, TELEGRAPH_TUNING.targetRadius * reticleScale);
+  const targetRadius = Math.max(10, TELEGRAPH_TUNING.targetRadius * reticleScale);
   const expandSpan = TELEGRAPH_TUNING.outerExpandRadius * reticleScale;
-  const easedProgress = Math.pow(progress, feel.telegraphRingEaseExponent);
-  const outerRadius = targetRadius + (1 - easedProgress) * expandSpan;
 
-  // Exact geometric sweet-spot annular band matching live Perfect Parry / Tight Dodge timing
-  const sweetSpotEntryProgress = Math.max(0, Math.min(0.95, 1 - sweetSpotThresholdSec / duration));
-  const sweetSpotBandOuterR = Math.max(
-    targetRadius + 4.5 * reticleScale,
-    targetRadius +
-      (1 - Math.pow(sweetSpotEntryProgress, feel.telegraphRingEaseExponent)) * expandSpan,
-  );
+  // Linear contraction (1.0 default) engineered to meet targetRadius the exact frame the window opens
+  const preWindowSec = Math.max(0.05, duration - sweetSpotThresholdSec);
+  const approachProgress = Math.min(1, Math.max(0, enemy.phaseElapsedSec / preWindowSec));
+  const easedProgress = Math.pow(approachProgress, feel.telegraphRingEaseExponent);
+  const outerRadius = targetRadius + (1 - easedProgress) * expandSpan;
 
   // Resolve exact pixel-accurate weapon-flash / strike apex clamped cleanly inside viewport & HUD
   const moveId = enemy.activeMove?.id ?? null;
@@ -115,18 +108,13 @@ export function drawTelegraphOverlay(
     moveId,
     spriteRect,
     VIEWPORT_BOUNDS_SCRATCH,
-    Math.max(targetRadius, sweetSpotBandOuterR),
+    targetRadius + 4 * reticleScale,
     RESOLVED_APEX_SCRATCH,
     enemy.activeMove?.animVariant,
   );
 
-  // Subtle horizontal shudder on feint pause
-  const feintPulse = isFeinting ? 0.5 + 0.5 * Math.sin(bobClock * 26) : 0;
-  const shudderScale = reducedMotion ? 0 : feel.feintShudderScale;
-  const feintShudderX = isFeinting
-    ? Math.sin(bobClock * 44) * TELEGRAPH_TUNING.feintShudderAmp * shudderScale * refScale
-    : 0;
-  const drawX = apex.x + feintShudderX;
+  // Zero reticle jitter — strike-apex stays rock-steady even during feint freezes
+  const drawX = apex.x;
   const drawY = apex.y;
 
   const ringColor = isFeinting
@@ -144,193 +132,93 @@ export function drawTelegraphOverlay(
   ctx.save();
 
   // ---------------------------------------------------------------------------
-  // A. COMPACT HOLLOW WEAPON-GLINT RETICLE (anchored directly on strike apex)
+  // A. MINIMALIST 2-RING BINARY-SNAP RETICLE (anchored on strike apex)
   // ---------------------------------------------------------------------------
-
-  // 1. Translucent hollow center tint (lets sprite weapon glint shine straight through)
-  ctx.fillStyle = isFeinting
-    ? `rgba(245, 158, 11, ${(0.1 + feintPulse * 0.06).toFixed(3)})`
-    : isSweetSpot
-      ? isBlockOnly
-        ? 'rgba(255, 231, 147, 0.16)'
-        : 'rgba(255, 228, 230, 0.16)'
-      : isBlockOnly
-        ? 'rgba(56, 189, 248, 0.10)'
-        : 'rgba(244, 63, 94, 0.11)';
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, targetRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 2. Visible Sweet-Spot Annular Timing Band (between targetRadius & sweetSpotBandOuterR)
-  const bandMidR = (targetRadius + sweetSpotBandOuterR) * 0.5;
-  const bandThickness = Math.max(3.5 * reticleScale, sweetSpotBandOuterR - targetRadius);
-
-  // Tight dark obsidian framing under the band for bright Frostspire/Ashen sky contrast (0 shadowBlur)
-  ctx.strokeStyle = highContrast ? 'rgba(8, 5, 14, 0.72)' : 'rgba(8, 5, 14, 0.44)';
-  ctx.lineWidth = bandThickness + (3 + hcBackingExtra) * reticleScale;
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, bandMidR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = isFeinting
-    ? `rgba(245, 158, 11, ${(0.18 + feintPulse * 0.14).toFixed(3)})`
-    : isSweetSpot
-      ? isBlockOnly
-        ? 'rgba(255, 231, 147, 0.34)'
-        : 'rgba(255, 228, 230, 0.38)'
-      : isBlockOnly
-        ? 'rgba(56, 189, 248, 0.15)'
-        : 'rgba(244, 63, 94, 0.16)';
-  ctx.lineWidth = bandThickness;
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, bandMidR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Sweet-spot entry boundary ring (dashed until WINDOW OPEN, solid when active)
-  ctx.strokeStyle = isFeinting
-    ? 'rgba(254, 240, 138, 0.75)'
-    : isSweetSpot
-      ? isBlockOnly
-        ? '#ffe793'
-        : '#ffffff'
-      : isBlockOnly
-        ? 'rgba(253, 224, 71, 0.68)'
-        : 'rgba(253, 164, 175, 0.74)';
-  ctx.lineWidth = (isSweetSpot ? 1.9 : 1.25) * (highContrast ? 1.25 : 1) * reticleScale;
   if (!isSweetSpot) {
-    DASH_PATTERN_SCRATCH[0] = 3.5 * reticleScale;
-    DASH_PATTERN_SCRATCH[1] = 3.0 * reticleScale;
-    ctx.setLineDash(DASH_PATTERN_SCRATCH);
-  }
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, sweetSpotBandOuterR, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    // 1. Static Target Ring (12px hollow finish line, subdued 0.55 alpha while outer ring closes)
+    ctx.strokeStyle = OBSIDIAN_BACKING;
+    ctx.lineWidth = (3.5 + hcBackingExtra) * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, targetRadius, 0, Math.PI * 2);
+    ctx.stroke();
 
-  // 3. Inner Target Ring with crisp obsidian backing + WINDOW OPEN lock flash
-  ctx.strokeStyle = OBSIDIAN_BACKING;
-  ctx.lineWidth = (isSweetSpot ? 5.2 : 4.2) * reticleScale + hcBackingExtra;
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, targetRadius, 0, Math.PI * 2);
-  ctx.stroke();
+    ctx.save();
+    ctx.globalAlpha = isFeinting ? 0.65 : 0.55;
+    ctx.strokeStyle = isFeinting
+      ? TELEGRAPH_TUNING.colors.feintRing
+      : isBlockOnly
+        ? '#bae6fd'
+        : '#fecdd3';
+    ctx.lineWidth = 2.0 * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, targetRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
 
-  if (isSweetSpot && feel.windowOpenFlashOpacity > 0.01) {
-    if (reducedMotion) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.85, feel.windowOpenFlashOpacity);
-      ctx.strokeStyle = isBlockOnly ? '#ffe793' : '#ffffff';
-      ctx.lineWidth = 2.4 * reticleScale;
-      ctx.beginPath();
-      ctx.arc(drawX, drawY, targetRadius + 3 * reticleScale, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    } else if (
+    // 2. Single Closing Timing Ring (38px -> 12px linear contraction; freezes solid amber on feint)
+    ctx.strokeStyle = OBSIDIAN_BACKING;
+    ctx.lineWidth = (4.5 + hcBackingExtra) * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, outerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2.5 * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, outerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // BINARY "PRESS NOW" LOCK RING — single blazing white-core ring framed by cyan/crimson
+    const inSnapBeat =
+      !reducedMotion &&
       timeSinceWindowOpen >= 0 &&
-      timeSinceWindowOpen <= TELEGRAPH_TUNING.windowOpenFlashDurationSec
-    ) {
-      const flashT = timeSinceWindowOpen / TELEGRAPH_TUNING.windowOpenFlashDurationSec;
-      const flashAlpha = feel.windowOpenFlashOpacity * (1 - flashT);
-      const flashR = targetRadius + flashT * 10 * reticleScale;
+      timeSinceWindowOpen < TELEGRAPH_TUNING.windowOpenSnapDurationSec;
+    const snapFrac = inSnapBeat
+      ? 1 - timeSinceWindowOpen / TELEGRAPH_TUNING.windowOpenSnapDurationSec
+      : 0;
+    const snapScale = 1 + (TELEGRAPH_TUNING.windowOpenSnapScale - 1) * snapFrac;
+    const lockR = targetRadius * snapScale;
+
+    // Optional faint 0.12 interior flash strictly on the 45ms window-open beat
+    if (inSnapBeat && feel.windowOpenFlashOpacity > 0.01) {
       ctx.save();
-      ctx.globalAlpha = flashAlpha;
-      ctx.strokeStyle = isBlockOnly ? '#ffe793' : '#ffffff';
-      ctx.lineWidth = (4.8 - flashT * 2.6) * reticleScale;
+      ctx.globalAlpha = 0.12 * feel.windowOpenFlashOpacity * snapFrac;
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(drawX, drawY, flashR, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.arc(drawX, drawY, lockR, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
+
+    // Obsidian outer backing
+    ctx.strokeStyle = OBSIDIAN_BACKING;
+    ctx.lineWidth = (7.6 + hcBackingExtra) * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, lockR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp colored outer rim (gold-cyan for block_only, hot crimson for dodge_only)
+    ctx.strokeStyle = isBlockOnly ? '#38bdf8' : '#fb7185';
+    ctx.lineWidth = 5.6 * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, lockR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Blazing 3.5px pure bright white core
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.5 * reticleScale;
+    ctx.beginPath();
+    ctx.arc(drawX, drawY, lockR, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
-  ctx.strokeStyle = isSweetSpot
-    ? isBlockOnly
-      ? '#ffe793'
-      : '#ffffff'
-    : isFeinting
-      ? '#fbbf24'
-      : isBlockOnly
-        ? '#fde047'
-        : '#fb7185';
-  ctx.lineWidth = (isSweetSpot ? 2.8 : 2.1) * (highContrast ? 1.2 : 1) * reticleScale;
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, targetRadius, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 4. Delicate 4-point hollow pixel glint reticle at the apex (leaves center open for sprite sparkle)
-  drawApexPixelGlint(ctx, drawX, drawY, reticleScale, isBlockOnly, isFeinting, isSweetSpot, progress);
-
-  // 5. Compact Directional Sweet-Spot Lock Ticks (6-8px inward ▶◀ for Parry, outward ▲ for Dodge)
-  if (isSweetSpot) {
-    drawCompactSweetSpotTicks(
+  // High-Contrast Mode: one solid geometric shape marker (■ / ▲) neatly above top edge of target ring
+  if (highContrast) {
+    drawHighContrastTopMarker(
       ctx,
       drawX,
       drawY,
       targetRadius,
-      sweetSpotBandOuterR,
-      reticleScale,
-      isBlockOnly,
-    );
-  }
-
-  // 6. Contracting Outer Ring (tight 2.6-3.0px colored stroke over 4.5px obsidian backing)
-  const outerLineW = (isFeinting ? 2.9 : 2.7) * (highContrast ? 1.2 : 1) * reticleScale;
-
-  if (isFeinting) {
-    // Amber dashed stutter halo around apex during feint pause
-    DASH_PATTERN_SCRATCH[0] = 5 * reticleScale;
-    DASH_PATTERN_SCRATCH[1] = 4 * reticleScale;
-    ctx.setLineDash(DASH_PATTERN_SCRATCH);
-    ctx.strokeStyle = `rgba(251, 191, 36, ${(0.45 + feintPulse * 0.35).toFixed(3)})`;
-    ctx.lineWidth = outerLineW + 3.2 * reticleScale;
-    ctx.beginPath();
-    ctx.arc(drawX, drawY, outerRadius, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Obsidian backing ring under outer contracting ring
-  ctx.strokeStyle = OBSIDIAN_BACKING;
-  ctx.lineWidth = outerLineW + 2.0 * reticleScale + hcBackingExtra;
-  if (!isBlockOnly) {
-    DASH_PATTERN_SCRATCH[0] = 7.5 * reticleScale;
-    DASH_PATTERN_SCRATCH[1] = 4.5 * reticleScale;
-    ctx.setLineDash(DASH_PATTERN_SCRATCH);
-  }
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, outerRadius, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Colored outer contracting ring
-  ctx.strokeStyle = isSweetSpot
-    ? isBlockOnly
-      ? '#ffe793'
-      : '#ffffff'
-    : isFeinting && feintPulse > 0.5
-      ? '#fef08a'
-      : ringColor;
-  ctx.lineWidth = outerLineW;
-  ctx.beginPath();
-  ctx.arc(drawX, drawY, outerRadius, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Pinpoint apex flash on final strike beat (t -> 0)
-  if (!isFeinting && progress >= 0.94 && !reducedMotion) {
-    const snapT = (progress - 0.94) / 0.06;
-    const snapR = Math.max(2.5, (1 - snapT) * 7 * reticleScale);
-    ctx.fillStyle = isBlockOnly ? '#ffe793' : '#ffffff';
-    ctx.beginPath();
-    ctx.arc(drawX, drawY, snapR, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 7. High-Contrast Outer-Rim Geometric Pip (■ block_only vs ▲ dodge_only, clear of center)
-  if (highContrast) {
-    drawHighContrastRimPip(
-      ctx,
-      drawX,
-      drawY,
-      Math.max(targetRadius, sweetSpotBandOuterR),
       reticleScale,
       isBlockOnly,
       isFeinting,
@@ -338,9 +226,9 @@ export function drawTelegraphOverlay(
     );
   }
 
-  // 8. Speeding mid-approach ranged projectile launched directly from weapon apex
-  if (enemy.isFiringApproachShot && progress > 0.25) {
-    const travel = Math.min(1, (progress - 0.25) / 0.75);
+  // Speeding mid-approach ranged projectile launched directly from weapon apex
+  if (enemy.isFiringApproachShot && totalProgress > 0.25) {
+    const travel = Math.min(1, (totalProgress - 0.25) / 0.75);
     const endY = h * 0.78;
     const projX = drawX + (w * 0.5 - drawX) * travel * 0.7;
     const projY = drawY + (endY - drawY) * travel;
@@ -362,8 +250,9 @@ export function drawTelegraphOverlay(
   }
 
   // ---------------------------------------------------------------------------
-  // B. DECOUPLED TELEGRAPH ACTION PILL (Upper Header Slot Below Enemy HP Bar)
+  // B. ULTRA-CLEAN UPPER ACTION PILL WITH EMBEDDED 2PX LINEAR COUNTDOWN BAR
   // ---------------------------------------------------------------------------
+  const windowThresholdFrac = Math.max(0.05, Math.min(0.95, 1 - sweetSpotThresholdSec / duration));
   drawDecoupledTelegraphHeader(
     ctx,
     w,
@@ -376,196 +265,84 @@ export function drawTelegraphOverlay(
     isSweetSpot,
     ringColor,
     accentColor,
-    bobClock,
+    totalProgress,
+    windowThresholdFrac,
     highContrast,
-    reducedMotion,
   );
 
   // ---------------------------------------------------------------------------
   // C. DEV-ONLY STRIKE-APEX DEBUG CROSSHAIR (?dev=1 -> Feel Tuner -> Apex Debug)
   // ---------------------------------------------------------------------------
   if (feel.showApexDebug) {
-    drawApexDebugOverlay(ctx, apex.x, apex.y, enemy.definitionId, moveId, apex.px, apex.py, apex.clamped);
+    drawApexDebugOverlay(
+      ctx,
+      apex.x,
+      apex.y,
+      enemy.definitionId,
+      moveId,
+      apex.px,
+      apex.py,
+      apex.clamped,
+    );
   }
 
   ctx.restore();
 }
 
 /**
- * Draws a delicate 4-point pixel glint reticle with a hollow center gap so the
- * enemy's actual gleaming pixel weapon starburst shines cleanly through the ring.
+ * High-contrast solid geometric shape marker placed cleanly above the top edge of the target ring
+ * (`■` for block_only, `▲` for dodge_only) without cluttering the hollow ring interior.
  */
-function drawApexPixelGlint(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  reticleScale: number,
-  isBlockOnly: boolean,
-  isFeinting: boolean,
-  isSweetSpot: boolean,
-  progress: number,
-): void {
-  const innerGap = 2.6 * reticleScale;
-  const armLen = (isSweetSpot ? 6.2 : 4.6 + progress * 1.1) * reticleScale;
-
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = OBSIDIAN_BACKING;
-  ctx.lineWidth = 2.8 * reticleScale;
-  ctx.beginPath();
-  ctx.moveTo(cx - armLen, cy);
-  ctx.lineTo(cx - innerGap, cy);
-  ctx.moveTo(cx + innerGap, cy);
-  ctx.lineTo(cx + armLen, cy);
-  ctx.moveTo(cx, cy - armLen);
-  ctx.lineTo(cx, cy - innerGap);
-  ctx.moveTo(cx, cy + innerGap);
-  ctx.lineTo(cx, cy + armLen);
-  ctx.stroke();
-
-  ctx.strokeStyle = isFeinting
-    ? '#fef08a'
-    : isSweetSpot
-      ? '#ffffff'
-      : isBlockOnly
-        ? '#7dd3fc'
-        : '#fda4af';
-  ctx.lineWidth = 1.4 * reticleScale;
-  ctx.beginPath();
-  ctx.moveTo(cx - armLen, cy);
-  ctx.lineTo(cx - innerGap, cy);
-  ctx.moveTo(cx + innerGap, cy);
-  ctx.lineTo(cx + armLen, cy);
-  ctx.moveTo(cx, cy - armLen);
-  ctx.lineTo(cx, cy - innerGap);
-  ctx.moveTo(cx, cy + innerGap);
-  ctx.lineTo(cx, cy + armLen);
-  ctx.stroke();
-}
-
-/**
- * Draws compact 6–8px directional quick-time markers around the compact reticle when WINDOW OPEN:
- * - `block_only`: 4 crisp inward gold lock wedges (▶ ◀) snapping toward the weapon apex
- * - `dodge_only`: 4 crisp outward white-crimson warning chevrons (▲) radiating off the apex
- */
-function drawCompactSweetSpotTicks(
+function drawHighContrastTopMarker(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   targetRadius: number,
-  bandOuterR: number,
-  reticleScale: number,
-  isBlockOnly: boolean,
-): void {
-  const tickR = isBlockOnly ? targetRadius + 1.5 * reticleScale : bandOuterR + 2.5 * reticleScale;
-
-  for (let i = 0; i < TICK_ANGLES.length; i++) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(TICK_ANGLES[i]);
-
-    if (isBlockOnly) {
-      const tipX = tickR;
-      const backX = tickR + 6.8 * reticleScale;
-      const halfH = 4.0 * reticleScale;
-      ctx.fillStyle = '#ffe793';
-      ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = 1.7 * reticleScale;
-      ctx.beginPath();
-      ctx.moveTo(tipX, 0);
-      ctx.lineTo(backX, -halfH);
-      ctx.lineTo(backX, halfH);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      const baseX = tickR;
-      const tipX = tickR + 6.8 * reticleScale;
-      const halfH = 4.4 * reticleScale;
-      ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = 4.0 * reticleScale;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(baseX, -halfH);
-      ctx.lineTo(tipX, 0);
-      ctx.lineTo(baseX, halfH);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.0 * reticleScale;
-      ctx.beginPath();
-      ctx.moveTo(baseX, -halfH);
-      ctx.lineTo(tipX, 0);
-      ctx.lineTo(baseX, halfH);
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-}
-
-/**
- * High-contrast outer-rim geometric pip tucked at top-right (-45°) of the compact reticle
- * so colorblind cues (`■` block_only vs `▲` dodge_only) remain unmistakable without hiding the sprite.
- */
-function drawHighContrastRimPip(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rimRadius: number,
   reticleScale: number,
   isBlockOnly: boolean,
   isFeinting: boolean,
   isSweetSpot: boolean,
 ): void {
-  const angle = -Math.PI * 0.25;
-  const px = cx + Math.cos(angle) * (rimRadius + 6 * reticleScale);
-  const py = cy + Math.sin(angle) * (rimRadius + 6 * reticleScale);
-  const r = 6.2 * reticleScale;
+  const markerY = cy - targetRadius - 8.5 * reticleScale;
+  const r = 4.6 * reticleScale;
 
   ctx.save();
-  ctx.translate(px, py);
-
-  ctx.fillStyle = OBSIDIAN_BACKING;
-  ctx.beginPath();
-  ctx.arc(0, 0, r + 2 * reticleScale, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.translate(cx, markerY);
 
   const fill = isFeinting
-    ? '#fbbf24'
+    ? TELEGRAPH_TUNING.colors.feintRing
     : isSweetSpot
-      ? isBlockOnly
-        ? '#ffe793'
-        : '#ffffff'
+      ? '#ffffff'
       : isBlockOnly
-        ? '#38bdf8'
-        : '#fb7185';
+        ? TELEGRAPH_TUNING.colors.blockRing
+        : TELEGRAPH_TUNING.colors.dodgeRing;
+
   ctx.fillStyle = fill;
   ctx.strokeStyle = OBSIDIAN_BACKING;
-  ctx.lineWidth = 1.4 * reticleScale;
+  ctx.lineWidth = 2.0 * reticleScale;
 
   if (isBlockOnly) {
-    // Bold high-contrast square (■)
-    const half = r * 0.72;
-    ctx.fillRect(-half, -half, half * 2, half * 2);
+    const half = r * 0.85;
     ctx.strokeRect(-half, -half, half * 2, half * 2);
+    ctx.fillRect(-half, -half, half * 2, half * 2);
   } else {
-    // Bold high-contrast upward triangle (▲)
     ctx.beginPath();
-    ctx.moveTo(0, -r * 0.9);
-    ctx.lineTo(r * 0.85, r * 0.72);
-    ctx.lineTo(-r * 0.85, r * 0.72);
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r * 0.95, r * 0.8);
+    ctx.lineTo(-r * 0.95, r * 0.8);
     ctx.closePath();
-    ctx.fill();
     ctx.stroke();
+    ctx.fill();
   }
 
   ctx.restore();
 }
 
 /**
- * Renders the sleek, compact Telegraph Action Pill in the protected upper telegraph header
- * slot directly beneath the Enemy HP / Status bar — decoupled from the enemy silhouette & weapon reticle.
+ * Renders the ultra-clean Telegraph Action Pill below the Enemy HP / Status bar:
+ * - Single-word copy: BLOCK -> PARRY! | DODGE -> DODGE! | WAIT...
+ * - Inline combo pips (● ○) only during 2-hit combos
+ * - Rock-steady 2px linear countdown bar along the bottom edge with a white Parry/Dodge threshold tick
  */
 function drawDecoupledTelegraphHeader(
   ctx: CanvasRenderingContext2D,
@@ -579,50 +356,47 @@ function drawDecoupledTelegraphHeader(
   isSweetSpot: boolean,
   ringColor: string,
   accentColor: string,
-  bobClock: number,
+  totalProgress: number,
+  windowThresholdFrac: number,
   highContrast: boolean,
-  reducedMotion: boolean,
 ): void {
   const isCombo = !enemy.isFiringApproachShot && (enemy.comboStep === 1 || enemy.comboStep === 2);
   const isApproachShot = enemy.isFiringApproachShot;
 
   let actionLabel: string;
   if (isFeinting) {
-    actionLabel = highContrast
-      ? isBlockOnly
-        ? '■ FEINT — HOLD!'
-        : '▲ FEINT — HOLD!'
-      : 'FEINT — HOLD!';
+    actionLabel = highContrast ? (isBlockOnly ? '■ WAIT...' : '▲ WAIT...') : 'WAIT...';
   } else if (isBlockOnly) {
-    if (isSweetSpot) {
-      actionLabel = highContrast ? '■ PARRY NOW!' : 'PARRY NOW!';
-    } else {
-      actionLabel = highContrast ? '■ HOLD / PARRY' : 'HOLD / PARRY';
-    }
+    actionLabel = isSweetSpot
+      ? highContrast
+        ? '■ PARRY!'
+        : 'PARRY!'
+      : highContrast
+        ? '■ BLOCK'
+        : 'BLOCK';
   } else {
-    actionLabel = highContrast ? '▲ TAP DODGE!' : 'TAP DODGE!';
+    actionLabel = isSweetSpot
+      ? highContrast
+        ? '▲ DODGE!'
+        : 'DODGE!'
+      : highContrast
+        ? '▲ DODGE'
+        : 'DODGE';
   }
 
-  const prefixTag = isApproachShot ? 'SHOT • ' : '';
-  const fullLabel = `${prefixTag}${actionLabel}`;
+  const fullLabel = isApproachShot ? `SHOT • ${actionLabel}` : actionLabel;
 
-  const comboExtraW = isCombo ? 44 * refScale : 0;
+  const comboExtraW = isCombo ? 38 * refScale : 0;
   const pillW = Math.min(
     viewportW - 24,
-    (isFeinting ? 148 : isApproachShot ? 168 : 136) * refScale + comboExtraW,
+    (isApproachShot ? 132 : 96) * refScale + comboExtraW,
   );
-  const pillH = 22 * refScale;
+  const pillH = 24 * refScale;
   const clampedX = Math.max(pillW * 0.5 + 10, Math.min(viewportW - pillW * 0.5 - 10, centerX));
   const pillCenterY = Math.max(62 * refScale, hudBottomY + pillH * 0.5 + 3 * refScale);
 
-  const badgePulseScale =
-    !reducedMotion && isSweetSpot ? 1.04 + 0.025 * Math.sin(bobClock * 32) : 1;
-
   ctx.save();
   ctx.translate(clampedX, pillCenterY);
-  if (badgePulseScale !== 1) {
-    ctx.scale(badgePulseScale, badgePulseScale);
-  }
 
   // Solid obsidian backing frame
   ctx.fillStyle = OBSIDIAN_BACKING;
@@ -632,14 +406,14 @@ function drawDecoupledTelegraphHeader(
     -pillH * 0.5 - 2 * refScale,
     pillW + 4 * refScale,
     pillH + 4 * refScale,
-    999,
+    8 * refScale,
   );
   ctx.fill();
 
   ctx.fillStyle = highContrast
     ? OBSIDIAN_BACKING
     : isFeinting
-      ? 'rgba(113, 52, 10, 0.96)'
+      ? 'rgba(113, 52, 10, 0.95)'
       : isSweetSpot
         ? isBlockOnly
           ? 'rgba(113, 76, 14, 0.96)'
@@ -648,25 +422,26 @@ function drawDecoupledTelegraphHeader(
           ? 'rgba(8, 30, 48, 0.94)'
           : 'rgba(54, 10, 18, 0.94)';
   ctx.strokeStyle = isFeinting
-    ? '#fbbf24'
+    ? TELEGRAPH_TUNING.colors.feintRing
     : isSweetSpot
       ? isBlockOnly
         ? '#ffe793'
         : '#ffffff'
       : ringColor;
-  ctx.lineWidth = (highContrast ? 3.2 : isSweetSpot ? 2.4 : 1.8) * refScale;
+  ctx.lineWidth = (highContrast ? 2.8 : isSweetSpot ? 2.2 : 1.6) * refScale;
   ctx.beginPath();
-  ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 999);
+  ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 6 * refScale);
   ctx.fill();
   ctx.stroke();
 
-  // Action text (shifted slightly left when combo pips occupy right tail)
-  const textOffsetX = isCombo ? -16 * refScale : 0;
-  ctx.font = `900 ${Math.round(10 * refScale)}px system-ui, sans-serif`;
+  // Crisp single-word action text slightly above the embedded 2px countdown bar
+  const textOffsetX = isCombo ? -14 * refScale : 0;
+  const textOffsetY = -1.5 * refScale;
+  ctx.font = `900 ${Math.round(10.5 * refScale)}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = OBSIDIAN_BACKING;
-  ctx.fillText(fullLabel, textOffsetX + 1.2 * refScale, 1.2 * refScale);
+  ctx.fillText(fullLabel, textOffsetX + 1.0 * refScale, textOffsetY + 1.0 * refScale);
   ctx.fillStyle = isFeinting
     ? '#fef08a'
     : isSweetSpot
@@ -674,52 +449,78 @@ function drawDecoupledTelegraphHeader(
         ? '#ffe793'
         : '#ffffff'
       : accentColor;
-  ctx.fillText(fullLabel, textOffsetX, 0);
+  ctx.fillText(fullLabel, textOffsetX, textOffsetY);
 
-  // Integrated compact Combo Chain Pip Dots (● ○ / ● ●) tucked cleanly on right side of pill
+  // Compact inline Combo Chain Pip Dots (● ○ / ● ●) only when part of a 2-hit combo
   if (isCombo) {
-    const pip1X = pillW * 0.5 - 25 * refScale;
-    const pip2X = pillW * 0.5 - 12 * refScale;
-    const pipR = 3.2 * refScale;
+    const pip1X = pillW * 0.5 - 22 * refScale;
+    const pip2X = pillW * 0.5 - 10 * refScale;
+    const pipR = 2.8 * refScale;
 
     ctx.strokeStyle = '#c084fc';
-    ctx.lineWidth = 1.6 * refScale;
+    ctx.lineWidth = 1.4 * refScale;
     ctx.beginPath();
-    ctx.moveTo(pip1X + pipR, 0);
-    ctx.lineTo(pip2X - pipR, 0);
+    ctx.moveTo(pip1X + pipR, textOffsetY);
+    ctx.lineTo(pip2X - pipR, textOffsetY);
     ctx.stroke();
 
     ctx.fillStyle = '#ffe793';
     ctx.strokeStyle = OBSIDIAN_BACKING;
-    ctx.lineWidth = 1.2 * refScale;
+    ctx.lineWidth = 1.1 * refScale;
     ctx.beginPath();
-    ctx.arc(pip1X, 0, pipR, 0, Math.PI * 2);
+    ctx.arc(pip1X, textOffsetY, pipR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = enemy.comboStep === 2 ? '#ffe793' : 'rgba(17, 11, 28, 0.95)';
     ctx.strokeStyle = enemy.comboStep === 2 ? OBSIDIAN_BACKING : '#e879f9';
-    ctx.lineWidth = 1.4 * refScale;
+    ctx.lineWidth = 1.2 * refScale;
     ctx.beginPath();
-    ctx.arc(pip2X, 0, pipR, 0, Math.PI * 2);
+    ctx.arc(pip2X, textOffsetY, pipR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
+  // Razor-thin 2px linear progress bar along bottom edge with marked white window threshold tick
+  const barInsetX = 6 * refScale;
+  const barW = pillW - barInsetX * 2;
+  const barH = Math.max(2, 2.2 * refScale);
+  const barLeft = -pillW * 0.5 + barInsetX;
+  const barTop = pillH * 0.5 - barH - 2.2 * refScale;
+
+  // Track background
+  ctx.fillStyle = 'rgba(8, 5, 14, 0.85)';
+  ctx.fillRect(barLeft, barTop, barW, barH);
+
+  // Linear fill
+  ctx.fillStyle = isFeinting
+    ? TELEGRAPH_TUNING.colors.feintRing
+    : isSweetSpot
+      ? isBlockOnly
+        ? '#ffe793'
+        : '#ffffff'
+      : ringColor;
+  ctx.fillRect(barLeft, barTop, barW * totalProgress, barH);
+
+  // Exact Parry/Dodge window threshold white tick on right end of bar
+  const tickX = barLeft + barW * windowThresholdFrac;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(tickX - 0.75 * refScale, barTop - 1.5 * refScale, 1.5 * refScale, barH + 3 * refScale);
+
   ctx.restore();
 
-  // Crisp compact move-name caption cleanly below the header pill (above sprite head)
+  // Crisp compact move-name caption cleanly below the header pill
   const moveName = enemy.activeMove?.name;
   if (moveName) {
     const moveLabel = moveName.toUpperCase();
-    const moveY = pillCenterY + pillH * 0.5 + 9 * refScale;
-    ctx.font = `800 ${Math.round(8.8 * refScale)}px system-ui, sans-serif`;
+    const moveY = pillCenterY + pillH * 0.5 + 8.5 * refScale;
+    ctx.font = `800 ${Math.round(8.6 * refScale)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.fillStyle = OBSIDIAN_BACKING;
-    ctx.fillText(moveLabel, clampedX + 1.2 * refScale, moveY + 1.2 * refScale);
-    ctx.lineWidth = 3.2 * refScale;
+    ctx.fillText(moveLabel, clampedX + 1.0 * refScale, moveY + 1.0 * refScale);
+    ctx.lineWidth = 3.0 * refScale;
     ctx.strokeStyle = OBSIDIAN_BACKING;
     ctx.strokeText(moveLabel, clampedX, moveY);
     ctx.fillStyle = isFeinting ? '#fde047' : '#e2e8f0';
@@ -738,7 +539,6 @@ function drawApexDebugOverlay(
   clamped: boolean,
 ): void {
   ctx.save();
-  // Crisp magenta & gold pixel crosshair
   ctx.strokeStyle = OBSIDIAN_BACKING;
   ctx.lineWidth = 3.5;
   ctx.beginPath();

@@ -31,6 +31,8 @@ export interface DrawEnemyParams {
   bobClock: number;
   enemyFlashRemainingSec: number;
   enemyHitAnimRemainingSec: number;
+  enemyRecoilRemainingSec: number;
+  enemyRecoilStrength?: number;
   enemyStrikeAnimRemainingSec: number;
   enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
@@ -209,6 +211,8 @@ export function drawEnemy(
     bobClock,
     enemyFlashRemainingSec,
     enemyHitAnimRemainingSec,
+    enemyRecoilRemainingSec,
+    enemyRecoilStrength = 1,
     enemyStrikeAnimRemainingSec,
     enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
@@ -223,35 +227,37 @@ export function drawEnemy(
   } = params;
   const { x, footY, scale } = getEnemyScreenAnchor(w, h, enemy.distance);
   const refScale = getRefScale(h);
+  const feel = getFeelConfig();
   const strideCadence = Math.max(
     1.0,
     Math.min(2.1, 1.25 / Math.max(0.35, enemy.approachDurationSec)),
   );
+  // Grounded vertical approach step bob (2.2px, zero horizontal sway)
   const strideBob =
     !reducedMotion && enemy.distance > 0 && enemy.phase === 'approaching'
-      ? Math.abs(Math.sin(bobClock * strideCadence)) * 6 * scale
+      ? Math.abs(Math.sin(bobClock * strideCadence)) * 2.2 * scale
       : 0;
-  const staggerOffset =
-    !reducedMotion && enemy.phase === 'staggered'
-      ? Math.sin(enemy.phaseElapsedSec * 36) * 7 * scale
-      : 0;
-  const telegraphLean =
-    !reducedMotion && enemy.phase === 'telegraph'
-      ? Math.sin((enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec)) * Math.PI) *
-        6 *
-        scale
-      : 0;
+  // Crisp forward strike lunge on attack execution; zero drift during telegraph wind-up
   const strikeLungeY =
     !reducedMotion && enemyStrikeAnimRemainingSec > 0
-      ? (enemyStrikeAnimRemainingSec / TIMING_TUNING.enemyStrikeAnimSec) * 6.5 * scale
-      : 0;
-  const hitKnockbackY =
-    !reducedMotion && enemyHitAnimRemainingSec > 0
-      ? -(enemyHitAnimRemainingSec / TIMING_TUNING.enemyHitAnimSec) * 4.5 * scale
+      ? (enemyStrikeAnimRemainingSec / TIMING_TUNING.enemyStrikeAnimSec) * 5.0 * scale
       : 0;
 
-  const ex = x + staggerOffset;
-  const ey = footY - strideBob + telegraphLean + strikeLungeY + hitKnockbackY;
+  // Single-pulse directional micro-recoil (zero back-and-forth horizontal oscillation)
+  const recoilScale = reducedMotion ? 0 : feel.enemyRecoilScale;
+  const recoilLinear =
+    recoilScale > 0 && enemyRecoilRemainingSec > 0
+      ? Math.min(1, enemyRecoilRemainingSec / TIMING_TUNING.enemyRecoilDurationSec)
+      : 0;
+  // Smooth ease-out pulse (peaks cleanly at impact, decays smoothly to 0 over 85ms)
+  const recoilT = recoilLinear * recoilLinear;
+  const recoilDy = -2.3 * enemyRecoilStrength * recoilT * scale * recoilScale;
+  const recoilDx = Math.min(1.0, 0.75 * recoilScale) * recoilT * scale;
+  const recoilScaleX = 1 + 0.03 * recoilT * recoilScale;
+  const recoilScaleY = 1 - 0.04 * recoilT * recoilScale;
+
+  const ex = x + recoilDx;
+  const ey = footY - strideBob + strikeLungeY + recoilDy;
 
   // Enraged Boss fiery crimson aura behind sprite in Phase 2 (zero-allocation layered circles)
   if (enemy.isEnraged) {
@@ -296,7 +302,7 @@ export function drawEnemy(
   drawGroundedContactShadow(
     ctx,
     ex,
-    footY + 4 * scale + strikeLungeY * 0.55 + hitKnockbackY * 0.45,
+    footY + 4 * scale + strikeLungeY * 0.55 + recoilDy * 0.35,
     shadowRx,
     shadowRy,
   );
@@ -341,7 +347,7 @@ export function drawEnemy(
 
   ctx.save();
   ctx.translate(ex, ey);
-  ctx.scale(scale, scale);
+  ctx.scale(scale * recoilScaleX, scale * recoilScaleY);
 
   const flash = enemyFlashRemainingSec > 0;
   const isStaggered =
@@ -378,9 +384,11 @@ export function drawEnemy(
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
     const isTelegraphTag =
       tag === 'telegraph' || tag === 'telegraph_alt' || tag === 'telegraph_sig';
+    // Subtle <= 1.0px tension tremor on feint pause only; rock-steady on all other telegraph frames
+    const feintAmp = Math.min(1.0, TELEGRAPH_TUNING.feintShudderAmp * feel.feintShudderScale);
     feintJitterX =
-      !reducedMotion && isTelegraphTag && enemy.feintRemainingSec > 0
-        ? Math.sin(bobClock * 42) * 3.5 * getFeelConfig().feintShudderScale
+      !reducedMotion && isTelegraphTag && enemy.feintRemainingSec > 0 && feintAmp > 0
+        ? Math.sin(bobClock * 34) * feintAmp
         : 0;
 
     ctx.imageSmoothingEnabled = false;

@@ -81,6 +81,31 @@
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Main Menu Chunky Typography Scale (>= 12px Hard Readability Floor) */
+  --menu-font-crest: clamp(30px, 5vw, 46px);
+  --menu-font-section: 13.5px;
+  --menu-font-cta-primary: 19px;
+  --menu-font-btn-secondary: 14.5px;
+  --menu-font-card-title: 18px;
+  --menu-font-card-body: 14px;
+  --menu-font-meta: 12.5px;
+  --menu-font-floor: 12px;
+
+  /* Main Menu Surface & 3D Bevel Tokens */
+  --menu-section-color: #e6c87a;
+  --menu-card-title-color: #f8f4ff;
+  --menu-card-body-color: #d8cfe8;
+  --menu-gold-top: #ffe68a;
+  --menu-gold-mid: #f5c84c;
+  --menu-gold-bot: #d99d24;
+  --menu-gold-bevel: #8a5b10;
+  --menu-gold-text: #12091c;
+  --menu-slab-top: #221638;
+  --menu-slab-bot: #160e26;
+  --menu-slab-border: #4b3570;
+  --menu-slab-border-gilded: #8c6c2d;
+  --menu-slab-bevel: #090510;
 }
 
 /* ==========================================================================
@@ -109,6 +134,19 @@
   --border-obsidian: rgba(217, 119, 6, 0.34);
   --text-secondary: #ccb294;
   --text-muted: #8f7459;
+  --menu-section-color: #f6cd7b;
+  --menu-card-title-color: #fff8ed;
+  --menu-card-body-color: #e8d5be;
+  --menu-gold-top: #fef08a;
+  --menu-gold-mid: #fbbf24;
+  --menu-gold-bot: #d97706;
+  --menu-gold-bevel: #7c2d12;
+  --menu-gold-text: #180b04;
+  --menu-slab-top: #2f1f14;
+  --menu-slab-bot: #19100b;
+  --menu-slab-border: #6b4423;
+  --menu-slab-border-gilded: #b46e1e;
+  --menu-slab-bevel: #0b0603;
 }
 
 /* Unlocked at 5 Feats: Abyssal Crown ('obsidian_citadel' saved ID — Royal Violet & Crimson-Gold) */
@@ -131,6 +169,19 @@
   --border-obsidian: rgba(168, 85, 247, 0.36);
   --text-secondary: #c9a7cc;
   --text-muted: #8b6994;
+  --menu-section-color: #f6bd86;
+  --menu-card-title-color: #fdf2ff;
+  --menu-card-body-color: #e4cce8;
+  --menu-gold-top: #ffe0a8;
+  --menu-gold-mid: #f59e42;
+  --menu-gold-bot: #d95d39;
+  --menu-gold-bevel: #7f1d35;
+  --menu-gold-text: #14051a;
+  --menu-slab-top: #27133e;
+  --menu-slab-bot: #12081c;
+  --menu-slab-border: #5b2c82;
+  --menu-slab-border-gilded: #a8425e;
+  --menu-slab-bevel: #06020b;
 }
 
 /* ==========================================================================
@@ -222,7 +273,8 @@ textarea:focus-visible,
 
 @media (prefers-reduced-motion: reduce) {
   .rarity--epic::after,
-  .rarity--legendary::after {
+  .rarity--legendary::after,
+  .menu-btn-primary::after {
     animation: none !important;
   }
 }

@@ -61,6 +61,14 @@ const FEEL_SLIDERS: readonly FeelSliderDef[] = [
     format: (v) => `${v.toFixed(2)}x`,
   },
   {
+    key: 'enemyRecoilScale',
+    label: 'Enemy Recoil',
+    min: 0,
+    max: 1.5,
+    step: 0.05,
+    format: (v) => `${v.toFixed(2)}x`,
+  },
+  {
     key: 'telegraphRingScale',
     label: 'Ring Scale',
     min: 0.6,

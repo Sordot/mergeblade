@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Title Screen, Ambient Obsidian Backdrop, Hero Classes, Daily Road & WorldMap
+   Main Menu Overhaul (Slice 4.11) — Chunky Mobile Tactility & Zero Clutter
    ========================================================================== */
 
 .title-screen {
@@ -11,7 +11,7 @@
   padding:
     max(14px, env(safe-area-inset-top, 14px))
     max(16px, env(safe-area-inset-right, 16px))
-    max(26px, env(safe-area-inset-bottom, 26px))
+    max(20px, env(safe-area-inset-bottom, 20px))
     max(16px, env(safe-area-inset-left, 16px));
   display: flex;
   justify-content: center;
@@ -32,652 +32,363 @@
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 980px;
+  max-width: 960px;
+  margin: auto 0;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 18px;
 }
 
-/* Floating Top Utility Bar & Brand Crest */
-.title-utility-bar {
+/* ==========================================================================
+   Zone 1 — Minimal Top Navigation Bar
+   ========================================================================== */
+
+.menu-top-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: 13px;
-  background: linear-gradient(180deg, rgba(26, 17, 43, 0.9) 0%, rgba(14, 9, 24, 0.94) 100%);
-  border: 1px solid var(--border-subtle);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.14),
-    0 10px 26px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(8px);
 }
 
-.title-utility-left,
-.title-utility-right {
+.menu-top-left,
+.menu-top-right {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-keys-pill {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-}
-
-.title-feats-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(42, 29, 68, 0.72);
-  border: 1px solid var(--border-obsidian);
-  color: var(--text-primary);
-  font-size: 10.5px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease;
-}
-
-.title-feats-pill:hover {
-  border-color: var(--gold-line-strong);
+  min-height: 46px;
+  padding: 0 15px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
+  border: 2px solid var(--menu-slab-border-gilded);
+  border-bottom: 4px solid var(--menu-slab-bevel);
   color: var(--gold-gleam);
-}
-
-.dev-toggle-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border-obsidian);
-  background: rgba(14, 9, 24, 0.78);
-}
-
-.dev-toggle-label input {
-  accent-color: var(--gold-core);
-}
-
-/* Heroic Obsidian Crest & Metallic Gold-Veined Title Emblem */
-.title-hero-crest {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 16px 20px;
-  border-radius: 16px;
-  background-color: var(--obs-stone);
-  background-image:
-    var(--vein-fracture-svg),
-    radial-gradient(circle at 18% 30%, var(--obs-rim-glow) 0%, transparent 56%),
-    radial-gradient(circle at 86% 70%, var(--gold-halo) 0%, transparent 52%),
-    linear-gradient(160deg, rgba(34, 22, 56, 0.94) 0%, rgba(17, 11, 28, 0.97) 64%, rgba(10, 6, 18, 0.98) 100%);
-  background-size: cover, auto, auto, auto;
-  border: 1.5px solid var(--gold-line);
+  font-size: var(--menu-font-btn-secondary);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1.5px 0 #08050e;
   box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.28),
-    inset 0 0 28px rgba(8, 5, 14, 0.72),
-    0 16px 40px rgba(0, 0, 0, 0.65);
+    inset 0 1px 0 rgba(255, 231, 147, 0.2),
+    0 6px 16px rgba(0, 0, 0, 0.48);
+  white-space: nowrap;
 }
 
-.title-hero-crest::before,
-.title-hero-crest::after {
-  content: '';
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  pointer-events: none;
-  border-color: var(--gold-core);
-  border-style: solid;
+.menu-key-glyph {
+  flex: 0 0 auto;
+  color: var(--gold-core);
 }
 
-.title-hero-crest::before {
-  top: 7px;
-  left: 7px;
-  border-width: 2px 0 0 2px;
-  border-top-left-radius: 4px;
+.menu-nav-btn {
+  min-height: 46px;
+  padding: 0 15px;
+  white-space: nowrap;
 }
 
-.title-hero-crest::after {
-  right: 7px;
-  bottom: 7px;
-  border-width: 0 2px 2px 0;
-  border-bottom-right-radius: 4px;
+.menu-nav-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold-gleam);
+  box-shadow: 0 0 8px var(--gold-core);
+  flex: 0 0 auto;
 }
 
-.title-brand-wrap {
+.menu-audio-slab {
+  width: 46px;
+  min-width: 46px;
+  height: 46px;
+  min-height: 46px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.menu-audio-slab--muted {
+  color: var(--text-secondary);
+  opacity: 0.78;
+}
+
+/* ==========================================================================
+   Zone 2 — Hero Crest + Streamlined Selection Deck
+   ========================================================================== */
+
+.menu-deck {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  flex-direction: column;
+  gap: 18px;
 }
 
-.title-emblem {
-  width: 52px;
-  height: 52px;
-  display: inline-flex;
+.menu-crest {
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
-  border-radius: 13px;
-  background: radial-gradient(circle at 35% 28%, #342254 0%, #140c24 84%);
-  border: 1.5px solid var(--gold-line-strong);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.45),
-    0 8px 22px rgba(0, 0, 0, 0.6),
-    0 0 18px var(--gold-halo);
+  gap: 8px;
+  padding: 8px 0 4px;
+  text-align: center;
 }
 
-.title-logo {
+.menu-title-logo {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: clamp(24px, 4.4vw, 34px);
+  font-family: var(--font-sans);
+  font-size: var(--menu-font-crest);
   font-weight: 900;
-  letter-spacing: 0.16em;
-  line-height: 1.05;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-transform: uppercase;
   background: linear-gradient(
     180deg,
-    #fff7d6 0%,
-    #ffe793 34%,
-    #f5c84c 64%,
-    #b67c19 100%
+    #fff9de 0%,
+    var(--gold-gleam) 42%,
+    var(--gold-core) 76%,
+    var(--gold-shadow) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 2px 10px rgba(245, 200, 76, 0.34));
+  filter: drop-shadow(0 3px 0 #08050e);
 }
 
-.title-tagline {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
-.title-crest-stats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.title-runs-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(14, 9, 24, 0.85);
-  border: 1px solid var(--border-obsidian);
-  color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: 800;
-}
-
-/* Resume Expedition Banner */
-.resume-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: linear-gradient(95deg, rgba(42, 29, 68, 0.94) 0%, rgba(17, 11, 28, 0.96) 70%);
-  border: 1.5px solid var(--gold-line-strong);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 16px var(--gold-halo);
-}
-
-.resume-kicker {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--gold-gleam);
-}
-
-.resume-meta {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--text-primary);
-}
-
-.resume-run-btn {
-  padding: 9px 18px;
-  border-radius: 10px;
-  font-size: 12.5px;
-}
-
-/* Gilded Obsidian Daily Road Banner */
-.daily-road-card {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 13px 16px;
-  border-radius: 14px;
-  background-color: var(--obs-card);
-  background-image:
-    var(--vein-fracture-svg),
-    linear-gradient(105deg, rgba(166, 116, 27, 0.24) 0%, rgba(26, 17, 43, 0.95) 55%, rgba(17, 11, 28, 0.98) 100%);
-  background-size: cover, auto;
-  border: 1.5px solid var(--gold-line);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.22),
-    0 10px 28px rgba(0, 0, 0, 0.55);
-}
-
-.daily-road-info {
-  flex: 1 1 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.daily-road-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.daily-road-kicker {
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-  color: var(--gold-gleam);
-}
-
-.daily-mutator-pill {
-  font-size: 10px;
-  font-weight: 900;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(166, 116, 27, 0.34);
-  border: 1px solid var(--gold-line-strong);
-  color: var(--gold-gleam);
-}
-
-.daily-status-pill {
-  font-size: 10px;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(17, 11, 28, 0.9);
-  border: 1px solid var(--border-obsidian);
-  color: var(--text-secondary);
-}
-
-.daily-status-pill--cleared {
-  background: rgba(11, 90, 68, 0.8);
-  border-color: #34d399;
-  color: #bbf7d0;
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.25);
-}
-
-.daily-road-meta {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-primary);
-}
-
-.daily-play-btn {
-  flex: 0 0 auto;
-  padding: 10px 18px;
-  border-radius: 10px;
-  border: 1.5px solid var(--gold-line-strong);
-  background: linear-gradient(180deg, #3c2261 0%, #201138 100%);
-  color: var(--gold-gleam);
-  font-size: 12.5px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 231, 147, 0.3), 0 6px 18px rgba(0, 0, 0, 0.48);
-  transition: transform 90ms ease, filter 120ms ease, box-shadow 120ms ease;
-}
-
-.daily-play-btn:hover {
-  filter: brightness(1.12);
-  box-shadow: 0 0 16px var(--gold-halo);
-}
-
-.daily-play-btn:active {
-  transform: translateY(2px);
-}
-
-/* Section Headers */
-.road-selector-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 9px;
-}
-
-.road-section-title {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 900;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--gold-gleam);
-}
-
-.title-meta-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-/* Sculpted Obsidian Hero Class Plaques */
-.class-selector-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.class-active-summary {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.class-active-summary strong {
-  color: var(--gold-gleam);
-}
-
-.class-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
-  gap: 11px;
-}
-
-.class-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 13px 14px;
-  border-radius: 14px;
-  background: linear-gradient(175deg, var(--obs-card) 0%, var(--obs-stone) 100%);
-  border: 1.5px solid var(--border-obsidian);
-  border-top-width: 3px;
-  cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 10px 24px rgba(0, 0, 0, 0.48);
-  transition: transform 130ms ease, border-color 140ms ease, box-shadow 140ms ease;
-}
-
-.class-card::before,
-.class-card::after {
-  content: '';
-  position: absolute;
-  width: 9px;
-  height: 9px;
+.menu-crest-vein {
+  width: min(320px, 72%);
+  height: 10px;
+  background-image: var(--vein-divider-svg);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   pointer-events: none;
-  border-color: var(--gold-line);
-  border-style: solid;
-  opacity: 0.65;
-  transition: opacity 140ms ease, border-color 140ms ease;
 }
 
-.class-card::before {
-  bottom: 6px;
-  left: 6px;
-  border-width: 0 0 1.5px 1.5px;
-  border-bottom-left-radius: 3px;
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.class-card::after {
-  bottom: 6px;
-  right: 6px;
-  border-width: 0 1.5px 1.5px 0;
-  border-bottom-right-radius: 3px;
+.menu-section-heading {
+  margin: 0;
+  font-size: var(--menu-font-section);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--menu-section-color);
+  text-shadow: 0 2px 0 #08050e;
 }
 
-.class-card:hover:not(.class-card--locked) {
+/* 3-Card Hero Class Deck */
+.hero-class-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hero-class-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 11px;
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--obs-card) 0%, var(--obs-stone) 100%);
+  border: 2px solid var(--menu-slab-border);
+  border-bottom: 4px solid var(--menu-slab-bevel);
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 8px 22px rgba(0, 0, 0, 0.5);
+  transition: transform 90ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.hero-class-card:hover:not(.hero-class-card--locked) {
   transform: translateY(-2px);
-  border-color: var(--gold-line);
+  border-color: var(--gold-line-strong);
+  border-bottom-color: var(--menu-slab-bevel);
 }
 
-.class-card--selected {
+.hero-class-card--selected {
   background-color: var(--obs-card-hi);
   background-image:
     var(--vein-fracture-svg),
-    linear-gradient(170deg, rgba(42, 29, 68, 0.94) 0%, rgba(17, 11, 28, 0.98) 100%);
+    linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
   background-size: cover, auto;
-  border-color: var(--gold-core);
+  border: 2.5px solid var(--gold-core);
+  border-bottom: 4px solid var(--menu-gold-bevel);
   box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.35),
-    0 0 0 1px rgba(245, 200, 76, 0.35),
-    0 12px 28px rgba(0, 0, 0, 0.58),
-    0 0 22px var(--gold-halo);
+    inset 0 3px 0 var(--gold-gleam),
+    0 10px 26px rgba(0, 0, 0, 0.58),
+    0 0 20px var(--gold-halo);
 }
 
-.class-card--selected::before,
-.class-card--selected::after {
-  opacity: 1;
-  border-color: var(--gold-gleam);
-}
-
-.class-card--locked {
-  opacity: 0.68;
+.hero-class-card--locked {
+  opacity: 0.76;
   cursor: default;
 }
 
-.class-card-top {
+.hero-class-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.class-card-name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 900;
-  color: var(--text-primary);
-}
-
-.class-card-role {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--gold-core);
-}
-
-.class-selected-badge {
-  font-size: 9.5px;
-  font-weight: 900;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(245, 200, 76, 0.35) 0%, rgba(166, 116, 27, 0.45) 100%);
-  border: 1px solid var(--gold-gleam);
-  color: var(--gold-gleam);
-}
-
-.biome-lock-badge,
-.biome-clear-badge {
-  font-size: 9.5px;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.biome-lock-badge {
-  background: rgba(26, 17, 43, 0.9);
-  border: 1px solid var(--border-obsidian);
-  color: var(--text-muted);
-}
-
-.biome-clear-badge {
-  background: rgba(11, 90, 68, 0.78);
-  color: #bbf7d0;
-  border: 1px solid rgba(52, 211, 153, 0.55);
-}
-
-.class-kit-icons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.class-kit-chip {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px 4px 5px;
-  border-radius: 8px;
-  background: rgba(12, 8, 20, 0.88);
-  border: 1px solid var(--border-obsidian);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-primary);
+  gap: 12px;
 }
 
-.class-kit-sprite {
-  width: 24px;
-  height: 24px;
+.hero-weapon-socket {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 11px;
+  background: var(--obs-socket);
+  border: 1.5px solid var(--menu-slab-border);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hero-class-card--selected .hero-weapon-socket {
+  border-color: var(--gold-line-strong);
+}
+
+.hero-weapon-sprite {
+  width: 32px;
+  height: 32px;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   object-fit: contain;
 }
 
-.class-passive-line {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.42;
-  color: var(--text-secondary);
+.hero-class-heading {
   flex: 1 1 auto;
-}
-
-.class-passive-line strong {
-  color: var(--gold-gleam);
-}
-
-.class-unlock-row {
+  min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border-obsidian);
+  flex-direction: column;
+  gap: 3px;
 }
 
-.biome-unlock-req {
+.hero-class-name {
   margin: 0;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #fca5a5;
+  font-size: var(--menu-font-card-title);
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--menu-card-title-color);
+  text-shadow: 0 2px 0 #08050e;
 }
 
-.class-unlock-btn {
-  padding: 4px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--gold-line-strong);
-  background: linear-gradient(180deg, #b67c19 0%, #6d460a 100%);
-  color: #fff8dc;
-  font-size: 10px;
-  font-weight: 900;
-  cursor: pointer;
+.hero-lock-tag {
+  font-size: var(--menu-font-floor);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--gold-gleam);
+  font-variant-numeric: tabular-nums;
 }
 
-.class-unlock-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.hero-unlock-btn {
+  min-height: 38px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  flex: 0 0 auto;
 }
 
-/* ===========================
-   5-Biome Obsidian & Gold World Road Map
-   =========================== */
+.hero-class-perk {
+  margin: 0;
+  font-size: var(--menu-font-card-body);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--menu-card-body-color);
+}
+
+/* ==========================================================================
+   Streamlined 5-Biome World Map & Uncluttered Brief Card
+   ========================================================================== */
+
 .world-map-shell {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.world-map-track {
-  position: relative;
-  padding: 14px 12px;
+.world-road-rail-wrap {
+  padding: 10px;
   border-radius: 15px;
   background-color: var(--obs-stone);
   background-image:
     var(--vein-fracture-svg),
-    radial-gradient(circle at 50% 45%, rgba(42, 29, 68, 0.58) 0%, rgba(8, 5, 14, 0.96) 86%);
+    linear-gradient(180deg, rgba(26, 17, 43, 0.92) 0%, rgba(11, 7, 20, 0.98) 100%);
   background-size: cover, auto;
-  border: 1.5px solid var(--border-subtle);
+  border: 2px solid var(--menu-slab-border);
   box-shadow:
-    inset 0 2px 14px rgba(0, 0, 0, 0.72),
-    0 12px 28px rgba(0, 0, 0, 0.55);
-  overflow: hidden;
+    inset 0 2px 10px rgba(0, 0, 0, 0.7),
+    0 8px 22px rgba(0, 0, 0, 0.5);
 }
 
-.world-map-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+.world-road-nodes {
+  display: flex;
+  align-items: stretch;
 }
 
-.world-map-nodes {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+.world-node-slot {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
   align-items: center;
-  min-height: 118px;
+}
+
+.world-road-segment {
+  width: 14px;
+  height: 6px;
+  flex: 0 0 14px;
+  background: var(--menu-slab-border);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 2px solid var(--obs-void);
+}
+
+.world-road-segment--lit {
+  background: linear-gradient(90deg, var(--gold-shadow) 0%, var(--gold-gleam) 50%, var(--gold-core) 100%);
+  box-shadow: 0 0 10px var(--gold-halo);
 }
 
 .world-map-node {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 2px solid var(--menu-slab-border);
+  border-bottom: 4px solid var(--menu-slab-bevel);
+  background: linear-gradient(180deg, var(--menu-slab-top) 0%, var(--menu-slab-bot) 100%);
+  color: var(--menu-card-title-color);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 7px 4px;
-  border-radius: 12px;
-  border: 1.5px solid transparent;
-  background: transparent;
-  color: var(--text-primary);
+  justify-content: center;
+  gap: 3px;
   cursor: pointer;
-  transition: transform 130ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
-}
-
-.world-map-node--upper {
-  transform: translateY(-10px);
-}
-
-.world-map-node--lower {
-  transform: translateY(10px);
+  text-align: center;
+  transition: transform 80ms ease, border-color 120ms ease, filter 120ms ease;
 }
 
 .world-map-node:hover:not(:disabled) {
-  background: rgba(26, 17, 43, 0.74);
-  border-color: var(--gold-line);
+  filter: brightness(1.08);
+  border-color: var(--gold-line-strong);
+  border-bottom-color: var(--menu-slab-bevel);
+}
+
+.world-map-node:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
 }
 
 .world-map-node--selected {
-  background: linear-gradient(180deg, rgba(42, 29, 68, 0.92) 0%, rgba(17, 11, 28, 0.95) 100%);
-  border-color: var(--gold-gleam);
+  background: linear-gradient(180deg, rgba(166, 116, 27, 0.34) 0%, var(--menu-slab-top) 100%);
+  border: 2.5px solid var(--gold-core);
+  border-bottom: 4px solid var(--menu-gold-bevel);
   box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.35),
-    0 0 22px var(--gold-halo);
+    inset 0 2px 0 var(--gold-gleam),
+    0 0 16px var(--gold-halo);
 }
 
 .world-map-node--locked {
@@ -685,60 +396,30 @@
   cursor: not-allowed;
 }
 
-.world-node-disc {
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  background: radial-gradient(circle at 35% 30%, #2a1d44 0%, #10091c 84%);
-  border: 2px solid var(--gold-line);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.25),
-    0 5px 14px rgba(0, 0, 0, 0.65);
-  transition: box-shadow 140ms ease, border-color 140ms ease;
-}
-
-.world-map-node--unlocked .world-node-disc {
-  border-color: var(--gold-core);
-}
-
-.world-map-node--selected .world-node-disc {
-  border-color: var(--gold-gleam);
-  box-shadow:
-    0 0 0 3px rgba(245, 200, 76, 0.24),
-    0 0 18px var(--gold-core);
-}
-
 .world-node-name {
-  font-size: 11px;
-  font-weight: 900;
-  text-align: center;
-  line-height: 1.2;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--menu-card-title-color);
+  text-shadow: 0 1.5px 0 #08050e;
 }
 
-.world-node-crown {
-  font-size: 9.5px;
-  font-weight: 900;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(166, 116, 27, 0.65) 0%, rgba(94, 60, 9, 0.78) 100%);
-  border: 1px solid var(--gold-gleam);
-  color: var(--gold-gleam);
-}
-
-.world-node-step {
-  font-size: 9.5px;
-  font-weight: 700;
+.world-node-tier {
+  font-size: var(--menu-font-floor);
+  font-weight: 800;
+  letter-spacing: 0.05em;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.world-node-tier--cleared {
+  color: var(--gold-gleam);
 }
 
 @keyframes biomeBriefSettle {
   0% {
-    opacity: 0.45;
-    transform: translateY(4px);
+    opacity: 0.55;
+    transform: translateY(3px);
   }
   100% {
     opacity: 1;
@@ -746,263 +427,310 @@
   }
 }
 
-/* Sculpted Obsidian Biome Brief Card */
 .biome-brief-card {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding: 14px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
   border-radius: 14px;
   background-color: var(--obs-card);
   background-image:
     var(--vein-fracture-svg),
-    linear-gradient(170deg, rgba(30, 20, 50, 0.96) 0%, rgba(14, 9, 24, 0.98) 100%);
+    linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
   background-size: cover, auto;
-  border: 1.5px solid var(--gold-line);
-  border-left-width: 5px;
+  border: 2px solid var(--menu-slab-border-gilded);
+  border-bottom: 4px solid var(--menu-slab-bevel);
   box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.18),
-    0 12px 28px rgba(0, 0, 0, 0.56);
+    inset 0 2px 0 var(--biome-accent, var(--gold-core)),
+    0 10px 24px rgba(0, 0, 0, 0.54);
   font-variant-numeric: tabular-nums;
-  animation: biomeBriefSettle 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: biomeBriefSettle 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.biome-brief-boss-col {
-  flex: 0 0 92px;
+.biome-brief-portrait-socket {
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+  border-radius: 12px;
+  background: var(--obs-socket);
+  border: 2px solid var(--gold-line-strong);
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.8),
+    0 4px 12px rgba(0, 0, 0, 0.5);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
 }
 
 .biome-brief-boss-sprite {
-  width: 68px;
-  height: 68px;
-  border-radius: 11px;
-  background-color: var(--obs-socket);
-  border: 1.5px solid var(--gold-line-strong);
-  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.75), 0 0 14px var(--gold-halo);
+  width: 64px;
+  height: 64px;
   background-repeat: no-repeat;
-  background-position: 2px 2px;
+  background-position: 0 0;
   background-size: auto 64px;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
 
-.biome-brief-boss-tag {
-  font-size: 9px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: var(--gold-core);
-}
-
-.biome-brief-boss-name {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: var(--text-primary);
-  text-align: center;
-}
-
-.biome-brief-main {
-  flex: 1 1 260px;
+.biome-brief-info {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-}
-
-.biome-brief-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 3px;
 }
 
 .biome-brief-title {
   margin: 0;
-  font-size: 16.5px;
-  font-weight: 900;
-  color: var(--gold-gleam);
-}
-
-.biome-brief-sub {
-  margin: 2px 0 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-
-.biome-bias-pill {
-  flex: 0 0 auto;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(12, 8, 20, 0.92);
-  border: 1px solid var(--gold-line-strong);
-  color: var(--gold-gleam);
-  font-size: 10.5px;
-  font-weight: 900;
-}
-
-.biome-roster-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.biome-roster-chip {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(12, 8, 20, 0.88);
-  border: 1px solid var(--border-obsidian);
-  color: var(--text-primary);
-}
-
-.biome-brief-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-obsidian);
-}
-
-.ascension-stepper {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.ascension-stepper-label {
-  font-size: 11px;
+  font-size: 19px;
   font-weight: 800;
-  color: var(--text-primary);
+  line-height: 1.15;
+  color: var(--menu-card-title-color);
+  text-shadow: 0 2px 0 #08050e;
 }
 
-.ascension-stepper-btns {
+.biome-brief-boss-line {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--menu-section-color);
+}
+
+.biome-brief-focus {
+  margin: 0;
+  font-size: var(--menu-font-card-body);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--menu-card-body-color);
+}
+
+.biome-asc-stepper {
+  flex: 0 0 auto;
   display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 6px;
 }
 
-.stepper-btn {
-  width: 28px;
-  height: 26px;
-  border-radius: 7px;
-  border: 1px solid var(--gold-line);
-  background: linear-gradient(180deg, var(--obs-card-hi) 0%, var(--obs-stone) 100%);
-  color: var(--gold-gleam);
-  font-size: 14px;
-  font-weight: 900;
-  cursor: pointer;
-  transition: transform 80ms ease, border-color 120ms ease;
-}
-
-.stepper-btn:hover:not(:disabled) {
-  border-color: var(--gold-gleam);
-}
-
-.stepper-btn:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.stepper-btn:disabled {
-  opacity: 0.34;
-  cursor: not-allowed;
-}
-
-.biome-asc-inline {
-  font-size: 11px;
+.biome-asc-label {
+  font-size: var(--menu-font-floor);
   font-weight: 800;
-  color: var(--gold-gleam);
+  letter-spacing: 0.08em;
+  color: var(--menu-section-color);
 }
 
-.biome-asc-inline--base {
-  color: var(--text-secondary);
-}
-
-/* Title Footer Action Bar */
-.title-cta-footer {
+.biome-asc-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: space-between;
   align-items: center;
-  padding-top: 4px;
+  gap: 8px;
 }
 
-.title-camp-btn,
-.title-codex-btn {
-  flex: 1 1 165px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1.5px solid var(--gold-line);
-  background: linear-gradient(180deg, var(--obs-card-hi) 0%, var(--obs-stone) 100%);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 231, 147, 0.16), 0 8px 20px rgba(0, 0, 0, 0.45);
-  transition: transform 90ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+.biome-asc-btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 20px;
+  font-weight: 900;
 }
 
-.title-camp-btn:hover,
-.title-codex-btn:hover {
-  border-color: var(--gold-gleam);
+.biome-asc-value {
+  min-width: 38px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 900;
   color: var(--gold-gleam);
-  box-shadow: 0 0 16px var(--gold-halo);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 0 #08050e;
 }
 
-.title-camp-btn:active,
-.title-codex-btn:active {
-  transform: translateY(2px);
+/* ==========================================================================
+   Zone 3 — Anchored Bottom Launch Dock
+   ========================================================================== */
+
+.menu-launch-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(220px, 1fr);
+  gap: 12px;
+  align-items: stretch;
 }
 
-.title-start-btn {
-  flex: 2 1 260px;
-  padding: 13px 22px;
-  border-radius: 12px;
-  font-size: 14.5px;
+.menu-launch-primary-group {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
 }
 
-/* Mobile <= 640px WorldMap Vertical Stack Preservation */
-@media (max-width: 640px) {
-  .world-map-svg {
+.menu-launch-cta {
+  flex: 1 1 auto;
+  min-height: 58px;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-cta-main {
+  font-size: var(--menu-font-cta-primary);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.menu-cta-sub {
+  font-size: var(--menu-font-floor);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.86;
+  text-shadow: none;
+}
+
+.menu-new-run-btn {
+  flex: 0 0 auto;
+  min-height: 58px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+.menu-daily-btn {
+  min-height: 58px;
+  padding: 8px 18px;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-daily-main {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: var(--gold-gleam);
+}
+
+.menu-daily-sub {
+  font-size: var(--menu-font-floor);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--menu-card-body-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.menu-daily-sub--cleared {
+  color: #6ee7b7;
+}
+
+/* ==========================================================================
+   Responsive Mobile & Tablet Adaptation (Zero Cramped Towers, >= 12px Floor)
+   ========================================================================== */
+
+@media (max-width: 820px) {
+  .title-screen-inner {
+    margin: 0;
+    gap: 14px;
+  }
+
+  .menu-deck {
+    gap: 14px;
+  }
+
+  .hero-class-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .hero-class-card {
+    padding: 13px 15px;
+    gap: 8px;
+  }
+
+  .world-road-segment {
     display: none;
   }
 
-  .world-map-nodes {
+  .world-road-nodes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .world-node-slot {
+    display: flex;
+  }
+
+  .biome-brief-card {
+    flex-wrap: wrap;
+    padding: 13px 14px;
+    gap: 12px;
+  }
+
+  .biome-brief-info {
+    flex: 1 1 calc(100% - 96px);
+  }
+
+  .biome-asc-stepper {
+    width: 100%;
+    flex-direction: row;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-obsidian);
+  }
+
+  .menu-launch-dock {
     grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .title-screen {
+    padding:
+      max(10px, env(safe-area-inset-top, 10px))
+      max(12px, env(safe-area-inset-right, 12px))
+      max(16px, env(safe-area-inset-bottom, 16px))
+      max(12px, env(safe-area-inset-left, 12px));
+  }
+
+  .menu-top-bar,
+  .menu-top-right {
+    gap: 5px;
+  }
+
+  .menu-keys-pill {
+    min-height: 44px;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+
+  .menu-nav-btn {
+    min-height: 44px;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+
+  .menu-audio-slab {
+    width: 42px;
+    min-width: 42px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .world-road-nodes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
-    min-height: 0;
   }
 
   .world-map-node {
-    flex-direction: row;
-    justify-content: space-between;
-    padding: 8px 10px;
-    background: rgba(17, 11, 28, 0.82);
-    border-color: var(--border-obsidian);
-  }
-
-  .world-map-node--upper,
-  .world-map-node--lower {
-    transform: none;
-  }
-
-  .world-node-disc {
-    width: 32px;
-    height: 32px;
-    font-size: 15px;
+    padding: 7px 5px;
   }
 
   .world-node-name {
-    flex: 1 1 auto;
-    text-align: left;
-    margin-left: 8px;
+    font-size: 12.5px;
   }
 }

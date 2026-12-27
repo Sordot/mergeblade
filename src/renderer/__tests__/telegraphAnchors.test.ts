@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_ENEMIES } from '../../data/enemies';
 import {
+  DEFAULT_FEEL_CONFIG,
+  getFeelConfig,
+  resetFeelOverrides,
+  SHAKE_TUNING,
+  TELEGRAPH_TUNING,
+  updateFeelOverrides,
+  WEAPON_FEEL_PROFILES,
+} from '../combat/constants';
+import {
   DEFAULT_STRIKE_APEX_ANCHOR,
   ENEMY_STRIKE_APEX_ANCHORS,
   MOVE_STRIKE_APEX_OVERRIDES,
@@ -139,5 +148,32 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     expect(getStrikeApexAnchor('glacier_sovereign_boss', 'absolute_zero', 'signature')).toEqual(
       VARIANT_STRIKE_APEX_ANCHORS['glacier_sovereign_boss:signature'],
     );
+  });
+
+  it('enforces Slice 4.10 linear reticle timing, planted shake caps, zero normal-hit shake & enemyRecoilScale tuner', () => {
+    expect(DEFAULT_FEEL_CONFIG.telegraphRingEaseExponent).toBe(1.0);
+    expect(DEFAULT_FEEL_CONFIG.enemyRecoilScale).toBe(1.0);
+    expect(TELEGRAPH_TUNING.targetRadius).toBe(12);
+    expect(TELEGRAPH_TUNING.targetRadius + TELEGRAPH_TUNING.outerExpandRadius).toBe(38);
+    expect(TELEGRAPH_TUNING.feintShudderAmp).toBeLessThanOrEqual(1.0);
+
+    expect(SHAKE_TUNING.maxDesktopPx).toBeLessThanOrEqual(2.6);
+    expect(SHAKE_TUNING.maxPortraitPx).toBeLessThanOrEqual(1.8);
+
+    for (const profile of Object.values(WEAPON_FEEL_PROFILES)) {
+      expect(profile.normalShakePx).toBe(0);
+    }
+
+    // Override, clamp, and reset enemyRecoilScale cleanly
+    const clampedHigh = updateFeelOverrides({ enemyRecoilScale: 4.0 });
+    expect(clampedHigh.enemyRecoilScale).toBe(1.5);
+    expect(getFeelConfig().enemyRecoilScale).toBe(1.5);
+
+    const clampedLow = updateFeelOverrides({ enemyRecoilScale: -1.0 });
+    expect(clampedLow.enemyRecoilScale).toBe(0);
+
+    const reset = resetFeelOverrides();
+    expect(reset.enemyRecoilScale).toBe(1.0);
+    expect(reset.telegraphRingEaseExponent).toBe(1.0);
   });
 });

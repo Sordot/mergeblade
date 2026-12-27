@@ -86,6 +86,8 @@ export class CombatCanvasRenderer {
   private shakeMagnitude = 0;
   private enemyFlashRemainingSec = 0;
   private enemyHitAnimRemainingSec = 0;
+  private enemyRecoilRemainingSec = 0;
+  private enemyRecoilStrength = 1;
   private enemyStrikeAnimRemainingSec = 0;
   private lastEnemyTelegraphAnimVariant: EnemyAttackAnimVariant = 'primary';
   private lastEnemyStrikeAnimVariant: EnemyAttackAnimVariant = 'primary';
@@ -134,6 +136,8 @@ export class CombatCanvasRenderer {
     this.shakeMagnitude = 0;
     this.enemyFlashRemainingSec = 0;
     this.enemyHitAnimRemainingSec = 0;
+    this.enemyRecoilRemainingSec = 0;
+    this.enemyRecoilStrength = 1;
     this.enemyStrikeAnimRemainingSec = 0;
     this.lastEnemyTelegraphAnimVariant = 'primary';
     this.lastEnemyStrikeAnimVariant = 'primary';
@@ -176,6 +180,11 @@ export class CombatCanvasRenderer {
           if (event.hit) {
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashHitSec;
             this.enemyHitAnimRemainingSec = TIMING_TUNING.enemyHitAnimSec;
+            this.enemyRecoilRemainingSec = TIMING_TUNING.enemyRecoilDurationSec;
+            this.enemyRecoilStrength =
+              event.kind === 'ultimate' || event.kind === 'special' || event.isPunish || event.crit
+                ? 1.25
+                : 1.0;
             const normalHitstopSec = profile.hitstopMs / 1000;
             const critHitstopSec = profile.critHitstopMs / 1000;
             const shakeScale = profile.cameraShakeScale;
@@ -197,7 +206,7 @@ export class CombatCanvasRenderer {
               this.triggerHitstop(Math.max(HITSTOP_TUNING.special, critHitstopSec));
               this.triggerShake(
                 SHAKE_TUNING.specialBasePx * shakeScale,
-                SHAKE_TUNING.impactDurationSec,
+                SHAKE_TUNING.normalDurationSec,
               );
               spawnBurstParticles(
                 this.particles,
@@ -220,7 +229,7 @@ export class CombatCanvasRenderer {
               this.triggerHitstop(Math.max(HITSTOP_TUNING.punish, critHitstopSec));
               this.triggerShake(
                 SHAKE_TUNING.critPunishBasePx * shakeScale,
-                SHAKE_TUNING.impactDurationSec,
+                SHAKE_TUNING.normalDurationSec,
               );
               spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 10);
               spawnDamageNumber(
@@ -233,7 +242,7 @@ export class CombatCanvasRenderer {
               this.triggerHitstop(Math.max(HITSTOP_TUNING.crit, critHitstopSec));
               this.triggerShake(
                 SHAKE_TUNING.critPunishBasePx * shakeScale,
-                SHAKE_TUNING.impactDurationSec,
+                SHAKE_TUNING.normalDurationSec,
               );
               spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 8);
               spawnDamageNumber(
@@ -560,6 +569,7 @@ export class CombatCanvasRenderer {
             SHAKE_TUNING.impactDurationSec,
           );
           this.enemyHitAnimRemainingSec = 0;
+          this.enemyRecoilRemainingSec = 0;
           this.enemyStrikeAnimRemainingSec = 0;
           this.enemyStaggerAnimRemainingSec = 0;
           this.dyingEnemy = {
@@ -584,8 +594,8 @@ export class CombatCanvasRenderer {
         case 'companion_action': {
           const { action } = event;
           if (action.type === 'attack') {
+            // Subtle hit-flash + floating damage only — suppress body recoil on companion micro-hits
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashCompanionSec;
-            this.enemyHitAnimRemainingSec = TIMING_TUNING.enemyHitAnimSec;
             spawnBurstParticles(this.particles, 0.52, 0.46, '#f87171', 6);
             spawnCoalescedFlankTick(
               this.floatingTextState,
@@ -775,6 +785,9 @@ export class CombatCanvasRenderer {
     if (this.enemyHitAnimRemainingSec > 0) {
       this.enemyHitAnimRemainingSec = Math.max(0, this.enemyHitAnimRemainingSec - vfxDt);
     }
+    if (this.enemyRecoilRemainingSec > 0) {
+      this.enemyRecoilRemainingSec = Math.max(0, this.enemyRecoilRemainingSec - vfxDt);
+    }
     if (this.enemyStrikeAnimRemainingSec > 0) {
       this.enemyStrikeAnimRemainingSec = Math.max(0, this.enemyStrikeAnimRemainingSec - vfxDt);
     }
@@ -911,6 +924,8 @@ export class CombatCanvasRenderer {
         bobClock: this.bobClock,
         enemyFlashRemainingSec: this.enemyFlashRemainingSec,
         enemyHitAnimRemainingSec: this.enemyHitAnimRemainingSec,
+        enemyRecoilRemainingSec: this.enemyRecoilRemainingSec,
+        enemyRecoilStrength: this.enemyRecoilStrength,
         enemyStrikeAnimRemainingSec: this.enemyStrikeAnimRemainingSec,
         enemyStrikeAnimVariant: this.lastEnemyStrikeAnimVariant,
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
@@ -990,6 +1005,7 @@ export class CombatCanvasRenderer {
         : TIMING_TUNING.enemyStrikeAnimSec;
 
     if (variant === 'signature' && this.activeEnemyArchetype) {
+      this.triggerShake(SHAKE_TUNING.bossSignatureImpactPx, SHAKE_TUNING.majorDurationSec);
       this.bossSignatureVfx.active = true;
       this.bossSignatureVfx.archetype = this.activeEnemyArchetype;
       this.bossSignatureVfx.elapsed = 0;
@@ -1031,7 +1047,7 @@ export class CombatCanvasRenderer {
     const nextMag = Math.min(SHAKE_TUNING.maxDesktopPx, Math.max(currentAmp, magnitude));
     if (nextMag > currentAmp + 0.05 || this.shakeDuration === 0) {
       this.shakeMagnitude = nextMag;
-      this.shakeDuration = Math.min(SHAKE_TUNING.majorDurationSec, Math.max(0.1, duration));
+      this.shakeDuration = Math.min(SHAKE_TUNING.majorDurationSec, Math.max(0.06, duration));
       this.shakeElapsed = 0;
     }
   }
