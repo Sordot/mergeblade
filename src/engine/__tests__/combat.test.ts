@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { BIOMES, getBiomeWaveEnemies } from '../../data/biomes';
-import { ENEMIES_BY_ID, getWaveEnemyDefinitions } from '../../data/enemies';
+import {
+  BIOMES,
+  EARLY_WAVE_HP_GROWTH_PER_WAVE,
+  SECOND_HALF_HP_CURVE,
+  getBiomeWaveEnemies,
+} from '../../data/biomes';
+import {
+  ADVANCED_ENEMIES,
+  ALL_ENEMIES,
+  BOSS_ENEMIES,
+  ENEMIES_BY_ID,
+  STARTER_ENEMIES,
+  getWaveEnemyDefinitions,
+} from '../../data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID } from '../../data/items';
 import {
   ARMORED_NORMAL_ATTACK_MULTIPLIER,
@@ -8,6 +20,7 @@ import {
   BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER,
   BOSS_ENRAGE_GUARD_DURATION_SEC,
   BOSS_ENRAGE_TELEGRAPH_MULTIPLIER,
+  BOSS_MAX_SINGLE_HIT_HP_RATIO,
   BURN_DURATION_SEC,
   CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER,
   CLEAN_DODGE_POST_COOLDOWN_SEC,
@@ -38,9 +51,11 @@ import {
   SHOCK_DISCHARGE_ATK_RATIO,
   SHOCK_DISCHARGE_SPECIAL_CHARGE,
   SPECIAL_ATTACK_COMMIT_SEC,
+  ULTIMATE_SHIELD_HP_RATIO,
   WAVE_DURATION_SEC,
   WAVE_OUTRO_DURATION_SEC,
   WAVE_SPAWN_CUTOFF_LEAD_SEC,
+  calculateDefendCompanionShield,
   computeBossTelegraphMultiplier,
   computePlayerLoadout,
   createCombatState,
@@ -51,6 +66,7 @@ import {
   placeItem,
   pressPlayerDefend,
   releasePlayerDefend,
+  scaleShieldGain,
   setPlayerAttackHeld,
   spawnCombatEnemy,
   startNextWave,
@@ -960,7 +976,7 @@ describe('Pure Combat Simulation Engine', () => {
         (a) =>
           a.type === 'defend' &&
           a.reason === 'telegraph' &&
-          a.shieldAmount === 3 &&
+          a.shieldAmount === scaleShieldGain(3) &&
           a.blockWindowBonusSec >= 0.04 &&
           a.blockWindowBonusSec <= 0.08,
       ),
@@ -1504,7 +1520,10 @@ describe('Pure Combat Simulation Engine', () => {
         e.type === 'companion_action' && e.action.type === 'defend' && e.action.reason === 'parry',
     );
     expect(parryPetAction).toBeDefined();
-    const expectedParryShield = Math.round(DEFEND_COMPANION_PARRY_SHIELD_BASE * 1.35);
+    const expectedParryShield = scaleShieldGain(DEFEND_COMPANION_PARRY_SHIELD_BASE * 1.35);
+    expect(parryPetAction?.action.type === 'defend' && parryPetAction.action.shieldAmount).toBe(
+      expectedParryShield,
+    );
     expect(parried.state.player.shield).toBeGreaterThanOrEqual(
       shieldBeforeParry + expectedParryShield,
     );
@@ -2132,5 +2151,208 @@ describe('Pure Combat Simulation Engine', () => {
     expect(afterNextSpawn.state.enemy!.phase).toBe('approaching');
     expect(afterNextSpawn.state.player.punishWindowRemainingSec).toBe(0);
     expect(afterNextSpawn.state.player.defenseStreak).toBe(1);
+  });
+
+  it('gives all 10 standard enemies >= 3 moves and all 5 Road Bosses >= 4 moves with valid scripted rotations', () => {
+    const standardEnemies = [...STARTER_ENEMIES, ...ADVANCED_ENEMIES];
+    expect(standardEnemies).toHaveLength(10);
+    expect(BOSS_ENEMIES).toHaveLength(5);
+    expect(ALL_ENEMIES).toHaveLength(15);
+
+    for (const enemy of standardEnemies) {
+      const primaryMoves = enemy.moves.filter((m) => !m.isComboFollowUpOnly && !m.enragedOnly);
+      expect(enemy.moves.length).toBeGreaterThanOrEqual(3);
+      expect(primaryMoves.length).toBeGreaterThanOrEqual(3);
+      expect(enemy.patternMode).toBe('deck');
+      for (const move of enemy.moves) {
+        if (move.followUpMoveId) {
+          expect(enemy.moves.some((m) => m.id === move.followUpMoveId)).toBe(true);
+        }
+      }
+    }
+
+    for (const boss of BOSS_ENEMIES) {
+      expect(boss.moves.length).toBeGreaterThanOrEqual(4);
+      expect(boss.patternMode).toBe('scripted_cycle');
+      expect(boss.phase1Cycle?.length).toBeGreaterThanOrEqual(4);
+      expect(boss.phase2Cycle?.length).toBeGreaterThanOrEqual(4);
+      for (const id of [...(boss.phase1Cycle ?? []), ...(boss.phase2Cycle ?? [])]) {
+        expect(boss.moves.some((m) => m.id === id)).toBe(true);
+      }
+      expect(boss.moves.some((m) => m.enragedOnly)).toBe(true);
+    }
+  });
+
+  it('cycles deck-mode standard enemies through their full move kit before repeating with zero consecutive seam spam', () => {
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const testEnemies = [
+      ENEMIES_BY_ID.road_bandit,
+      ENEMIES_BY_ID.iron_brute,
+      ENEMIES_BY_ID.magma_sentinel,
+    ];
+
+    for (const enemyDef of testEnemies) {
+      const primaryIds = enemyDef.moves
+        .filter((m) => !m.isComboFollowUpOnly && !m.enragedOnly)
+        .map((m) => m.id);
+      const rng = createDeterministicRng(2026);
+      const beefy = { ...enemyDef, maxHp: 99999 };
+      let state = createCombatState(loadout, createCompanionSystem([]), 1, [beefy]);
+      state = spawnCombatEnemy(state, beefy, 0);
+      state = { ...state, player: { ...state.player, hp: 99999, maxHp: 99999 } };
+
+      const observedPrimaryMoves: string[] = [];
+      for (let i = 0; i < primaryIds.length * 4; i++) {
+        const atTel = advanceUntilPhase(state, 'telegraph', 200, rng);
+        const activeMove = atTel.state.enemy!.activeMove!;
+        observedPrimaryMoves.push(activeMove.id);
+        const atRec = advanceUntilPhase(atTel.state, 'recover', 240, rng);
+        state = {
+          ...atRec.state,
+          player: { ...atRec.state.player, hp: 99999 },
+        };
+      }
+
+      // First deck (exact size of primaryIds) must contain every single move once before any repeats
+      const firstDeck = observedPrimaryMoves.slice(0, primaryIds.length);
+      expect(new Set(firstDeck).size).toBe(primaryIds.length);
+      expect(firstDeck[0]).toBe(enemyDef.openerMoveId);
+
+      // Every subsequent full deck window covers the entire primary kit
+      const secondDeck = observedPrimaryMoves.slice(primaryIds.length, primaryIds.length * 2);
+      expect(new Set(secondDeck).size).toBe(primaryIds.length);
+
+      // Zero back-to-back seam repeats and strictly zero 3-in-a-row spam
+      for (let i = 1; i < observedPrimaryMoves.length; i++) {
+        expect(observedPrimaryMoves[i]).not.toBe(observedPrimaryMoves[i - 1]);
+      }
+    }
+  });
+
+  it('follows authored Phase 1 rotation for scripted Bosses and shifts cleanly to Phase 2 rotation below 50% HP', () => {
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const rng = createDeterministicRng(999);
+    const warlord = { ...ENEMIES_BY_ID.iron_warlord, maxHp: 10000 };
+
+    let state = createCombatState(loadout, createCompanionSystem([]), 10, [warlord]);
+    state = spawnCombatEnemy(state, warlord, 0);
+    state = { ...state, player: { ...state.player, hp: 99999, maxHp: 99999 } };
+
+    // Record 4 primary Phase 1 attacks + any trailing chained follow-up from step 4
+    const phase1Primary: string[] = [];
+    const phase1All: string[] = [];
+    while (
+      phase1Primary.length < warlord.phase1Cycle!.length ||
+      state.enemy?.pendingComboMoveId !== null
+    ) {
+      const atTel = advanceUntilPhase(state, 'telegraph', 240, rng);
+      const moveId = atTel.state.enemy!.activeMove!.id;
+      const comboStep = atTel.state.enemy!.comboStep;
+      phase1All.push(moveId);
+      if (comboStep !== 2) {
+        phase1Primary.push(moveId);
+      }
+      const atRec = advanceUntilPhase(atTel.state, 'recover', 260, rng);
+      state = { ...atRec.state, player: { ...atRec.state.player, hp: 99999 } };
+    }
+
+    expect(phase1Primary).toEqual(warlord.phase1Cycle);
+    // Iron Twin Cleave chains into Earthshaker Wave as a 2-hit combo
+    expect(phase1All.length).toBeGreaterThan(phase1Primary.length);
+
+    // Wait for idle, then drop Boss below 50% HP to trigger Enraged Phase 2
+    state = advanceUntilPhase(state, 'idle', 200, rng).state;
+    state = {
+      ...state,
+      player: { ...state.player, attackCooldownRemainingSec: 0 },
+      enemy: { ...state.enemy!, hp: Math.floor(warlord.maxHp * 0.5) + 1 },
+    };
+    const enrageHit = triggerPlayerAttack(state, () => 0.99);
+    expect(enrageHit.state.enemy?.isEnraged).toBe(true);
+    state = enrageHit.state;
+
+    // Record 5 primary Phase 2 attacks -> must match warlord.phase2Cycle verbatim
+    const phase2Primary: string[] = [];
+    while (phase2Primary.length < warlord.phase2Cycle!.length) {
+      const atTel = advanceUntilPhase(state, 'telegraph', 240, rng);
+      const moveId = atTel.state.enemy!.activeMove!.id;
+      const comboStep = atTel.state.enemy!.comboStep;
+      if (comboStep !== 2) {
+        phase2Primary.push(moveId);
+      }
+      const atRec = advanceUntilPhase(atTel.state, 'recover', 260, rng);
+      state = { ...atRec.state, player: { ...atRec.state.player, hp: 99999 } };
+    }
+
+    expect(phase2Primary).toEqual(warlord.phase2Cycle);
+    expect(phase2Primary[0]).toBe('warlord_cataclysm');
+  });
+
+  it('enforces Slice 4.7 hardcore 5-point balance: ÷5 shield gain, ×5 Boss ATK, ×3 Boss HP, ×3 wave HP scaling & finite Endless stats', () => {
+    // 1. ÷5 Shield Gain: Ultimate grants 5% Max HP (down from 25%), Defend companion triggers scaled by ÷5 (min 1)
+    expect(ULTIMATE_SHIELD_HP_RATIO).toBeCloseTo(0.05, 6);
+    const swordGrid = placeItem(
+      createEmptyGrid(),
+      createItemInstance(ITEMS_BY_ID.iron_chestplate, 'rare', 'arm_shd'),
+      0,
+      0,
+      0,
+    );
+    const loadout = computePlayerLoadout(swordGrid);
+    const dummy = { ...ENEMIES_BY_ID.iron_brute, maxHp: 5000 };
+    let ultState = createCombatState(loadout, createCompanionSystem([]), 1, [dummy]);
+    ultState = spawnCombatEnemy(ultState, dummy, 0);
+    ultState = {
+      ...ultState,
+      player: { ...ultState.player, ultimateCharge: 100 },
+    };
+    const ultRes = triggerPlayerUltimate(ultState, () => 0.99);
+    const expectedUltShield = Math.max(1, Math.round(loadout.maxHp * 0.05));
+    expect(ultRes.state.player.shield).toBe(expectedUltShield);
+    const ultEvent = ultRes.events.find((e) => e.type === 'player_attack' && e.kind === 'ultimate');
+    expect(ultEvent?.type === 'player_attack' && ultEvent.shieldGain).toBe(expectedUltShield);
+
+    const legendaryGolem = createCompanionFromTemplate(
+      COMPANIONS_BY_ID.aegis_golem,
+      'legendary',
+      'leg_golem',
+      3,
+    );
+    // Legendary Lv.3 raw effectivePower = Math.round(3 * 3.2 * 1.7) = 16 -> ÷5 = 3
+    expect(calculateDefendCompanionShield(legendaryGolem)).toBe(Math.round(16 / 5));
+
+    // 2 & 3. ×5 Boss ATK and ×3 Boss HP on all 5 Road Bosses (single-hit cap scales off 3x maxHp)
+    const expectedBossStats: Record<string, { hp: number; atk: number }> = {
+      iron_warlord: { hp: 73500, atk: 220 },
+      mire_hydra_boss: { hp: 69000, atk: 240 },
+      cinder_behemoth: { hp: 76500, atk: 280 },
+      glacier_sovereign_boss: { hp: 76500, atk: 300 },
+      obsidian_warden: { hp: 91500, atk: 340 },
+    };
+    for (const boss of BOSS_ENEMIES) {
+      expect(boss.maxHp).toBe(expectedBossStats[boss.id].hp);
+      expect(boss.attackDamage).toBe(expectedBossStats[boss.id].atk);
+      expect(Math.round(boss.maxHp * BOSS_MAX_SINGLE_HIT_HP_RATIO)).toBeGreaterThanOrEqual(3000);
+    }
+
+    // 4. ×3 per-wave Enemy HP scaling (Wave 1 unchanged at 1.0x; Waves 2-4 grow 0.42/wave; Waves 6-9 [2.95..5.20]; Endless 11-20 finite)
+    expect(EARLY_WAVE_HP_GROWTH_PER_WAVE).toBeCloseTo(0.42, 6);
+    expect(SECOND_HALF_HP_CURVE).toEqual([2.95, 3.64, 4.36, 5.2]);
+
+    const w1 = getBiomeWaveEnemies('twilight_road', 1, 0)[0];
+    const w2 = getBiomeWaveEnemies('twilight_road', 2, 0)[0];
+    const w4 = getBiomeWaveEnemies('twilight_road', 4, 0)[0];
+    expect(w1.maxHp).toBe(ENEMIES_BY_ID.road_bandit.maxHp);
+    expect(w2.maxHp).toBe(Math.round(ENEMIES_BY_ID.road_bandit.maxHp * 1.42));
+    expect(w4.maxHp).toBe(Math.round(ENEMIES_BY_ID.road_bandit.maxHp * 2.26));
+
+    // Endless Waves 15 & 20 scale strictly upward with finite stats
+    const w10Boss = getBiomeWaveEnemies('twilight_road', 10, 0)[0];
+    const w15Boss = getBiomeWaveEnemies('twilight_road', 15, 0)[0];
+    const w20Boss = getBiomeWaveEnemies('twilight_road', 20, 0)[0];
+    expect(Number.isFinite(w15Boss.maxHp)).toBe(true);
+    expect(Number.isFinite(w20Boss.maxHp)).toBe(true);
+    expect(w15Boss.maxHp).toBeGreaterThan(w10Boss.maxHp);
+    expect(w20Boss.maxHp).toBeGreaterThan(w15Boss.maxHp);
   });
 });

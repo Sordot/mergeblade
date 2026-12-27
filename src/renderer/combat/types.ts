@@ -21,7 +21,7 @@ export type FloatingTextLane =
   | 'sustain_left'
   | 'player_hit_right';
 
-export type FloatingTextTier = 'major' | 'standard' | 'micro';
+export type FloatingTextTier = 'major' | 'crit' | 'standard' | 'micro';
 
 export interface FloatingText {
   text: string;
@@ -29,7 +29,9 @@ export interface FloatingText {
   tier: FloatingTextTier;
   xNorm: number;
   yNorm: number;
+  vxNorm: number;
   vyNorm: number;
+  gravityYNorm: number;
   color: string;
   elapsed: number;
   duration: number;

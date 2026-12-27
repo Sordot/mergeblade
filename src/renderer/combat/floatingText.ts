@@ -62,7 +62,9 @@ function acquireFloatingText(
   tier: FloatingTextTier,
   xNorm: number,
   yNorm: number,
+  vxNorm: number,
   vyNorm: number,
+  gravityYNorm: number,
   color: string,
   duration: number,
   coalesceKey?: string,
@@ -77,7 +79,9 @@ function acquireFloatingText(
     slot.tier = tier;
     slot.xNorm = xNorm;
     slot.yNorm = yNorm;
+    slot.vxNorm = vxNorm;
     slot.vyNorm = vyNorm;
+    slot.gravityYNorm = gravityYNorm;
     slot.color = color;
     slot.elapsed = 0;
     slot.duration = duration;
@@ -93,7 +97,9 @@ function acquireFloatingText(
     tier,
     xNorm,
     yNorm,
+    vxNorm,
     vyNorm,
+    gravityYNorm,
     color,
     elapsed: 0,
     duration,
@@ -102,6 +108,31 @@ function acquireFloatingText(
     coalesceSuffix,
     numericValue,
   };
+}
+
+/**
+ * Computes punchy elastic pop-in scale for combat text (`0..85ms`):
+ * - `crit` / `major`: `0.65 -> 1.38 -> 1.0`
+ * - `standard` / `micro`: `0.80 -> 1.18 -> 1.0`
+ * - `reducedMotion`: strictly `1.0`
+ */
+export function computeFloatingTextPopScale(
+  elapsedSec: number,
+  tier: FloatingTextTier,
+  reducedMotion: boolean,
+): number {
+  if (reducedMotion || elapsedSec >= FLOATING_TEXT_TUNING.popInDurationSec || elapsedSec < 0) {
+    return 1;
+  }
+  const p = elapsedSec / FLOATING_TEXT_TUNING.popInDurationSec;
+  const isHeavyPop = tier === 'major' || tier === 'crit';
+  const startScale = isHeavyPop ? 0.65 : 0.8;
+  const peakScale = isHeavyPop ? 1.38 : 1.18;
+  const peakAt = 0.52;
+  if (p < peakAt) {
+    return startScale + (p / peakAt) * (peakScale - startScale);
+  }
+  return peakScale - ((p - peakAt) / (1 - peakAt)) * (peakScale - 1);
 }
 
 function releaseFloatingText(slot: FloatingText): void {
@@ -243,6 +274,7 @@ export function spawnDamageNumber(
   const xNorm = 0.67 + slot * 0.045;
   const baseY = 0.45 + (slot === 1 ? -0.025 : slot === 2 ? 0.02 : 0);
   const yNorm = resolveNonOverlappingY(state, 'damage_right', baseY);
+  const isHeavyPop = tier === 'major' || tier === 'crit';
 
   state.floatingTexts.push(
     acquireFloatingText(
@@ -251,9 +283,11 @@ export function spawnDamageNumber(
       tier,
       xNorm,
       yNorm,
-      -0.115,
+      isHeavyPop ? 0.055 : 0.025,
+      isHeavyPop ? -0.175 : -0.115,
+      isHeavyPop ? 0.34 : 0.08,
       color,
-      tier === 'major' ? 0.76 : 0.64,
+      isHeavyPop ? 0.78 : 0.64,
     ),
   );
 }
@@ -295,6 +329,8 @@ export function spawnCoalescedFlankTick(
   const xNorm = lane === 'tick_left' ? 0.28 : lane === 'sustain_left' ? 0.25 : 0.74;
   const baseY = lane === 'tick_left' ? 0.5 : lane === 'sustain_left' ? 0.64 : 0.64;
   const yNorm = resolveNonOverlappingY(state, lane, baseY);
+  const vxNorm = lane === 'player_hit_right' ? 0.02 : -0.015;
+  const gravityYNorm = lane === 'player_hit_right' ? 0.1 : 0.04;
 
   state.floatingTexts.push(
     acquireFloatingText(
@@ -303,9 +339,11 @@ export function spawnCoalescedFlankTick(
       tier,
       xNorm,
       yNorm,
-      -0.095,
+      vxNorm,
+      -0.105,
+      gravityYNorm,
       color,
-      tier === 'micro' ? 0.62 : 0.7,
+      tier === 'micro' ? 0.64 : 0.72,
       coalesceKey,
       prefix,
       suffix,
@@ -314,7 +352,11 @@ export function spawnCoalescedFlankTick(
   );
 }
 
-export function updateFloatingTextState(state: FloatingTextState, vfxDt: number): void {
+export function updateFloatingTextState(
+  state: FloatingTextState,
+  vfxDt: number,
+  reducedMotion: boolean = false,
+): void {
   if (state.verdictBanner) {
     state.verdictBanner.elapsed += vfxDt;
     if (state.verdictBanner.elapsed >= state.verdictBanner.duration) {
@@ -322,12 +364,16 @@ export function updateFloatingTextState(state: FloatingTextState, vfxDt: number)
     }
   }
 
-  // Zero-splice in-place compaction preserving FIFO order
+  // Zero-splice in-place compaction preserving FIFO order + optional ballistic kick/gravity arc
   const texts = state.floatingTexts;
   let write = 0;
   for (let read = 0; read < texts.length; read++) {
     const ft = texts[read];
     ft.elapsed += vfxDt;
+    if (!reducedMotion) {
+      ft.xNorm += ft.vxNorm * vfxDt;
+      ft.vyNorm += ft.gravityYNorm * vfxDt;
+    }
     ft.yNorm += ft.vyNorm * vfxDt;
     if (ft.elapsed >= ft.duration) {
       releaseFloatingText(ft);
@@ -352,6 +398,7 @@ export function drawFloatingTexts(
   const cx = w * 0.5;
   const laneSpan = Math.min(w * 0.92, h * 0.78);
   const refScale = getRefScale(h);
+  const shadowOff = FLOATING_TEXT_TUNING.shadowOffsetPx * refScale;
 
   ctx.save();
   ctx.textAlign = 'center';
@@ -373,11 +420,7 @@ export function drawFloatingTexts(
                 FLOATING_TEXT_TUNING.fadeTailSpan,
           );
 
-    let popScale = 1;
-    if (!reducedMotion && ft.elapsed < FLOATING_TEXT_TUNING.popInDurationSec) {
-      const p = ft.elapsed / FLOATING_TEXT_TUNING.popInDurationSec;
-      popScale = p < 0.55 ? 0.78 + (p / 0.55) * 0.3 : 1.08 - ((p - 0.55) / 0.45) * 0.08;
-    }
+    const popScale = computeFloatingTextPopScale(ft.elapsed, ft.tier, reducedMotion);
 
     const basePx = FLOATING_TEXT_TUNING.tierFontPx[ft.tier];
     const strokePx = FLOATING_TEXT_TUNING.tierStrokePx[ft.tier];
@@ -392,26 +435,50 @@ export function drawFloatingTexts(
 
     ctx.globalAlpha = alpha;
     ctx.lineWidth = strokePx * refScale;
-    ctx.fillStyle = ft.color;
 
     if (popScale !== 1) {
       ctx.save();
       ctx.translate(drawX, drawY);
       ctx.scale(popScale, popScale);
+      // Hard 2px offset obsidian drop-shadow -> heavy rounded stroke -> vibrant fill (0 shadowBlur)
+      ctx.fillStyle = FLOATING_TEXT_TUNING.outlineColor;
+      ctx.fillText(ft.text, shadowOff, shadowOff);
       ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, 0, 0);
       ctx.restore();
     } else {
+      ctx.fillStyle = FLOATING_TEXT_TUNING.outlineColor;
+      ctx.fillText(ft.text, drawX + shadowOff, drawY + shadowOff);
       ctx.strokeText(ft.text, drawX, drawY);
+      ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, drawX, drawY);
     }
   }
   ctx.restore();
 }
 
+function traceChamferedPill(
+  ctx: CanvasRenderingContext2D,
+  halfW: number,
+  halfH: number,
+  cut: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(-halfW + cut, -halfH);
+  ctx.lineTo(halfW - cut, -halfH);
+  ctx.lineTo(halfW, -halfH + cut);
+  ctx.lineTo(halfW, halfH - cut);
+  ctx.lineTo(halfW - cut, halfH);
+  ctx.lineTo(-halfW + cut, halfH);
+  ctx.lineTo(-halfW, halfH - cut);
+  ctx.lineTo(-halfW, -halfH + cut);
+  ctx.closePath();
+}
+
 /**
- * Dedicated single-slot lower-center defense/verdict banner positioned cleanly
- * above the thumb controls and well below the protected enemy telegraph zone.
+ * Dedicated single-slot lower-center defense/verdict banner rendered in a compact
+ * chamfered obsidian backing pill cleanly above thumb controls and below the telegraph zone.
  */
 export function drawVerdictBanner(
   ctx: CanvasRenderingContext2D,
@@ -435,15 +502,15 @@ export function drawVerdictBanner(
               FLOATING_TEXT_TUNING.fadeTailSpan,
         );
 
-  let popScale = 1;
-  if (!reducedMotion && banner.elapsed < FLOATING_TEXT_TUNING.popInDurationSec) {
-    const p = banner.elapsed / FLOATING_TEXT_TUNING.popInDurationSec;
-    popScale = p < 0.55 ? 0.8 + (p / 0.55) * 0.28 : 1.08 - ((p - 0.55) / 0.45) * 0.08;
-  }
+  const popScale = computeFloatingTextPopScale(
+    banner.elapsed,
+    banner.priority >= 2 ? 'major' : 'standard',
+    reducedMotion,
+  );
 
   const cx = w * 0.5;
   const cy = h * FLOATING_TEXT_TUNING.verdictYFrac;
-  const fontPx = Math.round(19 * refScale);
+  const fontPx = Math.round(18.5 * refScale);
   const fontStr = `900 ${fontPx}px system-ui, sans-serif`;
 
   ctx.save();
@@ -453,21 +520,43 @@ export function drawVerdictBanner(
 
   ctx.font = fontStr;
   const textW = measureTextWidthCached(ctx, fontStr, banner.text, `${w}x${h}`);
-  const pillW = Math.max(108 * refScale, textW + 28 * refScale);
-  const pillH = 30 * refScale;
+  const pillW = Math.max(122 * refScale, textW + 34 * refScale);
+  const pillH = 32 * refScale;
+  const halfW = pillW * 0.5;
+  const halfH = pillH * 0.5;
+  const cut = 8 * refScale;
+  const shadowOff = FLOATING_TEXT_TUNING.shadowOffsetPx * refScale;
 
-  ctx.fillStyle = banner.bgColor;
-  ctx.strokeStyle = banner.borderColor;
-  ctx.lineWidth = 2 * refScale;
-  ctx.beginPath();
-  ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 999);
+  // Hard offset obsidian backing plate for crisp separation over road & thumb edge
+  ctx.save();
+  ctx.translate(0, 2.5 * refScale);
+  traceChamferedPill(ctx, halfW + 1.5 * refScale, halfH + 1.5 * refScale, cut);
+  ctx.fillStyle = FLOATING_TEXT_TUNING.outlineColor;
   ctx.fill();
+  ctx.restore();
+
+  // Chamfered dark obsidian pill body + colored 2px border
+  traceChamferedPill(ctx, halfW, halfH, cut);
+  ctx.fillStyle = 'rgba(8, 5, 14, 0.9)';
+  ctx.fill();
+  ctx.fillStyle = banner.bgColor;
+  ctx.fill();
+  ctx.strokeStyle = banner.borderColor;
+  ctx.lineWidth = 2.2 * refScale;
+  ctx.stroke();
+
+  // Subtle gilded/tinted inner chamfer accent
+  traceChamferedPill(ctx, halfW - 3 * refScale, halfH - 3 * refScale, Math.max(3, cut - 2 * refScale));
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1 * refScale;
   ctx.stroke();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 4 * refScale;
+  ctx.fillStyle = FLOATING_TEXT_TUNING.outlineColor;
+  ctx.fillText(banner.text, shadowOff, 1 + shadowOff);
+  ctx.lineWidth = 4.6 * refScale;
   ctx.strokeStyle = FLOATING_TEXT_TUNING.outlineColor;
   ctx.strokeText(banner.text, 0, 1);
   ctx.fillStyle = banner.color;

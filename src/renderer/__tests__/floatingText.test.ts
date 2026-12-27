@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOATING_TEXT_TUNING } from '../combat/constants';
 import {
+  computeFloatingTextPopScale,
   createFloatingTextState,
   resetFloatingTextState,
   setVerdictBanner,
@@ -90,5 +91,42 @@ describe('renderer floatingText zoning, coalescing & verdict banner', () => {
     resetFloatingTextState(state);
     expect(state.verdictBanner).toBeNull();
     expect(state.floatingTexts).toHaveLength(0);
+  });
+
+  it('computes punchy elastic pop-in scale for crit/major vs standard hits and bypasses under reducedMotion', () => {
+    // Major / Crit hits overshoot from 0.65 -> 1.38 -> 1.0 over 85ms
+    expect(computeFloatingTextPopScale(0, 'major', false)).toBeCloseTo(0.65, 3);
+    expect(computeFloatingTextPopScale(0, 'crit', false)).toBeCloseTo(0.65, 3);
+    const critPeak = computeFloatingTextPopScale(
+      FLOATING_TEXT_TUNING.popInDurationSec * 0.52,
+      'crit',
+      false,
+    );
+    expect(critPeak).toBeCloseTo(1.38, 2);
+    expect(computeFloatingTextPopScale(FLOATING_TEXT_TUNING.popInDurationSec, 'major', false)).toBe(
+      1,
+    );
+
+    // Standard hits overshoot gently from 0.80 -> 1.18 -> 1.0
+    expect(computeFloatingTextPopScale(0, 'standard', false)).toBeCloseTo(0.8, 3);
+    const stdPeak = computeFloatingTextPopScale(
+      FLOATING_TEXT_TUNING.popInDurationSec * 0.52,
+      'standard',
+      false,
+    );
+    expect(stdPeak).toBeCloseTo(1.18, 2);
+
+    // Reduced Motion always snaps straight to 1.0 and disables ballistic horizontal kick
+    expect(computeFloatingTextPopScale(0, 'major', true)).toBe(1);
+    expect(computeFloatingTextPopScale(0.04, 'crit', true)).toBe(1);
+
+    const state = createFloatingTextState();
+    spawnDamageNumber(state, '★ 84!', '#ffe793', 'crit');
+    const xBefore = state.floatingTexts[0].xNorm;
+    updateFloatingTextState(state, 0.05, true);
+    expect(state.floatingTexts[0].xNorm).toBe(xBefore);
+
+    updateFloatingTextState(state, 0.05, false);
+    expect(state.floatingTexts[0].xNorm).toBeGreaterThan(xBefore);
   });
 });

@@ -3,6 +3,7 @@ import { spriteAtlas } from '../assets/sprites';
 import { vibrateChestBurst, vibrateLight, vibrateMergeSuccess } from '../audio/haptics';
 import { sfx } from '../audio/sfx';
 import { COMPANIONS_BY_ID } from '../data/items';
+import { scaleShieldGain } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
 type CompanionRevealStage = 'drop' | 'rattle' | 'burst' | 'fusion';
@@ -195,7 +196,9 @@ export function CompanionBoxOverlay() {
                 LV.{previousLevel} → LV.{newLevel}
               </span>
               <span className="fusion-delta-pill fusion-delta-pill--gold">
-                POWER {previousPower} → {newPower} • +35%
+                {companion.type === 'defend'
+                  ? `SHIELD ${scaleShieldGain(previousPower)} → ${scaleShieldGain(newPower)} • +35%`
+                  : `POWER ${previousPower} → ${newPower} • +35%`}
               </span>
               {promotedRarity && (
                 <span className={`rarity-tag rarity--${companion.rarity}`}>
@@ -287,7 +290,11 @@ export function CompanionBoxOverlay() {
                       <span className={`rarity-tag rarity--${companion.rarity}`}>
                         {companion.rarity}
                       </span>
-                      <span className="stat-chip">PWR {newPower}</span>
+                      <span className="stat-chip">
+                        {companion.type === 'defend'
+                          ? `SHD ${scaleShieldGain(newPower)}`
+                          : `PWR ${newPower}`}
+                      </span>
                       <span className="stat-chip">{companion.cooldownSec.toFixed(1)}s CD</span>
                     </div>
                   </div>

@@ -28,6 +28,19 @@ export const MAX_COMPANION_TICK_DT_SEC = 0.5;
 export const MAX_COMPANION_LEVEL = 3;
 export const COMPANION_LEVEL_SCALE_PER_LEVEL = 0.35;
 
+/** Global shield reduction divisor (Slice 4.7: all shield gains scaled by ÷5 / 0.20x, min 1). */
+export const SHIELD_GAIN_DIVISOR = 5;
+export const SHIELD_GAIN_MULTIPLIER = 0.2;
+
+/**
+ * Scales any raw shield gain by ÷5 (0.20x), enforcing a floor of `1` on positive grants
+ * so low-tier shield procs remain visible while cutting total shield accumulation by 5x.
+ */
+export function scaleShieldGain(rawShield: number): number {
+  if (!Number.isFinite(rawShield) || rawShield <= 0) return 0;
+  return Math.max(1, Math.round(rawShield / SHIELD_GAIN_DIVISOR));
+}
+
 export const COMPANION_RARITY_WEIGHTS: Readonly<Record<Rarity, number>> = {
   common: 0.55,
   uncommon: 0.25,
@@ -120,6 +133,14 @@ export function calculateCompanionEffectivePower(companion: Companion): number {
   return Math.max(1, Math.round(companion.power * rarityMultiplier * levelMultiplier));
 }
 
+/**
+ * Returns the actual combat Shield granted by a `defend` companion trigger after the
+ * Slice 4.7 ÷5 shield reduction (`Math.max(1, Math.round(effectivePower / 5))`).
+ */
+export function calculateDefendCompanionShield(companion: Companion): number {
+  return scaleShieldGain(calculateCompanionEffectivePower(companion));
+}
+
 function buildCompanionAction(
   companion: Companion,
   triggeredAtSec: number,
@@ -142,7 +163,7 @@ function buildCompanionAction(
     }
 
     case 'defend': {
-      // Modest support block-window extension (~+0.04s to +0.08s)
+      // Modest support block-window extension (~+0.04s to +0.08s); shield scaled by ÷5 (min 1)
       const blockWindowBonusSec =
         Math.round(Math.min(0.08, 0.035 + effectivePower * 0.0035) * 1000) / 1000;
       const action: DefendCompanionAction = {
@@ -152,7 +173,7 @@ function buildCompanionAction(
         companionName: companion.name,
         triggeredAtSec,
         reason,
-        shieldAmount: effectivePower,
+        shieldAmount: scaleShieldGain(effectivePower),
         blockWindowBonusSec,
         durationSec: Math.min(companion.cooldownSec, 3.0),
       };

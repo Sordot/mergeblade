@@ -59,6 +59,8 @@ export interface PolicyProbeResult {
   punishHits: number;
   commitRejectedDefends: number;
   unblockedHits: number;
+  distinctMovesSeen: number;
+  totalShieldGained: number;
   walkingPct: number;
   endHp: number;
   maxHp: number;
@@ -81,9 +83,16 @@ export interface BiomeRunProbeResult {
   midBossName: string;
   midBossCleared: boolean;
   midBossDurationSec: number;
+  bossName: string;
+  bossMaxHp: number;
+  bossAttackDamage: number;
+  bossSingleHitDanger: number;
   bossDurationSec: number;
   bossEnraged: boolean;
   bossEndHp: number;
+  distinctBossMovesSeen: number;
+  bossShieldGained: number;
+  totalShieldGained: number;
   playerEndHp: number;
   perfectParries: number;
   dodges: number;
@@ -141,6 +150,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   let punishHits = 0;
   let commitRejectedDefends = 0;
   let unblockedHits = 0;
+  let totalShieldGained = 0;
+  const distinctMoves = new Set<string>();
 
   let sinceLastSwingSec = 999;
   let decidedTelegraphKey = '';
@@ -335,6 +346,15 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
         case 'enemy_damaged':
           if (ev.isPunish) punishHits += 1;
           break;
+        case 'enemy_telegraph_start':
+          distinctMoves.add(ev.moveId);
+          break;
+        case 'companion_action':
+          if (ev.action.type === 'defend') totalShieldGained += ev.action.shieldAmount;
+          break;
+        case 'player_attack':
+          if (ev.kind === 'ultimate' && ev.shieldGain) totalShieldGained += ev.shieldGain;
+          break;
       }
     }
   }
@@ -351,6 +371,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
     punishHits,
     commitRejectedDefends,
     unblockedHits,
+    distinctMovesSeen: distinctMoves.size,
+    totalShieldGained,
     walkingPct:
       activeFightingTicks > 0
         ? Number(((walkingTicks / activeFightingTicks) * 100).toFixed(1))
@@ -484,9 +506,16 @@ export function runFullBiomeProbe(
   let midBossName = '';
   let midBossCleared = false;
   let midBossDurationSec = 0;
+  let bossName = '';
+  let bossMaxHp = 0;
+  let bossAttackDamage = 0;
+  let bossSingleHitDanger = 0;
   let bossDurationSec = 0;
   let bossEnraged = false;
   let bossEndHp = 0;
+  let bossShieldGained = 0;
+  let totalShieldGained = 0;
+  const bossMovesSeen = new Set<string>();
   let playerEndHp = 0;
 
   const dt = 1 / 60;
@@ -507,13 +536,20 @@ export function runFullBiomeProbe(
     if (isMidBoss && baseEnemies[0]) {
       midBossName = baseEnemies[0].name;
     }
+    if (isBoss && baseEnemies[0]) {
+      bossName = baseEnemies[0].name;
+      bossMaxHp = baseEnemies[0].maxHp;
+      bossAttackDamage = baseEnemies[0].attackDamage;
+      const peakMult = Math.max(...baseEnemies[0].moves.map((m) => m.damageMultiplier));
+      bossSingleHitDanger = Math.round(bossAttackDamage * peakMult);
+    }
     const scaledEnemies = applyRoadChoiceToEnemies(baseEnemies, chosenRoad);
     let state = applyRoadChoiceToCombatState(
       createCombatState(loadout, companions, wave, scaledEnemies),
       chosenRoad,
     );
 
-    const maxFrames = isBoss ? 60 * 90 : isMidBoss ? 60 * 60 : 60 * 45;
+    const maxFrames = isBoss ? 60 * 480 : isMidBoss ? 60 * 180 : 60 * 60;
     let decidedTelegraphKey = '';
     let readWillSucceed = true;
     let milestoneActiveFrames = 0;
@@ -524,6 +560,14 @@ export function runFullBiomeProbe(
         else if (ev.type === 'player_dodged') dodges += 1;
         else if (ev.type === 'status_tick') statusTicks += 1;
         else if (ev.type === 'boss_enraged') bossEnraged = true;
+        else if (ev.type === 'enemy_telegraph_start' && isBoss) bossMovesSeen.add(ev.moveId);
+        else if (ev.type === 'companion_action' && ev.action.type === 'defend') {
+          totalShieldGained += ev.action.shieldAmount;
+          if (isBoss) bossShieldGained += ev.action.shieldAmount;
+        } else if (ev.type === 'player_attack' && ev.kind === 'ultimate' && ev.shieldGain) {
+          totalShieldGained += ev.shieldGain;
+          if (isBoss) bossShieldGained += ev.shieldGain;
+        }
       }
     };
 
@@ -690,9 +734,16 @@ export function runFullBiomeProbe(
     midBossName,
     midBossCleared,
     midBossDurationSec,
+    bossName,
+    bossMaxHp,
+    bossAttackDamage,
+    bossSingleHitDanger,
     bossDurationSec,
     bossEnraged,
     bossEndHp,
+    distinctBossMovesSeen: bossMovesSeen.size,
+    bossShieldGained,
+    totalShieldGained,
     playerEndHp,
     perfectParries,
     dodges,
@@ -719,8 +770,11 @@ export interface EndlessMilestoneResult {
   wave: number;
   bossName: string;
   bossMaxHp: number;
+  bossAttackDamage: number;
   bossDurationSec: number;
   bossEnraged: boolean;
+  distinctBossMovesSeen: number;
+  totalShieldGained: number;
   result: 'cleared' | 'defeated' | 'timeout';
   playerEndHp: number;
   playerMaxHp: number;
@@ -917,10 +971,13 @@ export function runEndlessWave20Probe(
     );
 
     const bossMaxHp = isBoss ? (scaledEnemies[0]?.maxHp ?? 0) : 0;
+    const bossAttackDamage = isBoss ? (scaledEnemies[0]?.attackDamage ?? 0) : 0;
     const bossName = isBoss ? (scaledEnemies[0]?.name ?? 'Boss') : '';
-    const maxFrames = isBoss ? 60 * 120 : isMidBoss ? 60 * 60 : 60 * 45;
+    const maxFrames = isBoss ? 60 * 480 : isMidBoss ? 60 * 180 : 60 * 60;
     let activeFrames = 0;
     let bossEnraged = false;
+    let waveShieldGained = 0;
+    const bossMovesSeen = new Set<string>();
     let decidedKey = '';
     let readSucceeds = true;
 
@@ -973,7 +1030,13 @@ export function runEndlessWave20Probe(
             state.player.guardCrushRemainingSec <= 0
           ) {
             if (state.player.ultimateCharge >= 100) {
-              state = triggerPlayerUltimate(state, rng).state;
+              const r = triggerPlayerUltimate(state, rng);
+              state = r.state;
+              for (const ev of r.events) {
+                if (ev.type === 'player_attack' && ev.kind === 'ultimate' && ev.shieldGain) {
+                  waveShieldGained += ev.shieldGain;
+                }
+              }
             } else if (state.player.specialCharge >= 100) {
               state = triggerPlayerSpecial(state, rng).state;
             }
@@ -993,7 +1056,13 @@ export function runEndlessWave20Probe(
 
       const step = tickCombat(state, dt, rng);
       state = step.state;
-      if (step.events.some((e) => e.type === 'boss_enraged')) bossEnraged = true;
+      for (const ev of step.events) {
+        if (ev.type === 'boss_enraged') bossEnraged = true;
+        else if (ev.type === 'enemy_telegraph_start' && isBoss) bossMovesSeen.add(ev.moveId);
+        else if (ev.type === 'companion_action' && ev.action.type === 'defend') {
+          waveShieldGained += ev.action.shieldAmount;
+        }
+      }
     }
 
     const cleared = state.status === 'wave_clear' || state.status === 'run_victory';
@@ -1002,6 +1071,7 @@ export function runEndlessWave20Probe(
       Number.isFinite(loadout.maxHp) &&
       Number.isFinite(state.player.hp) &&
       Number.isFinite(bossMaxHp) &&
+      Number.isFinite(bossAttackDamage) &&
       !Number.isNaN(state.player.hp);
 
     if (isBoss) {
@@ -1009,8 +1079,11 @@ export function runEndlessWave20Probe(
         wave,
         bossName,
         bossMaxHp,
+        bossAttackDamage,
         bossDurationSec: Number((activeFrames / 60).toFixed(1)),
         bossEnraged,
+        distinctBossMovesSeen: bossMovesSeen.size,
+        totalShieldGained: waveShieldGained,
         result: cleared ? 'cleared' : state.status === 'defeated' ? 'defeated' : 'timeout',
         playerEndHp: state.player.hp,
         playerMaxHp: state.player.maxHp,

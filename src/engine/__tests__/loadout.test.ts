@@ -6,12 +6,15 @@ import {
   BASE_PLAYER_CRIT_CHANCE,
   BASE_PLAYER_MAX_HP,
   BASE_PUNISH_DAMAGE_MULTIPLIER,
+  BLOOD_RELIC_WEAPON_DMG_RATIO,
   FIRST_OFFHAND_WEAPON_WEIGHT,
+  FLAME_RELIC_WEAPON_DMG_RATIO,
   FROST_RELIC_PUNISH_PER_NEIGHBOR,
   MAX_BLOCK_WINDOW_BONUS_SEC,
   MAX_DODGE_WINDOW_BONUS_SEC,
   MAX_PLAYER_CRIT_CHANCE,
   STORM_RELIC_CRIT_PER_WEAPON,
+  VANGUARD_SET_WEAPON_DMG_RATIO,
   canItemsSynergize,
   computePlayerLoadout,
   createEmptyGrid,
@@ -471,13 +474,22 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(empty.chargeGainMultiplier).toBe(1.0);
 
     const cases = [
-      { id: 'rogue_dagger', arch: 'dagger', cd: 0.42, commit: 0.15, baseAtk: 16, stagger: 0, charge: 1.0 },
-      { id: 'iron_sword', arch: 'sword', cd: 0.56, commit: 0.2, baseAtk: 21, stagger: 0, charge: 1.0 },
-      { id: 'woodcutter_axe', arch: 'axe', cd: 0.68, commit: 0.24, baseAtk: 27, stagger: 0.1, charge: 1.0 },
-      { id: 'iron_warhammer', arch: 'warhammer', cd: 0.8, commit: 0.28, baseAtk: 34, stagger: 0.18, charge: 1.0 },
-      { id: 'arcane_staff', arch: 'arcane_staff', cd: 0.85, commit: 0.29, baseAtk: 35, stagger: 0.2, charge: 1.3 },
-      { id: 'obsidian_greatsword', arch: 'greatsword', cd: 0.92, commit: 0.32, baseAtk: 41, stagger: 0.25, charge: 1.0 },
+      { id: 'rogue_dagger', arch: 'dagger', cd: 0.42, commit: 0.15, baseAtk: 14, stagger: 0, charge: 1.0 },
+      { id: 'iron_sword', arch: 'sword', cd: 0.56, commit: 0.2, baseAtk: 19, stagger: 0, charge: 1.0 },
+      { id: 'woodcutter_axe', arch: 'axe', cd: 0.68, commit: 0.24, baseAtk: 24, stagger: 0.1, charge: 1.0 },
+      { id: 'iron_warhammer', arch: 'warhammer', cd: 0.8, commit: 0.28, baseAtk: 31, stagger: 0.18, charge: 1.0 },
+      { id: 'arcane_staff', arch: 'arcane_staff', cd: 0.85, commit: 0.29, baseAtk: 32, stagger: 0.2, charge: 1.3 },
+      { id: 'obsidian_greatsword', arch: 'greatsword', cd: 0.92, commit: 0.32, baseAtk: 37, stagger: 0.25, charge: 1.0 },
     ] as const;
+
+    // Verify Slice 4.7 -10% item damage curve across weapons, flat-damage relics & weapon-damage synergies
+    expect(ITEMS_BY_ID.storm_sigil.baseStats.damage).toBe(7);
+    expect(ITEMS_BY_ID.reaper_hook.baseStats.damage).toBe(9);
+    expect(ITEMS_BY_ID.chrono_prism.baseStats.damage).toBe(7);
+    expect(ITEMS_BY_ID.titan_core.baseStats.damage).toBe(6);
+    expect(FLAME_RELIC_WEAPON_DMG_RATIO).toBeCloseTo(0.09, 4);
+    expect(BLOOD_RELIC_WEAPON_DMG_RATIO).toBeCloseTo(0.108, 4);
+    expect(VANGUARD_SET_WEAPON_DMG_RATIO).toBeCloseTo(0.072, 4);
 
     for (const c of cases) {
       const grid = placeItem(

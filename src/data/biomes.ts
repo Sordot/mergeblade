@@ -10,6 +10,14 @@ import { ADVANCED_ENEMIES, BOSS_ENEMIES, ENEMIES_BY_ID, STARTER_ENEMIES } from '
 export const WAVES_PER_BIOME_RUN = WAVES_PER_BIOME;
 export const MID_BOSS_HP_MULTIPLIER = 10.8;
 export const MID_BOSS_DAMAGE_MULTIPLIER = 1.3;
+/** Slice 4.7: 3x per-wave HP growth slope for Waves 2–5 (0.14 -> 0.42/wave; Wave 1 stays 1.0x). */
+export const EARLY_WAVE_HP_GROWTH_PER_WAVE = 0.42;
+/** Slice 4.7: 3x per-wave HP deltas above 1.0 for Waves 6–9 ([1.65, 1.88, 2.12, 2.40] -> [2.95, 3.64, 4.36, 5.20]). */
+export const SECOND_HALF_HP_CURVE: readonly number[] = [2.95, 3.64, 4.36, 5.2];
+export const SECOND_HALF_DMG_CURVE: readonly number[] = [1.35, 1.46, 1.58, 1.72];
+/** Controlled Endless per-wave HP slope anchored cleanly to Wave 9/10 scaled HP (finite through Wave 20+). */
+export const ENDLESS_WAVE_HP_GROWTH_PER_WAVE = 0.36;
+export const ENDLESS_BOSS_HP_GROWTH_PER_WAVE = 0.36;
 export const ENDLESS_WAVE_EXPONENTIAL_BASE = 1.12;
 export const ENDLESS_BOSS_EXPONENTIAL_BASE = 1.21;
 
@@ -198,22 +206,21 @@ function cloneEnemyDef(enemy: EnemyDefinition, hpScale: number, dmgScale: number
           move: { ...enemy.approachShot.move },
         }
       : undefined,
+    phase1Cycle: enemy.phase1Cycle ? [...enemy.phase1Cycle] : undefined,
+    phase2Cycle: enemy.phase2Cycle ? [...enemy.phase2Cycle] : undefined,
     moves: enemy.moves.map((m) => ({ ...m })),
   };
 }
 
-const SECOND_HALF_HP_CURVE: readonly number[] = [1.65, 1.88, 2.12, 2.4];
-const SECOND_HALF_DMG_CURVE: readonly number[] = [1.35, 1.46, 1.58, 1.72];
-
 /**
  * Builds the enemy roster for a given Biome, Wave (1..10 or Endless 11+), and Ascension Level (0..N).
- * - Wave 1 of Twilight Road keeps the exact starter trio for benchmark parity.
- * - Waves 1–4: opening skirmish through each Biome's signature roster.
- * - Wave 5: reinforced Mid-Boss Champion (`isMidBoss: true`, `isArmored: true`).
- * - Waves 6–9: escalated biome waves introducing full combo/Counter-Stance packs.
- * - Wave 10: Biome's signature Road Boss.
- * - Wave 11+ (Endless Road): smooth exponential scaling (`1.12^(wave - 10)` standard,
- *   `1.24^(wave - 10)` bosses), rotating all 10 standard foes and 5 Road Bosses every 5 waves (15, 20, 25...).
+ * - Wave 1 of Twilight Road keeps the exact starter trio at 1.0x HP for benchmark parity.
+ * - Waves 2–4: 3x per-wave HP slope (`1 + (wave - 1) * 0.42`).
+ * - Wave 5: reinforced Mid-Boss Champion (`isMidBoss: true`, `isArmored: true`, `scripted_cycle`).
+ * - Waves 6–9: escalated biome waves using `SECOND_HALF_HP_CURVE` (`[2.95, 3.64, 4.36, 5.20]`).
+ * - Wave 10: Biome's signature Road Boss (3x base HP, 5x base ATK).
+ * - Wave 11+ (Endless Road): controlled linear HP ramp (`1 + 0.36 * (wave - 10)`) anchored smoothly
+ *   to Wave 9/10's scaled HP so stats stay strictly finite through Wave 20+.
  */
 export function getBiomeWaveEnemies(
   biomeId: BiomeId,
@@ -227,12 +234,20 @@ export function getBiomeWaveEnemies(
   const ascHpScale = 1 + safeAscension * 0.15;
   const ascDmgScale = 1 + safeAscension * 0.1;
 
-  // Wave 5: Mid-Boss Champion (reinforced signature elite with Armored Poise & Champion badge)
+  // Wave 5: Mid-Boss Champion (reinforced signature elite with Armored Poise & scripted cycle)
   if (safeWave === MID_BOSS_WAVE) {
     const baseChampion = ENEMIES_BY_ID[biome.midBossEnemyId] ?? ENEMIES_BY_ID.iron_brute;
-    const wave5HpScale = 1.56 * MID_BOSS_HP_MULTIPLIER * biome.hpMultiplier * ascHpScale;
+    const wave5BaseHpScale = 1 + (MID_BOSS_WAVE - 1) * EARLY_WAVE_HP_GROWTH_PER_WAVE;
+    const wave5HpScale = wave5BaseHpScale * MID_BOSS_HP_MULTIPLIER * biome.hpMultiplier * ascHpScale;
     const wave5DmgScale = 1.32 * MID_BOSS_DAMAGE_MULTIPLIER * biome.damageMultiplier * ascDmgScale;
     const champion = cloneEnemyDef(baseChampion, wave5HpScale, wave5DmgScale);
+    const primaryIds = champion.moves
+      .filter((m) => !m.isComboFollowUpOnly && !m.enragedOnly)
+      .map((m) => m.id);
+    const orderedCycle =
+      champion.openerMoveId && primaryIds.includes(champion.openerMoveId)
+        ? [champion.openerMoveId, ...primaryIds.filter((id) => id !== champion.openerMoveId)]
+        : primaryIds;
     return [
       {
         ...champion,
@@ -240,6 +255,8 @@ export function getBiomeWaveEnemies(
         isArmored: true,
         isMidBoss: true,
         isBoss: false,
+        patternMode: 'scripted_cycle',
+        phase1Cycle: orderedCycle,
       },
     ];
   }
@@ -250,18 +267,19 @@ export function getBiomeWaveEnemies(
     return [cloneEnemyDef(boss, ascHpScale, ascDmgScale)];
   }
 
-  // Endless Road (Wave 11+): Exponential scaling & rotating Road Boss every 5 waves (15, 20, 25...)
+  // Endless Road (Wave 11+): Controlled finite HP ramp anchored to Wave 9/10 scaled HP + rotating Boss every 5 waves
   if (safeWave > biome.wavesPerRun) {
     const endlessWavesPast = safeWave - biome.wavesPerRun;
-    const endlessExp = Math.pow(ENDLESS_WAVE_EXPONENTIAL_BASE, endlessWavesPast);
+    const endlessDmgExp = Math.pow(ENDLESS_WAVE_EXPONENTIAL_BASE, endlessWavesPast);
 
     if (safeWave % 5 === 0) {
-      const bossExp = Math.pow(ENDLESS_BOSS_EXPONENTIAL_BASE, endlessWavesPast);
+      const bossHpMult = 1 + endlessWavesPast * ENDLESS_BOSS_HP_GROWTH_PER_WAVE;
       const bossRotationIndex = (Math.floor(endlessWavesPast / 5) - 1) % BOSS_ENEMIES.length;
       const boss = BOSS_ENEMIES[bossRotationIndex] ?? ENEMIES_BY_ID.iron_warlord;
-      return [cloneEnemyDef(boss, bossExp * ascHpScale, endlessExp * ascDmgScale)];
+      return [cloneEnemyDef(boss, bossHpMult * ascHpScale, endlessDmgExp * ascDmgScale)];
     }
 
+    const endlessHpMult = 1 + endlessWavesPast * ENDLESS_WAVE_HP_GROWTH_PER_WAVE;
     const allStandard: readonly EnemyDefinition[] = [...STARTER_ENEMIES, ...ADVANCED_ENEMIES];
     const rotated = allStandard.map((_, idx) => allStandard[(idx + safeWave) % allStandard.length]);
     const wave9BaseHp = SECOND_HALF_HP_CURVE[3] * biome.hpMultiplier;
@@ -270,8 +288,8 @@ export function getBiomeWaveEnemies(
     return rotated.map((enemy) =>
       cloneEnemyDef(
         enemy,
-        wave9BaseHp * endlessExp * ascHpScale,
-        wave9BaseDmg * endlessExp * ascDmgScale,
+        wave9BaseHp * endlessHpMult * ascHpScale,
+        wave9BaseDmg * endlessDmgExp * ascDmgScale,
       ),
     );
   }
@@ -290,7 +308,7 @@ export function getBiomeWaveEnemies(
     return rotatedDefs.map((enemy) => cloneEnemyDef(enemy, waveHpScale, waveDmgScale));
   }
 
-  // Waves 1–4: Wave 1 Twilight Road keeps exact starter trio; Waves 2–4 & deeper biomes use biome roster
+  // Waves 1–4: Wave 1 Twilight Road keeps exact starter trio at 1.0x HP; Waves 2–4 scale by 0.42/wave (3x slope)
   const baseDefs: readonly EnemyDefinition[] =
     biomeId === 'twilight_road' && safeWave === 1
       ? STARTER_ENEMIES
@@ -298,7 +316,8 @@ export function getBiomeWaveEnemies(
           .map((id) => ENEMIES_BY_ID[id])
           .filter((def): def is EnemyDefinition => Boolean(def));
 
-  const waveHpScale = (1 + (safeWave - 1) * 0.14) * biome.hpMultiplier * ascHpScale;
+  const waveHpScale =
+    (1 + (safeWave - 1) * EARLY_WAVE_HP_GROWTH_PER_WAVE) * biome.hpMultiplier * ascHpScale;
   const waveDmgScale = (1 + (safeWave - 1) * 0.08) * biome.damageMultiplier * ascDmgScale;
 
   return baseDefs.map((enemy) => cloneEnemyDef(enemy, waveHpScale, waveDmgScale));

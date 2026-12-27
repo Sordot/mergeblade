@@ -31,7 +31,7 @@ const SET_BONUS_REFERENCE = [
     members: 'Armor, Bastion Idol, Titan Core',
     effect: '+10% Max HP',
   },
-  { name: '2× Vanguard', members: 'Any 2+ Weapons', effect: '+8% Weapon ATK' },
+  { name: '2× Vanguard', members: 'Any 2+ Weapons', effect: '+7.2% Weapon ATK' },
 ] as const;
 
 function ShapeMiniGrid({ item }: { item: ItemDefinition }) {
@@ -288,6 +288,27 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
 
                     {isSeen && (
                       <div className="codex-move-list">
+                        {enemy.approachShot && (
+                          <div className="codex-move-row">
+                            <span className="codex-move-name">
+                              {enemy.approachShot.move.name}
+                            </span>
+                            <div className="codex-move-tags">
+                              <span
+                                className={`codex-move-pill codex-move-pill--${enemy.approachShot.move.defenseType}`}
+                              >
+                                {enemy.approachShot.move.defenseType === 'block_only'
+                                  ? '■ BLOCK ONLY'
+                                  : '▲ DODGE ONLY'}
+                              </span>
+                              <span className="codex-move-meta">
+                                {enemy.approachShot.move.telegraphSec.toFixed(2)}s •{' '}
+                                {enemy.approachShot.move.damageMultiplier}×
+                              </span>
+                              <span className="codex-tag codex-tag--mode">RANGED</span>
+                            </div>
+                          </div>
+                        )}
                         {enemy.moves.map((move) => (
                           <div key={move.id} className="codex-move-row">
                             <span className="codex-move-name">{move.name}</span>
@@ -300,6 +321,12 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
                               <span className="codex-move-meta">
                                 {move.telegraphSec.toFixed(2)}s • {move.damageMultiplier}×
                               </span>
+                              {move.followUpMoveId && (
+                                <span className="codex-tag codex-tag--mode">COMBO</span>
+                              )}
+                              {move.counterStanceSec && (
+                                <span className="codex-tag codex-tag--armor">COUNTER</span>
+                              )}
                               {move.feintPauseSec && (
                                 <span className="codex-tag codex-tag--feint">FEINT</span>
                               )}

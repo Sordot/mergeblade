@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
-import { calculateCompanionEffectivePower } from '../engine';
+import { calculateCompanionEffectivePower, calculateDefendCompanionShield } from '../engine';
 import { useGameStore, type CompanionFuseFlash } from '../store/gameStore';
 
 const ROLE_LABELS = {
@@ -59,6 +59,12 @@ export function CompanionBar() {
         ) : (
           roster.map(({ companion }, idx) => {
             const effectivePower = calculateCompanionEffectivePower(companion);
+            const displayStatLabel =
+              companion.type === 'defend'
+                ? `SHD ${calculateDefendCompanionShield(companion)}`
+                : companion.type === 'heal'
+                  ? `HEAL ${effectivePower}`
+                  : `PWR ${effectivePower}`;
             const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
             const readinessPct = Number(pctStr);
             const justTriggered = pulseStr === '1';
@@ -75,7 +81,7 @@ export function CompanionBar() {
                 ]
                   .filter(Boolean)
                   .join(' ')}
-                title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${effectivePower} power / ${companion.cooldownSec}s)`}
+                title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${displayStatLabel} / ${companion.cooldownSec}s)`}
               >
                 {justFused && activeFuse && (
                   <span className="companion-fuse-float" aria-live="polite">
@@ -105,7 +111,7 @@ export function CompanionBar() {
                     </span>
                   </div>
                   <span className="companion-stats">
-                    Lv.{companion.level} • PWR {effectivePower}
+                    Lv.{companion.level} • {displayStatLabel}
                   </span>
                   <div className="companion-cd-track" aria-hidden="true">
                     <div

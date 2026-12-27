@@ -46,9 +46,9 @@ src/
 │       ├── roadRenderer.ts    # Biome skies, moon/mountains, 0.35x parallax silhouettes, perspective road & 5-biome roadside props
 │       ├── particles.ts       # Fixed-pool biome weather, KO/impact bursts, and enemy status micro-particles
 │       ├── enemyRenderer.ts   # 12-frame 7-tag state-driven sprite playback (idle/approach/3-stage telegraph/160ms hitstop-synced strike/stagger/hit/death), 3-layer grounded contact shadows, hit-flash, auras, delayed gold HP ghost bar, status pills
-│       ├── telegraphRenderer.ts # BLOCK ONLY / DODGE ONLY emblems, shrinking rings, feint shudder, COMBO 1/2, INCOMING SHOT, high-contrast markers
+│       ├── telegraphRenderer.ts # Quick-time sweet-spot target band, WINDOW OPEN lock ring + directional ticks, geometric Shield Crest vs Jagged Chevron emblems, FEINT — HOLD!, COMBO pip dots, high-contrast 4px obsidian backing
 │       ├── weaponRenderer.ts  # Foreground weapon viewmodel rig (portrait clearance), tapered slash trails, guard/dodge motion
-│       └── floatingText.ts    # 3-zone spatial text manager, 180ms tick coalescing, 5-number cap, 24px separation, single-slot Verdict Banner & Wave Outro banner
+│       └── floatingText.ts    # 3-zone spatial text manager, hard 2px obsidian drop shadows, elastic pop-in physics, ballistic arcs, 180ms tick coalescing, chamfered obsidian Verdict Pills & Wave Outro banner
 └── ui/          # React 19 views + modular Obsidian & Gold design system (`src/ui/styles/{tokens,primitives,title,combat,backpack,modals}.css`)
                  # TitleScreen (+ ambient TitleBackdropCanvas + WorldMap), lazy-split modals/overlays (CodexModal, CampModal, SettingsModal, RunSummaryModal, ChestRevealOverlay, CompanionBoxOverlay, SandboxToolbar),
                  # CombatViewport/CombatHUD (+ gold HP ghost bars, defenseStreak badge, radial conic sweeps), CompanionBar (+ fusion celebration),
@@ -75,7 +75,7 @@ scripts/
 `tickCombat(state, dt, rng)` clamps `dt <= 0.1s` and orchestrates five focused pure phase helpers:
 1. `advancePlayerTimers` — cooldowns, swing commitment, guard crush stagger, punish timer, defend hold age, and unified hold-to-attack.
 2. `advanceCompanions` — ticks active companions; `attack` pets hold ready and only fire when `activeEnemy.distance <= 0.15`.
-3. `advanceEnemy` — ticks elemental status DoTs/decays, Boss Enrage Guard countdown, `approachDurationSec` traversal (`1.0 -> 0.0`), `firstIdleSec` arrival danger, deterministic weighted move selection (opener guarantee, anti-streak guard, Chill modifiers, Boss Phase 2 `enragedOnly` moves), exact `feintPauseSec` freezing, and recovery/stagger.
+3. `advanceEnemy` — ticks elemental status DoTs/decays, Boss Enrage Guard countdown, `approachDurationSec` traversal (`1.0 -> 0.0`), `firstIdleSec` arrival danger, deterministic multi-attack pattern cycling (`'deck'` shuffle-bag with full-kit traversal & seam anti-repeat guard for all 10 standard foes; `'scripted_cycle'` authored Phase 1 → Phase 2 rotations for all 5 Road Bosses & Wave 5 Mid-Boss Champions), exact `feintPauseSec` freezing, and recovery/stagger.
 4. `resolveEnemyStrike` — exact sub-frame strike impact timing (`impactHoldAgeSec = defendHoldElapsedBeforeTick + subFrameOffsetSec`), Bleed post-strike proc, and active Defend/Heal companion Parry/Dodge synergies.
 5. `advanceWaveFlow` — `0.25s` inter-spawn gap, `25s` wave timer, `23s` spawn cutoff, Finish-the-Fight overtime, Boss no-cutoff rule, and `1.2s` `wave_outro -> wave_clear | run_victory`.
 
@@ -91,13 +91,15 @@ scripts/
 | `dodge_only` — Tight Dodge | `<= 0.20s + bonus` (cap `0.25s`) | `100%` evasion (`<= 0.10s` Perfect Dodge accelerates Heal companion cooldown by `0.75s` and sets `0s` cd), clears `defendHeld`. |
 | `dodge_only` — Guard Crush | `> dodge window` | Holding Guard early shatters stance: **`1.25×` enemy damage** (bypassing block mitigation), `defendHeld = false`, `0.35s` stagger lockout (`guard_crushed`). |
 | Armor Poise (`isArmored`) | `0.6x` normal ATK | Shieldbearers, Mid-Boss Champions & Armored Bosses take 40% less basic attack damage until cracked by Perfect Parry, Special, Ultimate, or **2 Warhammer hits** (`armor_cracked`). |
-| Shield Cap | `50%` Max HP | Caps `player.shield` across Ultimates and Defend companions to prevent infinite turtle-shield farming. |
-| Wave 5 Mid-Boss Champion | No timer cutoff | Spawns a reinforced armored biome Champion (`isMidBoss: true`, `7.5%` single-hit cap) halfway through every 10-wave biome. Clearing triggers `wave_clear` with guaranteed **Rare+** loot + **Companion Box** milestone. |
-| Wave 10 Road Boss Durability | No timer cutoff | 5 Biome Road Bosses (`Iron Warlord` 24,500 HP, `Mire Hydra` 23,000 HP, `Cinder Behemoth` 25,500 HP, `Glacier Sovereign` 25,500 HP Armored, `Obsidian Warden` 30,500 HP Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` 50% Enrage Guard roar, refreshed Armored Poise, `0.88x` telegraph speed, signature move). Clearing Wave 10 awards `run_victory` + 1 Ascension Key and unlocks Endless Road (Wave 11+). |
-| 2-Hit Combo Chains | `followUpDelaySec` `0.40–0.44s` | Chained moves skip idle into `COMBO 2/2`. Defending both hits grants **Combo Mastery** (`+15` Special, `+10` Ultimate, `+0.5s` Punish Window, `combo_defended`). Special/Ultimate stagger cancels pending follow-ups. |
+| Shield Economy & Cap (`Slice 4.7`) | `÷ 5` (`0.20×`, min `1`), Cap `50%` Max HP | Global `scaleShieldGain(raw)` cuts Defend companion shields (interval/telegraph/Parry bonus) by `5×` (`min 1`); Ultimate shield reduced `25% -> 5%` Max HP (`ULTIMATE_SHIELD_HP_RATIO = 0.05`). |
+| Multi-Attack Pattern Cycling (`Slice 4.6`) | `deck` (std) / `scripted_cycle` (Boss/Champ) | All 10 standard foes have `>= 3` primary moves cycled through a seeded shuffle-bag (full-kit traversal before refill, zero seam repeats). All 5 Road Bosses have `5` moves on authored `phase1Cycle` → `phase2Cycle` (`<= 50% HP`) rotations; Wave 5 Champions run authored `scripted_cycle`. |
+| Wave 5 Mid-Boss Champion | No timer cutoff | Spawns a reinforced armored biome Champion (`isMidBoss: true`, `7.5%` single-hit cap, `2.68 × 10.8` base HP scale) halfway through every 10-wave biome. Clearing triggers `wave_clear` with guaranteed **Rare+** loot + **Companion Box** milestone. |
+| Wave 10 Road Boss Durability (`Slice 4.7`) | `3×` Boss HP & `5×` Boss ATK | 5 Biome Road Bosses (`Iron Warlord` 73,500 HP / 220 ATK, `Mire Hydra` 69,000 HP / 240 ATK, `Cinder Behemoth` 76,500 HP / 280 ATK, `Glacier Sovereign` 76,500 HP / 300 ATK Armored, `Obsidian Warden` 91,500 HP / 340 ATK Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` Enrage Guard, refreshed Armored Poise, `0.88x` telegraph speed, Phase 2 scripted rotation). Clearing Wave 10 awards `run_victory` + 1 Ascension Key and unlocks Endless Road (Wave 11+). |
+| Per-Wave Enemy HP Scaling (`Slice 4.7`) | `3×` per-wave HP slope | Wave 1 remains `1.0x` base; Waves 2–4 scale `+0.42/wave` (up from `+0.14`); Waves 6–9 scale `[2.95, 3.64, 4.36, 5.20]` (3× deltas above `1.0`); standalone `getWaveEnemyDefinitions` scales `+0.54/wave`. |
+| 2-Hit Combo Chains | `followUpDelaySec` `0.36–0.44s` | Chained moves skip idle into `COMBO 2/2`. Defending both hits grants **Combo Mastery** (`+15` Special, `+10` Ultimate, `+0.5s` Punish Window, `combo_defended`). Special/Ultimate stagger cancels pending follow-ups. |
 | Mid-Approach Ranged Shots | `triggerDistance: 0.55` | Enemies with `approachShot` (e.g., *Bone Slinger*) pause mid-road to fire a telegraphed `INCOMING SHOT` before closing to melee. |
-| Counter-Stance | `counterStanceSec: 1.0–1.1s` | Basic Attacks into an active Counter-Stance (*Magma Sentinel*, *Glacier Sovereign*) deal `25%` damage, reflect `35%` enemy base ATK (`counter_reflected`), and reset `defenseStreak = 0`. Special/Ultimate shatters Counter-Stance (`counter_shattered`) + `0.5s` stagger. |
-| Endless Road Mode | Wave `11+` | Scales standard foes by `1.12^(wave - 10)` and Bosses every 5 waves (`15`, `20`, `25`...) by `1.21^(wave - 10)`. Endless Bosses (`Wave 15+`) gain stacking Enrage Haste (strictly floored at `>= 0.78x` telegraph duration), shorter recovery gaps, and dual Armored Poise refreshes at `66%` and `33%` HP. |
+| Counter-Stance | `counterStanceSec: 0.9–1.1s` | Basic Attacks into an active Counter-Stance (*Shieldbearer*, *Magma Sentinel*, *Cinder Behemoth*, *Glacier Sovereign*, *Obsidian Warden*) deal `25%` damage, reflect `35%` enemy base ATK (`counter_reflected`), and reset `defenseStreak = 0`. Special/Ultimate shatters Counter-Stance (`counter_shattered`) + `0.5s` stagger. |
+| Endless Road Mode | Wave `11+` | Controlled linear HP growth (`1 + 0.36 * (wave - 10)`) anchored cleanly to Wave 9/10 scaled HP (strictly finite through Wave 20+) with `1.12^(wave - 10)` ATK escalation. Endless Bosses (`Wave 15, 20, 25...`) gain stacking Enrage Haste (`>= 0.78x` floor), shorter recovery gaps, and dual Armored Poise refreshes at `66%` and `33%` HP. |
 
 ### Elemental Status Effects (`src/engine/combat.ts`)
 - **Burn (`flame_relic` / `burnChance`):** Stacks up to `5`, ticks every `0.50s` (`0.40s` with `2× Flame`), decays after `3.5s`.
@@ -111,22 +113,22 @@ scripts/
 
 ### Polyomino Synergies, Weapon Tempo & 2-Piece Set Bonuses (`src/engine/loadout.ts`)
 - **Polyomino Shapes (`src/engine/shapes.ts`):** `1x1`, `1x2`, `1x3` (heavy two-handed weapons), `L`, `T`, `hook`, `Z` (`chrono_prism`), and `2x2` (`titan_core`).
-- **Weapon Tempo, Weight & Specialties (`src/data/items.ts`):**
-  - **Rogue Dagger (`1x2`):** `0.42s` swing / `0.15s` commit / `16` base ATK / `0s` stagger — nimble deliberate strikes for weaving hits & status procs.
-  - **Iron Sword / Knight Broadsword (`1x2`):** `0.56s` swing / `0.20s` commit / `21–22` base ATK / `0s` stagger — balanced baseline (Unarmed also uses `0.56s` / `0.20s`).
-  - **Woodcutter Axe / War Cleaver (`1x2`):** `0.68s` swing / `0.24s` commit / `27–28` base ATK / `+0.10s` stagger.
-  - **Iron Warhammer (`1x2`):** `0.80s` swing / `0.28s` commit / `34` base ATK / `+0.18s` stagger; shatters Armored Poise in 2 hits without needing a Parry.
-  - **Runic Staff (`1x3`):** `0.85s` swing / `0.29s` commit / `35` base ATK / `+0.20s` stagger; **`1.30x` Special/Ult charge gain** and `+5%` elemental trigger chance per adjacent elemental Relic.
-  - **Obsidian Greatsword (`1x3`):** `0.92s` swing / `0.32s` commit / `41` base ATK / `+0.25s` stagger — massive single-hit Punish cleave.
+- **Weapon Tempo, Weight & Specialties (`src/data/items.ts`, Slice 4.7 `-10%` item damage):**
+  - **Rogue Dagger (`1x2`):** `0.42s` swing / `0.15s` commit / `14` base ATK / `0s` stagger — nimble deliberate strikes for weaving hits & status procs.
+  - **Iron Sword / Knight Broadsword (`1x2`):** `0.56s` swing / `0.20s` commit / `19–20` base ATK / `0s` stagger — balanced baseline (Unarmed also uses `0.56s` / `0.20s`).
+  - **Woodcutter Axe / War Cleaver (`1x2`):** `0.68s` swing / `0.24s` commit / `24–25` base ATK / `+0.10s` stagger.
+  - **Iron Warhammer (`1x2`):** `0.80s` swing / `0.28s` commit / `31` base ATK / `+0.18s` stagger; shatters Armored Poise in 2 hits without needing a Parry.
+  - **Runic Staff (`1x3`):** `0.85s` swing / `0.29s` commit / `32` base ATK / `+0.20s` stagger; **`1.30x` Special/Ult charge gain** and `+5%` elemental trigger chance per adjacent elemental Relic.
+  - **Obsidian Greatsword (`1x3`):** `0.92s` swing / `0.32s` commit / `37` base ATK / `+0.25s` stagger — massive single-hit Punish cleave.
   - **Duelist Buckler (`1x2`):** `+60ms` Parry window (capped at `150ms`) + `+15%` Punish damage.
 - **Orthogonal Adjacency Synergies** (capped at `+80%` Weapon DMG / `+75%` Armor & HP):
-  - `flame_relic` (`1x1`): `+10%` weapon DMG adj. Weapon (diminishing returns past 2 copies).
+  - `flame_relic` (`1x1`): `+9%` weapon DMG adj. Weapon (diminishing returns past 2 copies).
   - `frost_relic` (`L`): `+0.15x` Punish DMG per adj. Weapon/Armor.
   - `bastion_relic` (`L`): `+15%` Armor & Max HP per adj. Armor.
   - `storm_relic` (`T`): `+6%` Crit Chance per adj. Weapon.
-  - `blood_relic` (`hook`) & `titan_core` (`2x2`): `+12%` Weapon DMG per adj. Weapon, `+15%` Armor & HP per adj. Armor.
+  - `blood_relic` (`hook`) & `titan_core` (`2x2`): `+10.8%` Weapon DMG per adj. Weapon, `+15%` Armor & HP per adj. Armor.
   - `chrono_prism` (`Z`): `+0.15x` Punish & `+4%` Crit per adj. Weapon/Armor.
-- **2-Piece Archetype Set Bonuses:** `2× Flame` (20% faster Burn), `2× Frost` (`+0.15x` Punish), `2× Storm` (`+8%` Crit & `+10%` Shock), `2× Blood` (`+3` Bleed DMG & `+6%` Crit), `2× Bastion` (`+10%` Max HP), `2× Vanguard` (`+8%` Weapon ATK).
+- **2-Piece Archetype Set Bonuses:** `2× Flame` (20% faster Burn), `2× Frost` (`+0.15x` Punish), `2× Storm` (`+8%` Crit & `+10%` Shock), `2× Blood` (`+3` Bleed DMG & `+6%` Crit), `2× Bastion` (`+10%` Max HP), `2× Vanguard` (`+7.2%` Weapon ATK).
 
 ### Seeded Daily Road (`src/engine/daily.ts`)
 - Deterministic Mulberry32 PRNG (`createSeededRng`) keyed by `YYYY-MM-DD` selects Biome, Ascension (`0–2`), and 1 of 4 mutators (*Glass Cannon*, *Elemental Surge*, *Relic Surge*, *Iron Tempo*).

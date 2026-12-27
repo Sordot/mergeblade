@@ -120,11 +120,12 @@ const ELEMENTAL_RELIC_ARCHETYPES = new Set([
 export const FIRST_OFFHAND_WEAPON_WEIGHT = 0.25;
 export const EXTRA_OFFHAND_WEAPON_WEIGHT = 0.1;
 
-export const FLAME_RELIC_WEAPON_DMG_RATIO = 0.1;
+export const FLAME_RELIC_WEAPON_DMG_RATIO = 0.09;
 export const FROST_RELIC_PUNISH_PER_NEIGHBOR = 0.15;
 export const STORM_RELIC_CRIT_PER_WEAPON = 0.06;
 export const ARMOR_SYNERGY_BONUS_RATIO = 0.15;
-export const BLOOD_RELIC_WEAPON_DMG_RATIO = 0.12;
+export const BLOOD_RELIC_WEAPON_DMG_RATIO = 0.108;
+export const VANGUARD_SET_WEAPON_DMG_RATIO = 0.072;
 export const MAX_SYNERGY_WEAPON_DMG_PCT = 0.8;
 export const MAX_SYNERGY_ARMOR_HP_PCT = 0.75;
 
@@ -502,7 +503,7 @@ export function computePlayerLoadout(
       switch (item.archetype) {
         case 'flame_relic': {
           let anyWeapon = false;
-          const pctLabel = Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * efficiency * 100);
+          const pctLabel = Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * efficiency * 1000) / 10;
           for (let j = 0; j < itemCount; j++) {
             if (!adj[rowOff + j]) continue;
             const neighbor = items[j];
@@ -578,7 +579,7 @@ export function computePlayerLoadout(
               activeSynergies.push({
                 sourceId: item.instanceId,
                 targetId: neighbor.instanceId,
-                label: '+12% Weapon DMG',
+                label: '+10.8% Weapon DMG',
               });
             } else if (neighbor.category === 'armor') {
               synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
@@ -618,7 +619,7 @@ export function computePlayerLoadout(
               activeSynergies.push({
                 sourceId: item.instanceId,
                 targetId: neighbor.instanceId,
-                label: '+12% Weapon DMG',
+                label: '+10.8% Weapon DMG',
               });
             } else if (neighbor.category === 'armor') {
               synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
@@ -737,13 +738,13 @@ export function computePlayerLoadout(
   }
 
   if (vanguardCount >= 2) {
-    synergyWeaponDamagePct += 0.08;
+    synergyWeaponDamagePct += VANGUARD_SET_WEAPON_DMG_RATIO;
     activeSetBonuses.push({
       id: 'set_vanguard_2',
       name: '2× Vanguard',
       family: 'vanguard',
       count: vanguardCount,
-      description: '+8% Weapon ATK',
+      description: '+7.2% Weapon ATK',
     });
   }
 
@@ -854,7 +855,7 @@ function getSynergyLabelBetween(
     switch (source.archetype) {
       case 'flame_relic':
         return target.category === 'weapon'
-          ? `+${Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * flameEfficiency * 100)}% Weapon DMG`
+          ? `+${Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * flameEfficiency * 1000) / 10}% Weapon DMG`
           : null;
       case 'frost_relic':
         return target.category === 'weapon' || target.category === 'armor'
@@ -866,7 +867,7 @@ function getSynergyLabelBetween(
         return target.category === 'armor' ? '+15% Armor & HP' : null;
       case 'blood_relic':
       case 'titan_core':
-        if (target.category === 'weapon') return '+12% Weapon DMG';
+        if (target.category === 'weapon') return '+10.8% Weapon DMG';
         if (target.category === 'armor') return '+15% Armor & HP';
         return null;
       case 'chrono_prism':
@@ -1268,7 +1269,7 @@ export function getItemSynergyInfo(
       case 'flame_relic':
         ruleBadge = '⚡ Adj. Weapon';
         ruleDescription =
-          'Place next to a Weapon for +10% Weapon DMG (diminishes past 2 copies). Applies Burn.';
+          'Place next to a Weapon for +9% Weapon DMG (diminishes past 2 copies). Applies Burn.';
         break;
       case 'frost_relic':
         ruleBadge = '⚡ Adj. Weapon/Armor';
@@ -1288,7 +1289,7 @@ export function getItemSynergyInfo(
       case 'blood_relic':
         ruleBadge = '⚡ Adj. Weapon/Armor';
         ruleDescription =
-          'Adjacent Weapons grant +12% DMG; adjacent Armor grants +15% Armor & HP. Crits apply Bleed.';
+          'Adjacent Weapons grant +10.8% DMG; adjacent Armor grants +15% Armor & HP. Crits apply Bleed.';
         break;
       case 'chrono_prism':
         ruleBadge = '⚡ Adj. Weapon/Armor';
@@ -1298,7 +1299,7 @@ export function getItemSynergyInfo(
       case 'titan_core':
         ruleBadge = '⚡ Adj. Weapon/Armor';
         ruleDescription =
-          'Adjacent Weapons grant +12% DMG; adjacent Armor grants +15% Armor & HP. Counts for 2× Bastion.';
+          'Adjacent Weapons grant +10.8% DMG; adjacent Armor grants +15% Armor & HP. Counts for 2× Bastion.';
         break;
     }
   } else if (item.category === 'weapon') {

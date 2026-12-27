@@ -385,6 +385,8 @@ export interface BiomeDefinition {
 
 export type EnemyPhase = 'approaching' | 'idle' | 'telegraph' | 'recover' | 'staggered';
 
+export type EnemyPatternMode = 'deck' | 'scripted_cycle';
+
 export interface EnemyMove {
   id: string;
   name: string;
@@ -442,6 +444,12 @@ export interface EnemyDefinition {
   isMidBoss?: boolean;
   /** Marks a Wave 10 Road Boss or Endless Wave 15+ Boss (no wave timer cutoff; Wave 10 triggers `run_victory`). */
   isBoss?: boolean;
+  /** Pattern cycling strategy: `'deck'` (shuffled bag, default for standard enemies) or `'scripted_cycle'` (authored rotation for Bosses/Mid-Bosses). */
+  patternMode?: EnemyPatternMode;
+  /** Authored Phase 1 move ID sequence for `'scripted_cycle'` enemies and bosses. */
+  phase1Cycle?: readonly string[];
+  /** Authored Phase 2 (Enraged <= 50% HP) move ID sequence for `'scripted_cycle'` bosses. */
+  phase2Cycle?: readonly string[];
   /** Structured weighted moveset for this enemy. */
   moves: readonly EnemyMove[];
 }
@@ -487,6 +495,18 @@ export interface ActiveEnemy {
   cycleWeaponStaggerAppliedSec: number;
   /** True once a non-boss enemy received its single heavy Punish-window pushback this cycle. */
   cyclePunishPushbackDone: boolean;
+  /** Active pattern cycling mode (`'deck'` or `'scripted_cycle'`). */
+  patternMode: EnemyPatternMode;
+  /** Authored Phase 1 move cycle sequence (when using `'scripted_cycle'`). */
+  phase1Cycle?: readonly string[];
+  /** Authored Phase 2 (Enraged) move cycle sequence (when using `'scripted_cycle'`). */
+  phase2Cycle?: readonly string[];
+  /** Deterministic shuffle-bag queue of remaining move IDs for `'deck'` mode. */
+  moveCycleQueue: string[];
+  /** Current step cursor inside `phase1Cycle` / `phase2Cycle` for `'scripted_cycle'` mode. */
+  moveCycleIndex: number;
+  /** True once `'scripted_cycle'` has pivoted onto `phase2Cycle` after Enrage. */
+  phase2CycleActive: boolean;
   moves: readonly EnemyMove[];
   /** Normalized distance along road: `1.0` far horizon -> `0.0` melee engagement. */
   distance: number;
@@ -568,6 +588,7 @@ export type CombatEvent =
       damage: number;
       crit: boolean;
       isPunish?: boolean;
+      shieldGain?: number;
       weaponArchetype: WeaponVisualArchetype;
     }
   | {

@@ -299,19 +299,22 @@ export const FLOATING_TEXT_TUNING = {
   minLaneSeparationYNorm: 24 / VIEWPORT_REF_HEIGHT, // >= 24px vertical separation at 640px ref height
   fadeStartProgress: 0.65,
   fadeTailSpan: 0.35,
-  popInDurationSec: 0.09,
+  popInDurationSec: 0.085,
   verdictYFrac: 0.74,
   verdictPeakProtectSec: 0.18,
   outlineColor: '#08050e',
+  shadowOffsetPx: 2,
   tierFontPx: {
-    major: 21,
-    standard: 16,
-    micro: 12.5,
+    major: 25,
+    crit: 23,
+    standard: 18,
+    micro: 13.5,
   } as Record<FloatingTextTier, number>,
   tierStrokePx: {
-    major: 4.5,
-    standard: 4.0,
-    micro: 3.5,
+    major: 5.5,
+    crit: 5.2,
+    standard: 4.8,
+    micro: 4.5,
   } as Record<FloatingTextTier, number>,
 } as const;
 

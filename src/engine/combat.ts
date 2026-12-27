@@ -1,4 +1,4 @@
-import { tickCompanions, triggerCompanionTelegraph } from './companion';
+import { scaleShieldGain, tickCompanions, triggerCompanionTelegraph } from './companion';
 import {
   WAVES_PER_BIOME,
   type ActiveEnemy,
@@ -9,6 +9,7 @@ import {
   type CompanionSystemState,
   type EnemyDefinition,
   type EnemyMove,
+  type EnemyPatternMode,
   type EnemyStatusState,
   type PlayerCombatRuntime,
   type PlayerCombatStats,
@@ -92,7 +93,7 @@ export const SPECIAL_DAMAGE_MULTIPLIER = 2.2;
 export const ULTIMATE_DAMAGE_MULTIPLIER = 3.8;
 export const SPECIAL_STAGGER_SEC = 0.65;
 export const ULTIMATE_STAGGER_SEC = 1.1;
-export const ULTIMATE_SHIELD_HP_RATIO = 0.25;
+export const ULTIMATE_SHIELD_HP_RATIO = 0.05;
 export const MAX_PLAYER_SHIELD_HP_RATIO = 0.5;
 export const MAX_CHARGE = 100;
 
@@ -197,6 +198,10 @@ function instantiateEnemy(
       ? definition.moves.find((move) => move.id === definition.openerMoveId)
       : undefined) ?? definition.moves[0];
 
+  const resolvedPatternMode: EnemyPatternMode =
+    definition.patternMode ??
+    (definition.phase1Cycle && definition.phase1Cycle.length > 0 ? 'scripted_cycle' : 'deck');
+
   return {
     instanceId: `${definition.id}_${spawnSeq}`,
     definitionId: definition.id,
@@ -232,6 +237,12 @@ function instantiateEnemy(
     counterStanceRemainingSec: 0,
     cycleWeaponStaggerAppliedSec: 0,
     cyclePunishPushbackDone: false,
+    patternMode: resolvedPatternMode,
+    phase1Cycle: definition.phase1Cycle ? [...definition.phase1Cycle] : undefined,
+    phase2Cycle: definition.phase2Cycle ? [...definition.phase2Cycle] : undefined,
+    moveCycleQueue: [],
+    moveCycleIndex: 0,
+    phase2CycleActive: false,
     moves: definition.moves.map(cloneMove),
     distance: inMelee ? 0 : clampedDistance,
     phase: inMelee ? 'idle' : 'approaching',
@@ -256,6 +267,30 @@ function pickNextEnemyDefinition(
   return queue[(spawnSeq - 1) % queue.length];
 }
 
+function shuffleMoveIds(
+  ids: readonly string[],
+  rng: RngFn,
+  avoidFirstId: string | null,
+): string[] {
+  const deck = [...ids];
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(clampUnit(rng()) * (i + 1)));
+    const tmp = deck[i];
+    deck[i] = deck[j];
+    deck[j] = tmp;
+  }
+
+  // Strictly prevent the first move of a newly refilled deck from repeating the last move played
+  if (deck.length > 1 && avoidFirstId !== null && deck[0] === avoidFirstId) {
+    const swapIdx = 1 + Math.min(deck.length - 2, Math.floor(clampUnit(rng()) * (deck.length - 1)));
+    const tmp = deck[0];
+    deck[0] = deck[swapIdx];
+    deck[swapIdx] = tmp;
+  }
+
+  return deck;
+}
+
 function selectNextEnemyMove(enemy: ActiveEnemy, rng: RngFn): EnemyMove {
   const availableMoves = enemy.moves.filter(
     (move) => (!move.enragedOnly || enemy.isEnraged) && !move.isComboFollowUpOnly,
@@ -265,47 +300,78 @@ function selectNextEnemyMove(enemy: ActiveEnemy, rng: RngFn): EnemyMove {
     throw new Error(`ActiveEnemy "${enemy.definitionId}" has no moves configured.`);
   }
 
-  // Guaranteed signature opener on first strike of an engagement
+  // Mode A: Scripted Cycle (Road Bosses & Mid-Boss Champions) — follows authored Phase 1
+  // rotation and shifts immediately onto Phase 2 rotation upon Enrage (<= 50% HP).
+  if (enemy.patternMode === 'scripted_cycle') {
+    if (enemy.isEnraged && !enemy.phase2CycleActive && enemy.phase2Cycle?.length) {
+      enemy.phase2CycleActive = true;
+      enemy.moveCycleIndex = 0;
+    }
+
+    const activeCycle =
+      enemy.phase2CycleActive && enemy.phase2Cycle && enemy.phase2Cycle.length > 0
+        ? enemy.phase2Cycle
+        : enemy.phase1Cycle && enemy.phase1Cycle.length > 0
+          ? enemy.phase1Cycle
+          : moves.map((m) => m.id);
+
+    const cycleLen = activeCycle.length;
+    for (let attempt = 0; attempt < cycleLen; attempt++) {
+      const targetId = activeCycle[(enemy.moveCycleIndex + attempt) % cycleLen];
+      const matched = moves.find((move) => move.id === targetId);
+      if (matched) {
+        enemy.moveCycleIndex = (enemy.moveCycleIndex + attempt + 1) % cycleLen;
+        return matched;
+      }
+    }
+    return moves[0];
+  }
+
+  // Mode B: Deterministic Shuffle-Bag Deck (Standard Enemies) — guarantees the enemy
+  // traverses its entire eligible primary move kit before refilling, with zero seam repeats.
   if (enemy.attackIndex === 0 && enemy.openerMoveId) {
     const opener = moves.find((move) => move.id === enemy.openerMoveId);
     if (opener) {
+      const remainingIds = moves
+        .filter((move) => move.id !== opener.id)
+        .map((move) => move.id);
+      enemy.moveCycleQueue =
+        remainingIds.length > 0 ? shuffleMoveIds(remainingIds, rng, opener.id) : [];
       return opener;
     }
   }
 
-  // Deterministic anti-streak guard: avoid repeating the same move 3 times in a row when alternatives exist
-  const candidates =
-    moves.length > 1 && enemy.lastMoveId !== null && enemy.consecutiveSameMoveCount >= 2
-      ? moves.filter((move) => move.id !== enemy.lastMoveId)
-      : moves;
-
-  const totalWeight = candidates.reduce((sum, move) => sum + Math.max(0, move.weight), 0);
-  if (totalWeight <= 0) {
-    return candidates[0];
-  }
-
-  const roll = clampUnit(rng()) * totalWeight;
-  let cumulative = 0;
-  for (const move of candidates) {
-    cumulative += Math.max(0, move.weight);
-    if (roll < cumulative) {
-      return move;
+  // Pull next valid move from the current shuffled deck
+  while (enemy.moveCycleQueue.length > 0) {
+    const nextId = enemy.moveCycleQueue.shift()!;
+    const matched = moves.find((move) => move.id === nextId);
+    if (matched) {
+      return matched;
     }
   }
 
-  return candidates[candidates.length - 1];
+  // Refill deck with every eligible primary move and forbid repeating `enemy.lastMoveId` at the seam
+  const freshDeck = shuffleMoveIds(
+    moves.map((move) => move.id),
+    rng,
+    enemy.lastMoveId,
+  );
+  const chosenId = freshDeck.shift();
+  enemy.moveCycleQueue = freshDeck;
+  return moves.find((move) => move.id === chosenId) ?? moves[0];
 }
 
 function cloneCombatState(state: CombatState): CombatState {
   // Share immutable descriptors (`loadout`, `enemy.moves`, `enemy.approachShot`,
-  // `enemy.activeMove`, `enemyQueue`, `companions`) by reference; helpers that
-  // update `loadout` or `companions` assign freshly built containers.
+  // `enemy.activeMove`, `enemy.phase1Cycle`, `enemy.phase2Cycle`, `enemyQueue`,
+  // `companions`) by reference; shallow-copy mutable `statuses` and `moveCycleQueue`.
   return {
     ...state,
     player: { ...state.player },
     enemy: state.enemy
       ? {
           ...state.enemy,
+          moveCycleQueue: [...state.enemy.moveCycleQueue],
           statuses: { ...state.enemy.statuses },
         }
       : null,
@@ -849,7 +915,7 @@ function executePrimaryAttackInPlace(
 
 function addPlayerShieldCappedInPlace(player: PlayerCombatRuntime, amount: number): void {
   if (amount <= 0) return;
-  const maxShield = Math.max(10, Math.round(player.maxHp * MAX_PLAYER_SHIELD_HP_RATIO));
+  const maxShield = Math.max(1, Math.round(player.maxHp * MAX_PLAYER_SHIELD_HP_RATIO));
   player.shield = Math.min(maxShield, player.shield + amount);
 }
 
@@ -1100,15 +1166,12 @@ function resolveEnemyStrike(
           punishWindowSec: PUNISH_WINDOW_DURATION_SEC,
         });
 
-        // Defend companion active synergy: bonus shield scaled by level on Perfect Parry
+        // Defend companion active synergy: bonus shield scaled by level on Perfect Parry (÷5 via scaleShieldGain)
         for (const entry of state.companions.companions) {
           if (entry.companion.type !== 'defend') continue;
-          const parryShield = Math.max(
-            1,
-            Math.round(
-              DEFEND_COMPANION_PARRY_SHIELD_BASE * (1 + (entry.companion.level - 1) * 0.35),
-            ),
-          );
+          const rawParryShield =
+            DEFEND_COMPANION_PARRY_SHIELD_BASE * (1 + (entry.companion.level - 1) * 0.35);
+          const parryShield = scaleShieldGain(rawParryShield);
           addPlayerShieldCappedInPlace(state.player, parryShield);
           events.push({
             type: 'companion_action',
@@ -2247,8 +2310,8 @@ export function triggerPlayerUltimate(
     SPECIAL_ATTACK_COMMIT_SEC,
   );
 
-  // Grant protective barrier on Ultimate activation (capped at 50% Max HP to prevent infinite stacking)
-  const shieldGain = Math.max(10, Math.round(next.loadout.maxHp * ULTIMATE_SHIELD_HP_RATIO));
+  // Grant protective barrier on Ultimate activation (Slice 4.7 ÷5 shield scale: 5% Max HP, min 1)
+  const shieldGain = Math.max(1, Math.round(next.loadout.maxHp * ULTIMATE_SHIELD_HP_RATIO));
   addPlayerShieldCappedInPlace(next.player, shieldGain);
 
   const isCrit = rng() < next.loadout.critChance;
@@ -2268,6 +2331,7 @@ export function triggerPlayerUltimate(
     damage,
     crit: isCrit,
     ...(isPunish ? { isPunish: true } : {}),
+    shieldGain,
     weaponArchetype: next.loadout.weaponArchetype,
   });
 

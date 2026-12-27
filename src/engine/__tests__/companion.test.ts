@@ -8,9 +8,11 @@ import {
   addOrFuseCompanion,
   applyCompanionActions,
   calculateCompanionEffectivePower,
+  calculateDefendCompanionShield,
   createCompanionFromTemplate,
   createCompanionSystem,
   rollGachaCompanion,
+  scaleShieldGain,
   tickCompanions,
   triggerCompanionTelegraph,
   type CombatSnapshot,
@@ -104,7 +106,9 @@ describe('Companion Auto-Action System', () => {
       'comp_def_1',
       2,
     );
-    const expectedShield = calculateCompanionEffectivePower(defender);
+    const expectedShield = calculateDefendCompanionShield(defender);
+    expect(expectedShield).toBe(scaleShieldGain(calculateCompanionEffectivePower(defender)));
+    expect(expectedShield).toBe(1);
 
     // 1. Advance 0.5s, then 0.5s with enemy telegraph at t=1.0s before first interval
     let system = createCompanionSystem([defender]);

@@ -157,7 +157,7 @@ export class CombatCanvasRenderer {
               spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 14);
               spawnDamageNumber(
                 this.floatingTextState,
-                event.isPunish ? `PUNISH -${event.damage}!` : `ULT -${event.damage}!`,
+                `⚡ ${event.damage}!`,
                 '#ffe793',
                 'major',
               );
@@ -180,8 +180,8 @@ export class CombatCanvasRenderer {
               );
               spawnDamageNumber(
                 this.floatingTextState,
-                event.isPunish ? `PUNISH -${event.damage}!` : `SPEC -${event.damage}!`,
-                event.isPunish ? '#ffe793' : '#67e8f9',
+                `⚡ ${event.damage}!`,
+                event.isPunish ? '#f5c84c' : '#e9d5ff',
                 'major',
               );
             } else if (event.isPunish) {
@@ -193,8 +193,8 @@ export class CombatCanvasRenderer {
               spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 10);
               spawnDamageNumber(
                 this.floatingTextState,
-                `PUNISH -${event.damage}!`,
-                '#ffe793',
+                `⚡ ${event.damage}!`,
+                '#f5c84c',
                 'major',
               );
             } else if (event.crit) {
@@ -206,9 +206,9 @@ export class CombatCanvasRenderer {
               spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 8);
               spawnDamageNumber(
                 this.floatingTextState,
-                `CRIT -${event.damage}!`,
+                `★ ${event.damage}!`,
                 '#ffe793',
-                'major',
+                'crit',
               );
             } else {
               if (normalHitstopSec > 0) {
@@ -284,13 +284,25 @@ export class CombatCanvasRenderer {
           );
           setVerdictBanner(
             this.floatingTextState,
-            event.perfect ? 'PARRY!' : 'BLOCK',
+            event.perfect ? 'PERFECT PARRY!' : 'BLOCK',
             event.perfect ? '#ffe793' : '#67e8f9',
             event.perfect ? '#f5c84c' : '#38bdf8',
-            event.perfect ? 'rgba(68, 43, 9, 0.92)' : 'rgba(12, 34, 58, 0.92)',
+            event.perfect ? 'rgba(68, 43, 9, 0.72)' : 'rgba(12, 34, 58, 0.72)',
             event.perfect ? 2 : 1,
-            event.perfect ? 0.72 : 0.6,
+            event.perfect ? 0.74 : 0.6,
           );
+          if (!event.perfect && event.damageTaken > 0) {
+            spawnCoalescedFlankTick(
+              this.floatingTextState,
+              'player_hit_right',
+              'player_hp',
+              '-',
+              '',
+              event.damageTaken,
+              '#fb7185',
+              'standard',
+            );
+          }
           break;
         }
 
@@ -316,12 +328,12 @@ export class CombatCanvasRenderer {
           );
           setVerdictBanner(
             this.floatingTextState,
-            'DODGE!',
+            event.perfect ? 'PERFECT DODGE!' : 'DODGE!',
             event.perfect ? '#ffe793' : '#67e8f9',
             event.perfect ? '#f5c84c' : '#38bdf8',
-            'rgba(17, 11, 28, 0.94)',
+            'rgba(17, 11, 28, 0.78)',
             2,
-            0.66,
+            0.68,
           );
           break;
         }
@@ -344,7 +356,7 @@ export class CombatCanvasRenderer {
             'GUARD CRUSH!',
             '#fb7185',
             '#ef4444',
-            'rgba(69, 10, 18, 0.95)',
+            'rgba(69, 10, 18, 0.82)',
             3,
             0.78,
           );
@@ -354,21 +366,22 @@ export class CombatCanvasRenderer {
               'player_hit_right',
               'player_hp',
               '-',
-              ' HP',
+              '',
               event.hpDamage,
               '#fb7185',
               'standard',
             );
-          } else if (event.shieldAbsorbed > 0) {
+          }
+          if (event.shieldAbsorbed > 0) {
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'player_hit_right',
               'player_shd',
-              '-',
-              ' SHD',
+              'SHD -',
+              '',
               event.shieldAbsorbed,
               '#67e8f9',
-              'standard',
+              'micro',
             );
           }
           break;
@@ -439,10 +452,10 @@ export class CombatCanvasRenderer {
           spawnBurstParticles(this.particles, 0.5, 0.45, '#f5c84c', 16);
           setVerdictBanner(
             this.floatingTextState,
-            'COUNTER BROKEN!',
+            'COUNTER SHATTER!',
             '#ffe793',
             '#f5c84c',
-            'rgba(68, 43, 9, 0.94)',
+            'rgba(68, 43, 9, 0.74)',
             2,
             0.74,
           );
@@ -465,21 +478,22 @@ export class CombatCanvasRenderer {
               'player_hit_right',
               'player_hp',
               '-',
-              ' HP',
+              '',
               event.hpDamage,
               '#fb7185',
               'standard',
             );
-          } else if (event.shieldAbsorbed > 0) {
+          }
+          if (event.shieldAbsorbed > 0) {
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'player_hit_right',
               'player_shd',
-              '-',
-              ' SHD',
+              'SHD -',
+              '',
               event.shieldAbsorbed,
               '#67e8f9',
-              'standard',
+              'micro',
             );
           }
           break;
@@ -759,7 +773,7 @@ export class CombatCanvasRenderer {
       }
     }
 
-    updateFloatingTextState(this.floatingTextState, vfxDt);
+    updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
     updateHitParticles(this.particles, vfxDt);
   }
 

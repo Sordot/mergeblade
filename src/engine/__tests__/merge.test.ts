@@ -168,7 +168,7 @@ describe('Merge Execution', () => {
     expect(first.type).toBe(BONUS_AFFIX_POOL[0].type);
     expect(first.value).toBe(0.05);
     expect(second.type).toBe(BONUS_AFFIX_POOL[1].type);
-    expect(second.value).toBe(10);
+    expect(second.value).toBe(9);
     expect(third.type).toBe(BONUS_AFFIX_POOL[2].type);
     expect(third.value).toBe(0.17);
   });

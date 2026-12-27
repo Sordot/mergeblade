@@ -34,8 +34,8 @@ export const BONUS_AFFIX_POOL: readonly BonusAffixTemplate[] = [
   {
     type: 'bonusDamage',
     label: '+Bonus Damage',
-    epicRange: [4, 10],
-    legendaryRange: [10, 20],
+    epicRange: [4, 9],
+    legendaryRange: [9, 18],
     precision: 0,
   },
   {
