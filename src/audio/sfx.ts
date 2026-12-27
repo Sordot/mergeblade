@@ -113,6 +113,7 @@ export class ProceduralSfxEngine {
   private readonly duckListeners = new Set<FanfareDuckListener>();
   private jitterCursor = 0;
   private fallbackStreak = 0;
+  private pendingSignatureStrike = false;
 
   public getActiveVoiceCount(): number {
     return this.activeVoices.length;
@@ -608,6 +609,29 @@ export class ProceduralSfxEngine {
     });
   }
 
+  /**
+   * Deep resonant dark-brass/sub-bass charge swell for Boss `'signature'` smash/spell telegraphs.
+   * Layered beneath the crisp `block_only`/`dodge_only` warning ping so defense cues stay clear.
+   */
+  public playBossSignatureTelegraph(): void {
+    this.withActiveContext((ctx, now, master) => {
+      this.playTone(ctx, now, 0.44, 73.42, 110.0, 'sawtooth', 0.14 * master, 3);
+      this.playTone(ctx, now + 0.03, 0.4, 146.83, 220.0, 'triangle', 0.1 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.34, 'lowpass', 340, 1.4, 0.1 * master, 'pink', 2);
+    });
+  }
+
+  /**
+   * Heavy sub-boom + metallic/crystalline shimmer for Boss `'signature'` strike impacts.
+   */
+  public playBossSignatureImpact(): void {
+    this.withActiveContext((ctx, now, master) => {
+      this.playTone(ctx, now, 0.32, 112, 40, 'sine', 0.24 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.24, 'bandpass', 520, 1.1, 0.2 * master, 'pink', 3);
+      this.playTone(ctx, now + 0.02, 0.28, 740, 1180, 'triangle', 0.09 * master, 2);
+    });
+  }
+
   public playArmorCracked(): void {
     this.withActiveContext((ctx, now, master) => {
       this.playFilteredNoise(ctx, now, 0.15, 'highpass', 1800, 1.5, 0.2 * master);
@@ -837,17 +861,29 @@ export class ProceduralSfxEngine {
           this.fallbackStreak += 1;
           const streak = explicitDefenseStreak ?? this.fallbackStreak;
           this.playBlock(event.perfect, streak);
+          if (this.pendingSignatureStrike) {
+            this.pendingSignatureStrike = false;
+            this.playBossSignatureImpact();
+          }
           break;
         }
         case 'player_dodged': {
           this.fallbackStreak += 1;
           const streak = explicitDefenseStreak ?? this.fallbackStreak;
           this.playDodge(event.perfect, streak);
+          if (this.pendingSignatureStrike) {
+            this.pendingSignatureStrike = false;
+            this.playBossSignatureImpact();
+          }
           break;
         }
         case 'guard_crushed':
           this.fallbackStreak = 0;
           this.playGuardCrush();
+          if (this.pendingSignatureStrike) {
+            this.pendingSignatureStrike = false;
+            this.playBossSignatureImpact();
+          }
           break;
         case 'combo_defended':
           this.playComboDefended();
@@ -862,18 +898,28 @@ export class ProceduralSfxEngine {
         case 'player_hit':
           this.fallbackStreak = 0;
           this.playPlayerHit();
+          if (this.pendingSignatureStrike) {
+            this.pendingSignatureStrike = false;
+            this.playBossSignatureImpact();
+          }
           break;
         case 'player_defeated':
           this.fallbackStreak = 0;
+          this.pendingSignatureStrike = false;
           this.playDefeatStinger();
           break;
         case 'enemy_telegraph_start':
+          this.pendingSignatureStrike = event.animVariant === 'signature';
+          if (this.pendingSignatureStrike) {
+            this.playBossSignatureTelegraph();
+          }
           this.playTelegraph(event.defenseType);
           break;
         case 'armor_cracked':
           this.playArmorCracked();
           break;
         case 'enemy_defeated':
+          this.pendingSignatureStrike = false;
           this.playEnemyDefeated();
           break;
         case 'wave_outro_start':

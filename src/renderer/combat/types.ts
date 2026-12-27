@@ -126,3 +126,13 @@ export interface RenderedEnemyBounds {
   hpBarTopY: number;
   valid: boolean;
 }
+
+/**
+ * Reusable zero-allocation state for Boss `'signature'` smash/spell impact VFX overlays.
+ */
+export interface BossSignatureVfxState {
+  active: boolean;
+  archetype: EnemyArchetype;
+  elapsed: number;
+  duration: number;
+}

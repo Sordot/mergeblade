@@ -1523,6 +1523,7 @@ function startEnemyTelegraphInPlace(
     moveId: chosenMove.id,
     moveName: chosenMove.name,
     defenseType: chosenMove.defenseType,
+    ...(chosenMove.animVariant ? { animVariant: chosenMove.animVariant } : {}),
     telegraphSec: effectiveTelegraphSec,
     durationSec: effectiveTelegraphSec,
     ...(options.isApproachShot ? { isApproachShot: true } : {}),

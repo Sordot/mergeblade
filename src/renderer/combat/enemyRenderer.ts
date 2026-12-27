@@ -3,7 +3,7 @@ import {
   type EnemySpriteTag,
   type SpriteTagRange,
 } from '../../assets/sprites';
-import type { ActiveEnemy } from '../../engine';
+import type { ActiveEnemy, EnemyAttackAnimVariant } from '../../engine';
 import {
   getEnemyScreenAnchor,
   getFeelConfig,
@@ -12,7 +12,12 @@ import {
   TIMING_TUNING,
 } from './constants';
 import { drawEnemyStatusMicroParticles } from './particles';
-import type { DyingEnemyVfx, EnemyGhostHpState, RenderedEnemyBounds } from './types';
+import type {
+  BossSignatureVfxState,
+  DyingEnemyVfx,
+  EnemyGhostHpState,
+  RenderedEnemyBounds,
+} from './types';
 
 const STATUS_PILL_SCRATCH = [
   { text: '', bg: '', border: '', fg: '' },
@@ -27,6 +32,7 @@ export interface DrawEnemyParams {
   enemyFlashRemainingSec: number;
   enemyHitAnimRemainingSec: number;
   enemyStrikeAnimRemainingSec: number;
+  enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
   blockWindowBonusSec: number;
   dodgeWindowBonusSec: number;
@@ -50,19 +56,23 @@ export interface EnemyAnimSelectionInput {
     | 'counterStanceRemainingSec'
     | 'approachDurationSec'
     | 'currentDefenseType'
-  >;
+  > & {
+    activeMove?: Pick<NonNullable<ActiveEnemy['activeMove']>, 'animVariant'> | null;
+  };
   tags: Readonly<Record<EnemySpriteTag, SpriteTagRange>>;
   bobClock: number;
   enemyHitAnimRemainingSec: number;
   enemyStrikeAnimRemainingSec: number;
+  enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
   isPunishActive: boolean;
   sweetSpotSec: number;
 }
 
 /**
- * Pure, deterministic 12-frame / 7-tag state machine mapping live combat state and
- * hitstop-synced renderer timers to the exact sprite tag and frame index.
+ * Pure, deterministic 12/17/22-frame state machine mapping live combat state and
+ * hitstop-synced renderer timers to the exact sprite tag (`primary` / `alt` / `signature`)
+ * and frame index.
  */
 export function selectEnemySpriteFrame(input: EnemyAnimSelectionInput): {
   tag: EnemySpriteTag;
@@ -74,6 +84,7 @@ export function selectEnemySpriteFrame(input: EnemyAnimSelectionInput): {
     bobClock,
     enemyHitAnimRemainingSec,
     enemyStrikeAnimRemainingSec,
+    enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
     isPunishActive,
     sweetSpotSec,
@@ -84,12 +95,19 @@ export function selectEnemySpriteFrame(input: EnemyAnimSelectionInput): {
   }
 
   if (enemyStrikeAnimRemainingSec > 0) {
-    const sTag = tags.strike;
-    const frameIndex =
-      enemyStrikeAnimRemainingSec > TIMING_TUNING.enemyStrikeFollowSplitSec
-        ? sTag.from
-        : sTag.to;
-    return { tag: 'strike', frameIndex };
+    const strikeTagName: EnemySpriteTag =
+      enemyStrikeAnimVariant === 'signature'
+        ? 'strike_sig'
+        : enemyStrikeAnimVariant === 'alt'
+          ? 'strike_alt'
+          : 'strike';
+    const sTag = tags[strikeTagName] ?? tags.strike;
+    const splitSec =
+      enemyStrikeAnimVariant === 'signature'
+        ? TIMING_TUNING.enemySignatureStrikeFollowSplitSec
+        : TIMING_TUNING.enemyStrikeFollowSplitSec;
+    const frameIndex = enemyStrikeAnimRemainingSec > splitSec ? sTag.from : sTag.to;
+    return { tag: strikeTagName, frameIndex };
   }
 
   if (enemy.counterStanceRemainingSec > 0) {
@@ -105,22 +123,29 @@ export function selectEnemySpriteFrame(input: EnemyAnimSelectionInput): {
   }
 
   if (enemy.phase === 'telegraph') {
-    const tTag = tags.telegraph;
+    const moveVariant = enemy.activeMove?.animVariant ?? 'primary';
+    const telegraphTagName: EnemySpriteTag =
+      moveVariant === 'signature'
+        ? 'telegraph_sig'
+        : moveVariant === 'alt'
+          ? 'telegraph_alt'
+          : 'telegraph';
+    const tTag = tags[telegraphTagName] ?? tags.telegraph;
     const midFrame = Math.min(tTag.to, tTag.from + 1);
     const duration = Math.max(0.01, enemy.phaseDurationSec);
     const progress = enemy.phaseElapsedSec / duration;
     const remainingSec = Math.max(0, duration - enemy.phaseElapsedSec);
 
     if (enemy.feintRemainingSec > 0) {
-      return { tag: 'telegraph', frameIndex: midFrame };
+      return { tag: telegraphTagName, frameIndex: midFrame };
     }
     if (progress >= 0.78 || remainingSec <= sweetSpotSec) {
-      return { tag: 'telegraph', frameIndex: tTag.to };
+      return { tag: telegraphTagName, frameIndex: tTag.to };
     }
     if (progress < 0.45) {
-      return { tag: 'telegraph', frameIndex: tTag.from };
+      return { tag: telegraphTagName, frameIndex: tTag.from };
     }
-    return { tag: 'telegraph', frameIndex: midFrame };
+    return { tag: telegraphTagName, frameIndex: midFrame };
   }
 
   if (enemy.distance > 0 && enemy.phase === 'approaching') {
@@ -185,6 +210,7 @@ export function drawEnemy(
     enemyFlashRemainingSec,
     enemyHitAnimRemainingSec,
     enemyStrikeAnimRemainingSec,
+    enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
     blockWindowBonusSec,
     dodgeWindowBonusSec,
@@ -275,6 +301,44 @@ export function drawEnemy(
     shadowRy,
   );
 
+  // Boss Signature Telegraph Charge-Up Ground Sigil Ring (zero shadowBlur, zero allocations)
+  if (
+    enemy.isBoss &&
+    enemy.phase === 'telegraph' &&
+    enemy.activeMove?.animVariant === 'signature'
+  ) {
+    const prog = Math.min(1, enemy.phaseElapsedSec / Math.max(0.01, enemy.phaseDurationSec));
+    const sigColor =
+      enemy.archetype === 'mire_hydra_boss'
+        ? '#34d399'
+        : enemy.archetype === 'behemoth_boss'
+          ? '#fb923c'
+          : enemy.archetype === 'glacier_sovereign_boss'
+            ? '#67e8f9'
+            : enemy.archetype === 'warden_boss'
+              ? '#c084fc'
+              : '#f5c84c';
+    const sigRx = (68 + (reducedMotion ? 0 : Math.sin(bobClock * 18) * 4)) * scale;
+    const sigRy = 18 * scale;
+    const sigY = footY + 4 * scale;
+
+    ctx.save();
+    ctx.strokeStyle = sigColor;
+    ctx.globalAlpha = 0.25 + prog * 0.55;
+    ctx.lineWidth = (2.2 + prog * 1.4) * scale;
+    ctx.beginPath();
+    ctx.ellipse(ex, sigY, sigRx, sigRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffe793';
+    ctx.globalAlpha = 0.2 + prog * 0.45;
+    ctx.lineWidth = 1.4 * scale;
+    ctx.beginPath();
+    ctx.ellipse(ex, sigY, sigRx * (0.68 + prog * 0.14), sigRy * 0.68, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(ex, ey);
   ctx.scale(scale, scale);
@@ -305,14 +369,17 @@ export function drawEnemy(
       bobClock,
       enemyHitAnimRemainingSec,
       enemyStrikeAnimRemainingSec,
+      enemyStrikeAnimVariant,
       enemyStaggerAnimRemainingSec,
       isPunishActive,
       sweetSpotSec,
     });
 
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
+    const isTelegraphTag =
+      tag === 'telegraph' || tag === 'telegraph_alt' || tag === 'telegraph_sig';
     feintJitterX =
-      !reducedMotion && tag === 'telegraph' && enemy.feintRemainingSec > 0
+      !reducedMotion && isTelegraphTag && enemy.feintRemainingSec > 0
         ? Math.sin(bobClock * 42) * 3.5 * getFeelConfig().feintShudderScale
         : 0;
 
@@ -655,6 +722,157 @@ export function drawDyingEnemySprite(
     spriteDrawSize,
     spriteDrawSize,
   );
+  ctx.restore();
+}
+
+/**
+ * Stateless, zero-shadowBlur, zero-allocation Boss `'signature'` strike impact overlay
+ * rendered for 280ms when a Road Boss unleashes its 3rd signature smash or spell.
+ */
+export function drawBossSignatureImpactVfx(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  vfx: BossSignatureVfxState,
+  reducedMotion: boolean,
+): void {
+  if (!vfx.active || vfx.duration <= 0) return;
+  const t = Math.min(1, Math.max(0, vfx.elapsed / vfx.duration));
+  const alpha = (1 - t) * (reducedMotion ? 0.5 : 0.92);
+  if (alpha <= 0.02) return;
+
+  const refScale = getRefScale(h);
+  const cx = w * 0.5;
+  const roadFootY = h * 0.69;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  switch (vfx.archetype) {
+    case 'warlord_boss': {
+      // Expanding gold-crimson jagged earth-crack shockwave arcs across the road
+      const r = (48 + t * 190) * refScale;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = (7 - t * 4) * refScale;
+      ctx.beginPath();
+      ctx.ellipse(cx, roadFootY + 8 * refScale, r, r * 0.28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffe793';
+      ctx.lineWidth = (3.4 - t * 2) * refScale;
+      ctx.beginPath();
+      ctx.ellipse(cx, roadFootY + 8 * refScale, r * 0.82, r * 0.22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (!reducedMotion) {
+        ctx.strokeStyle = '#f5c84c';
+        ctx.lineWidth = 2.6 * refScale;
+        for (let i = -2; i <= 2; i++) {
+          const sx = cx + i * 26 * refScale;
+          const ex = cx + i * (58 + t * 45) * refScale;
+          const ey = roadFootY + (44 + t * 90) * refScale;
+          ctx.beginPath();
+          ctx.moveTo(sx, roadFootY);
+          ctx.lineTo((sx + ex) * 0.5 + (i % 2 === 0 ? 10 : -10) * refScale, (roadFootY + ey) * 0.5);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case 'mire_hydra_boss': {
+      // Tri-lane emerald-amber venomous acid spray streaks
+      const reach = (0.35 + t * 0.65) * h * 0.42;
+      for (let lane = -1; lane <= 1; lane++) {
+        const startX = cx + lane * 26 * refScale;
+        const endX = cx + lane * (115 + t * 50) * refScale;
+        const startY = roadFootY - 76 * refScale;
+        const endY = startY + reach;
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = (12 - t * 6) * refScale;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#bef264';
+        ctx.lineWidth = (4.5 - t * 2.5) * refScale;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'behemoth_boss': {
+      // Three erupting molten-gold/orange basalt magma columns along road flanks
+      const colH = (110 + (1 - Math.abs(t - 0.35)) * 120) * refScale;
+      const colW = (24 - t * 10) * refScale;
+      for (let i = -1; i <= 1; i++) {
+        const x = cx + i * 96 * refScale;
+        const baseY = roadFootY + (i === 0 ? 18 : 6) * refScale;
+        ctx.fillStyle = '#ea580c';
+        ctx.fillRect(x - colW * 0.65, baseY - colH, colW * 1.3, colH);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x - colW * 0.28, baseY - colH * 0.92, colW * 0.56, colH * 0.92);
+      }
+      break;
+    }
+
+    case 'glacier_sovereign_boss': {
+      // Converging jagged pale-cyan crystal ice spears shattering downward
+      for (let i = -2; i <= 2; i++) {
+        const topX = cx + i * 74 * refScale;
+        const tipX = cx + i * 32 * refScale;
+        const topY = roadFootY - (190 - t * 55) * refScale;
+        const tipY = roadFootY + (14 + t * 52) * refScale;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(topX - 9 * refScale, topY);
+        ctx.lineTo(topX + 9 * refScale, topY);
+        ctx.lineTo(tipX, tipY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(topX - 3.5 * refScale, topY + 6 * refScale);
+        ctx.lineTo(topX + 3.5 * refScale, topY + 6 * refScale);
+        ctx.lineTo(tipX, tipY - 8 * refScale);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'warden_boss': {
+      // Towering vertical purplish-obsidian & shining-gold judgment beam down road centerline
+      const beamW = (46 - t * 24) * refScale;
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.55)';
+      ctx.fillRect(cx - beamW * 0.85, 0, beamW * 1.7, roadFootY + 75 * refScale);
+      ctx.fillStyle = '#f5c84c';
+      ctx.fillRect(cx - beamW * 0.42, 0, beamW * 0.84, roadFootY + 75 * refScale);
+      ctx.fillStyle = '#fffbeb';
+      ctx.fillRect(cx - beamW * 0.16, 0, beamW * 0.32, roadFootY + 75 * refScale);
+
+      // Radial gold impact ring at road base
+      const ringR = (32 + t * 150) * refScale;
+      ctx.strokeStyle = '#ffe793';
+      ctx.lineWidth = (4 - t * 2.5) * refScale;
+      ctx.beginPath();
+      ctx.ellipse(cx, roadFootY + 10 * refScale, ringR, ringR * 0.26, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+
+    default:
+      break;
+  }
+
   ctx.restore();
 }
 

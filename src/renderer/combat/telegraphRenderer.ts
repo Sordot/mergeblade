@@ -117,6 +117,7 @@ export function drawTelegraphOverlay(
     VIEWPORT_BOUNDS_SCRATCH,
     Math.max(targetRadius, sweetSpotBandOuterR),
     RESOLVED_APEX_SCRATCH,
+    enemy.activeMove?.animVariant,
   );
 
   // Subtle horizontal shudder on feint pause

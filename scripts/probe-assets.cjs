@@ -80,8 +80,10 @@ async function main() {
   const greatswordIconSize = readPngSize(path.join(assetsDir, 'items', 'greatsword.png'));
   const arcaneStaffIconSize = readPngSize(path.join(assetsDir, 'items', 'arcane_staff.png'));
 
-  // Enforce 12-frame 768x64 PNG + 7-tag JSON contract across all 15 enemies & Road Bosses
-  const REQUIRED_ENEMY_TAGS = [
+  // Enforce expanded per-tier sprite sheet contract across all 15 enemies & Road Bosses:
+  // - 10 standard enemies: 1088x64 (17 frames, 9 tags)
+  // - 5 Road Bosses (*_boss): 1408x64 (22 frames, 11 tags)
+  const REQUIRED_STANDARD_ENEMY_TAGS = [
     'idle',
     'approach',
     'telegraph',
@@ -89,13 +91,21 @@ async function main() {
     'stagger',
     'hit',
     'death',
+    'telegraph_alt',
+    'strike_alt',
+  ];
+  const REQUIRED_BOSS_ENEMY_TAGS = [
+    ...REQUIRED_STANDARD_ENEMY_TAGS,
+    'telegraph_sig',
+    'strike_sig',
   ];
   const enemiesDir = path.join(assetsDir, 'enemies');
   const enemyPngFiles = fs
     .readdirSync(enemiesDir)
     .filter((f) => f.endsWith('.png'))
     .sort();
-  const enemySheetChecks = [];
+  const standardSheetChecks = [];
+  const bossSheetChecks = [];
   const enemyContractFailures = [];
 
   if (enemyPngFiles.length !== 15) {
@@ -104,11 +114,17 @@ async function main() {
 
   for (const pngFile of enemyPngFiles) {
     const base = pngFile.replace(/\.png$/, '');
+    const isBossSheet = base.endsWith('_boss');
+    const expectedWidth = isBossSheet ? 1408 : 1088;
+    const expectedFrames = isBossSheet ? 22 : 17;
+    const requiredTags = isBossSheet ? REQUIRED_BOSS_ENEMY_TAGS : REQUIRED_STANDARD_ENEMY_TAGS;
     const pngPath = path.join(enemiesDir, pngFile);
     const jsonPath = path.join(enemiesDir, `${base}.json`);
     const size = readPngSize(pngPath);
-    if (size.width !== 768 || size.height !== 64) {
-      enemyContractFailures.push(`${pngFile}: expected 768x64, got ${size.width}x${size.height}`);
+    if (size.width !== expectedWidth || size.height !== 64) {
+      enemyContractFailures.push(
+        `${pngFile}: expected ${expectedWidth}x64, got ${size.width}x${size.height}`,
+      );
     }
     if (!fs.existsSync(jsonPath)) {
       enemyContractFailures.push(`${base}.json missing`);
@@ -119,19 +135,31 @@ async function main() {
     const tagNames = Array.isArray(json.meta?.frameTags)
       ? json.meta.frameTags.map((t) => t.name)
       : [];
-    const missingTags = REQUIRED_ENEMY_TAGS.filter((t) => !tagNames.includes(t));
-    if (frameCount !== 12 || missingTags.length > 0) {
+    const missingTags = requiredTags.filter((t) => !tagNames.includes(t));
+    if (frameCount !== expectedFrames || missingTags.length > 0) {
       enemyContractFailures.push(
-        `${base}.json: frames=${frameCount} (expected 12), missingTags=[${missingTags.join(',')}]`,
+        `${base}.json: frames=${frameCount} (expected ${expectedFrames}), missingTags=[${missingTags.join(',')}]`,
       );
     }
-    enemySheetChecks.push({
+    const check = {
       id: base,
       width: size.width,
       height: size.height,
       frames: frameCount,
       tags: tagNames.length,
-    });
+    };
+    if (isBossSheet) {
+      bossSheetChecks.push(check);
+    } else {
+      standardSheetChecks.push(check);
+    }
+  }
+
+  if (standardSheetChecks.length !== 10) {
+    enemyContractFailures.push(`Expected 10 standard enemy sheets, found ${standardSheetChecks.length}`);
+  }
+  if (bossSheetChecks.length !== 5) {
+    enemyContractFailures.push(`Expected 5 Road Boss sheets, found ${bossSheetChecks.length}`);
   }
 
   const child = spawn(
@@ -168,7 +196,8 @@ async function main() {
           arcaneStaffWeaponPng: arcaneStaffWeaponSize,
           greatswordIconPng: greatswordIconSize,
           arcaneStaffIconPng: arcaneStaffIconSize,
-          enemySheetsVerified768x64: enemySheetChecks.length,
+          standardSheetsVerified1088x64: standardSheetChecks.length,
+          bossSheetsVerified1408x64: bossSheetChecks.length,
           enemyContractFailures,
         },
         null,

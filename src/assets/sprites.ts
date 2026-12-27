@@ -7,9 +7,13 @@ export type EnemySpriteTag =
   | 'strike'
   | 'stagger'
   | 'hit'
-  | 'death';
+  | 'death'
+  | 'telegraph_alt'
+  | 'strike_alt'
+  | 'telegraph_sig'
+  | 'strike_sig';
 
-export const ALL_ENEMY_SPRITE_TAGS: readonly EnemySpriteTag[] = [
+export const BASE_ENEMY_SPRITE_TAGS: readonly EnemySpriteTag[] = [
   'idle',
   'approach',
   'telegraph',
@@ -17,6 +21,14 @@ export const ALL_ENEMY_SPRITE_TAGS: readonly EnemySpriteTag[] = [
   'stagger',
   'hit',
   'death',
+] as const;
+
+export const ALL_ENEMY_SPRITE_TAGS: readonly EnemySpriteTag[] = [
+  ...BASE_ENEMY_SPRITE_TAGS,
+  'telegraph_alt',
+  'strike_alt',
+  'telegraph_sig',
+  'strike_sig',
 ] as const;
 
 export interface SpriteFrameRect {
@@ -192,6 +204,10 @@ const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
   stagger: { from: 9, to: 9, direction: 'forward' },
   hit: { from: 10, to: 10, direction: 'forward' },
   death: { from: 11, to: 11, direction: 'forward' },
+  telegraph_alt: { from: 4, to: 6, direction: 'forward' },
+  strike_alt: { from: 7, to: 8, direction: 'forward' },
+  telegraph_sig: { from: 4, to: 6, direction: 'forward' },
+  strike_sig: { from: 7, to: 8, direction: 'forward' },
 };
 
 function buildDefaultFrames(frameCount: number, frameSize: number = 64): SpriteFrameRect[] {
@@ -257,14 +273,32 @@ export function parseAsepriteMetadata(json: AsepriteJsonData | null): {
     return { ...idleRange };
   };
 
+  const telegraphRange = resolveTag('telegraph');
+  const strikeRange = resolveTag('strike');
+
+  const resolveOptionalVariantTag = (
+    name: 'telegraph_alt' | 'strike_alt' | 'telegraph_sig' | 'strike_sig',
+    fallback: SpriteTagRange,
+  ): SpriteTagRange => {
+    const raw = rawByName.get(name);
+    if (raw && raw.from <= maxIdx) {
+      return clampRange(raw);
+    }
+    return { ...fallback };
+  };
+
   const tags: Record<EnemySpriteTag, SpriteTagRange> = {
-    idle: resolveTag('idle'),
+    idle: idleRange,
     approach: resolveTag('approach'),
-    telegraph: resolveTag('telegraph'),
-    strike: resolveTag('strike'),
+    telegraph: telegraphRange,
+    strike: strikeRange,
     stagger: resolveTag('stagger'),
     hit: resolveTag('hit'),
     death: resolveTag('death'),
+    telegraph_alt: resolveOptionalVariantTag('telegraph_alt', telegraphRange),
+    strike_alt: resolveOptionalVariantTag('strike_alt', strikeRange),
+    telegraph_sig: resolveOptionalVariantTag('telegraph_sig', telegraphRange),
+    strike_sig: resolveOptionalVariantTag('strike_sig', strikeRange),
   };
 
   return { frames, tags };

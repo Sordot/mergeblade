@@ -2164,6 +2164,11 @@ describe('Pure Combat Simulation Engine', () => {
       expect(enemy.moves.length).toBeGreaterThanOrEqual(3);
       expect(primaryMoves.length).toBeGreaterThanOrEqual(3);
       expect(enemy.patternMode).toBe('deck');
+      const allEnemyMoves = enemy.approachShot
+        ? [...enemy.moves, enemy.approachShot.move]
+        : [...enemy.moves];
+      expect(allEnemyMoves.some((m) => m.animVariant === 'primary')).toBe(true);
+      expect(allEnemyMoves.some((m) => m.animVariant === 'alt')).toBe(true);
       for (const move of enemy.moves) {
         if (move.followUpMoveId) {
           expect(enemy.moves.some((m) => m.id === move.followUpMoveId)).toBe(true);
@@ -2176,6 +2181,12 @@ describe('Pure Combat Simulation Engine', () => {
       expect(boss.patternMode).toBe('scripted_cycle');
       expect(boss.phase1Cycle?.length).toBeGreaterThanOrEqual(4);
       expect(boss.phase2Cycle?.length).toBeGreaterThanOrEqual(4);
+      expect(boss.moves.some((m) => m.animVariant === 'primary')).toBe(true);
+      expect(boss.moves.some((m) => m.animVariant === 'alt')).toBe(true);
+      expect(boss.moves.some((m) => m.animVariant === 'signature')).toBe(true);
+      const moveById = new Map(boss.moves.map((m) => [m.id, m]));
+      expect((boss.phase1Cycle ?? []).some((id) => moveById.get(id)?.animVariant === 'signature')).toBe(true);
+      expect((boss.phase2Cycle ?? []).some((id) => moveById.get(id)?.animVariant === 'signature')).toBe(true);
       for (const id of [...(boss.phase1Cycle ?? []), ...(boss.phase2Cycle ?? [])]) {
         expect(boss.moves.some((m) => m.id === id)).toBe(true);
       }

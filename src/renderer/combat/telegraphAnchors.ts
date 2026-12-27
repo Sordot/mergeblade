@@ -1,3 +1,5 @@
+import type { EnemyAttackAnimVariant } from '../../engine';
+
 export interface SpriteApexAnchor {
   /** Pixel X in 64x64 sprite frame space (0..63). */
   px: number;
@@ -66,35 +68,70 @@ export const ENEMY_STRIKE_APEX_ANCHORS: Readonly<Record<string, SpriteApexAnchor
  * originates from a distinct secondary weapon, shield face, foot, or flank head.
  */
 export const MOVE_STRIKE_APEX_OVERRIDES: Readonly<Record<string, SpriteApexAnchor>> = {
-  'road_bandit:backhand_feint': { px: 7, py: 9 }, // Off-hand curved scimitar tip
-  'dire_boar:shoulder_ram': { px: 32, py: 38 }, // Armored brow/snout impact center
-  'iron_brute:sweeping_maul': { px: 47, py: 22 }, // Side-sweeping maul head arc
-  'bone_slinger:bone_kick': { px: 24, py: 52 }, // Forward spurred boot kick
-  'plague_alchemist:toxic_lash': { px: 13, py: 15 }, // Brass staff emerald orb head
-  'shieldbearer:shield_bash': { px: 24, py: 36 }, // Tower shield gold-boss bash center
-  'shieldbearer:phalanx_brace': { px: 24, py: 36 }, // Tower shield brace center
-  'shadow_stalker:shadow_cut_2': { px: 6, py: 13 }, // Off-hand crescent blade follow-up
-  'frost_revenant:ice_lance': { px: 46, py: 13 }, // Extended right crystalline saber tip
-  'magma_sentinel:volcanic_brace': { px: 20, py: 36 }, // Molten-core ward shield face
-  'iron_warlord:earthshaker_wave': { px: 18, py: 38 }, // Towering iron-gold shield slam face
-  'mire_hydra_boss:mire_tail_whip': { px: 51, py: 19 }, // Flanking right hydra head fangs
-  'mire_hydra_boss:acid_deluge': { px: 13, py: 19 }, // Flanking left hydra head fangs
-  'cinder_behemoth:cinder_sweep': { px: 51, py: 11 }, // Raised right magma-forged fist
-  'cinder_behemoth:magma_counter_roar': { px: 13, py: 11 }, // Raised left magma-forged fist
-  'obsidian_warden:citadel_aegis_slam': { px: 32, py: 32 }, // Gold-veined obsidian aegis slam core
+  'road_bandit:backhand_feint': { px: 7, py: 9 }, // Off-hand curved scimitar tip (primary)
+  'dire_boar:shoulder_ram': { px: 32, py: 34 }, // Rearing tusk/hoof charge apex (alt f14)
+  'iron_brute:sweeping_maul': { px: 47, py: 22 }, // Side-sweeping maul head arc (primary)
+  'bone_slinger:bone_kick': { px: 18, py: 41 }, // Cocked skeletal boot kick starburst (alt f14)
+  'plague_alchemist:toxic_lash': { px: 13, py: 15 }, // Brass staff emerald orb head (primary)
+  'shieldbearer:shield_bash': { px: 31, py: 35 }, // Braced gilded kite shield boss starburst (alt f14)
+  'shieldbearer:phalanx_brace': { px: 31, py: 35 }, // Braced gilded kite shield boss starburst (alt f14)
+  'shadow_stalker:shadow_cut_2': { px: 6, py: 13 }, // Off-hand crescent blade follow-up (primary)
+  'frost_revenant:ice_lance': { px: 52, py: 17 }, // Hovering crystalline frost spear tip (alt f14)
+  'magma_sentinel:volcanic_brace': { px: 32, py: 8 }, // Overhead molten hammer & furnace ribs (alt f14)
+  'iron_warlord:earthshaker_wave': { px: 32, py: 5 }, // Overhead blazing cleaver apex (signature f19)
+  'mire_hydra_boss:mire_tail_whip': { px: 52, py: 20 }, // Coiled spiked mossy tail tip (alt f14)
+  'mire_hydra_boss:acid_deluge': { px: 32, py: 11 }, // Tri-head central flared venom jaw (signature f19)
+  'cinder_behemoth:cinder_sweep': { px: 51, py: 11 }, // Raised right magma-forged fist (primary)
+  'cinder_behemoth:magma_counter_roar': { px: 32, py: 31 }, // Basalt forearm X-brace flash (alt f14)
+  'obsidian_warden:citadel_aegis_slam': { px: 32, py: 26 }, // Vertical obsidian-gold ward blade (alt f14)
 } as const;
 
 /**
- * Resolves the raw `(px, py)` 64x64 sprite anchor for an enemy + optional move ID,
- * falling back cleanly to the enemy default or `{ px: 32, py: 24 }`.
+ * Variant-keyed strike-apex anchors (`enemyId:alt` / `enemyId:signature`) matching
+ * peak frames 14 (`telegraph_alt`) and 19 (`telegraph_sig`) across expanded sheets.
+ */
+export const VARIANT_STRIKE_APEX_ANCHORS: Readonly<Record<string, SpriteApexAnchor>> = {
+  // 10 Standard Enemies — peak frame 14 (telegraph_alt)
+  'road_bandit:alt': { px: 14, py: 40 }, // Leveled twin horizontal blades gold starburst
+  'dire_boar:alt': { px: 32, py: 34 }, // Rearing tusk/hoof charge apex starburst
+  'iron_brute:alt': { px: 32, py: 6 }, // Two-handed overhead war-maul starburst
+  'bone_slinger:alt': { px: 18, py: 41 }, // Cocked skeletal boot kick cyan starburst
+  'plague_alchemist:alt': { px: 44, py: 8 }, // Hoisted glowing emerald acid flask starburst
+  'shieldbearer:alt': { px: 31, py: 35 }, // Braced gilded kite shield gold boss starburst
+  'shadow_stalker:alt': { px: 32, py: 36 }, // Shadow-smoke crouched ambush blades starburst
+  'frost_revenant:alt': { px: 52, py: 17 }, // Hovering crystalline frost spear tip starburst
+  'magma_sentinel:alt': { px: 32, py: 8 }, // Overhead molten hammer & flaring furnace ribs
+  'valkyrie_lancer:alt': { px: 32, py: 12 }, // Spread obsidian-gold wings soaring dive apex
+
+  // 5 Road Bosses — peak frame 14 (telegraph_alt) & frame 19 (telegraph_sig)
+  'iron_warlord:alt': { px: 26, py: 34 }, // Braced tower shield gold-boss starburst
+  'iron_warlord:signature': { px: 32, py: 5 }, // Two-handed overhead blazing cleaver apex
+  'mire_hydra_boss:alt': { px: 52, py: 20 }, // Coiled spiked mossy tail tip starburst
+  'mire_hydra_boss:signature': { px: 32, py: 11 }, // Tri-head central flared venom jaw apex
+  'cinder_behemoth:alt': { px: 32, py: 31 }, // Locked basalt forearm X-brace flash
+  'cinder_behemoth:signature': { px: 32, py: 28 }, // Blinding furnace chest core + raised twin fists
+  'glacier_sovereign_boss:alt': { px: 8, py: 30 }, // Couched crystalline halberd tip starburst
+  'glacier_sovereign_boss:signature': { px: 32, py: 8 }, // Levitating Absolute Zero crown halo apex
+  'obsidian_warden:alt': { px: 32, py: 26 }, // Vertical obsidian-gold ward blade center
+  'obsidian_warden:signature': { px: 32, py: 5 }, // Levitating eclipse halo + raised greatsword tip
+} as const;
+
+/**
+ * Resolves the raw `(px, py)` 64x64 sprite anchor for an enemy + optional move ID & animVariant,
+ * checking move override -> variant anchor -> enemy default -> `{ px: 32, py: 24 }`.
  */
 export function getStrikeApexAnchor(
   enemyId: string,
   moveId?: string | null,
+  animVariant?: EnemyAttackAnimVariant | null,
 ): SpriteApexAnchor {
   if (moveId) {
     const override = MOVE_STRIKE_APEX_OVERRIDES[`${enemyId}:${moveId}`];
     if (override) return override;
+  }
+  if (animVariant && animVariant !== 'primary') {
+    const variantAnchor = VARIANT_STRIKE_APEX_ANCHORS[`${enemyId}:${animVariant}`];
+    if (variantAnchor) return variantAnchor;
   }
   return ENEMY_STRIKE_APEX_ANCHORS[enemyId] ?? DEFAULT_STRIKE_APEX_ANCHOR;
 }
@@ -111,8 +148,9 @@ export function resolveEnemyStrikeApex(
   viewportBounds: ViewportClampBounds,
   ringRadiusPx: number,
   out?: ResolvedStrikeApex,
+  animVariant?: EnemyAttackAnimVariant | null,
 ): ResolvedStrikeApex {
-  const anchor = getStrikeApexAnchor(enemyId, moveId);
+  const anchor = getStrikeApexAnchor(enemyId, moveId, animVariant);
   const rawX = spriteRect.x + ((anchor.px + 0.5) / SPRITE_FRAME_SIZE_PX) * spriteRect.width;
   const rawY = spriteRect.y + ((anchor.py + 0.5) / SPRITE_FRAME_SIZE_PX) * spriteRect.height;
 

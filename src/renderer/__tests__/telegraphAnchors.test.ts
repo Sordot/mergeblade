@@ -4,6 +4,7 @@ import {
   DEFAULT_STRIKE_APEX_ANCHOR,
   ENEMY_STRIKE_APEX_ANCHORS,
   MOVE_STRIKE_APEX_OVERRIDES,
+  VARIANT_STRIKE_APEX_ANCHORS,
   getStrikeApexAnchor,
   resolveEnemyStrikeApex,
   type ResolvedStrikeApex,
@@ -114,5 +115,29 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     // Raw x = 290 + (58.5 / 64) * 156 = 432.59 > 390 - 24 = 366
     expect(scratch.x).toBe(366);
     expect(scratch.clamped).toBe(true);
+  });
+
+  it('defines valid variant strike-apex anchors for all 15 alt attacks and all 5 Boss signature attacks (Slice 4.9)', () => {
+    for (const enemy of ALL_ENEMIES) {
+      const altAnchor = VARIANT_STRIKE_APEX_ANCHORS[`${enemy.id}:alt`];
+      expect(altAnchor, `Missing :alt anchor for "${enemy.id}"`).toBeDefined();
+      expect(Number.isInteger(altAnchor.px) && altAnchor.px >= 0 && altAnchor.px <= 63).toBe(true);
+      expect(Number.isInteger(altAnchor.py) && altAnchor.py >= 0 && altAnchor.py <= 63).toBe(true);
+
+      if (enemy.isBoss) {
+        const sigAnchor = VARIANT_STRIKE_APEX_ANCHORS[`${enemy.id}:signature`];
+        expect(sigAnchor, `Missing :signature anchor for boss "${enemy.id}"`).toBeDefined();
+        expect(Number.isInteger(sigAnchor.px) && sigAnchor.px >= 0 && sigAnchor.px <= 63).toBe(true);
+        expect(Number.isInteger(sigAnchor.py) && sigAnchor.py >= 0 && sigAnchor.py <= 63).toBe(true);
+      }
+    }
+
+    // Variant resolution works when no move override exists (e.g., Iron Brute Overhead Crush -> alt)
+    expect(getStrikeApexAnchor('iron_brute', 'delayed_crush', 'alt')).toEqual(
+      VARIANT_STRIKE_APEX_ANCHORS['iron_brute:alt'],
+    );
+    expect(getStrikeApexAnchor('glacier_sovereign_boss', 'absolute_zero', 'signature')).toEqual(
+      VARIANT_STRIKE_APEX_ANCHORS['glacier_sovereign_boss:signature'],
+    );
   });
 });

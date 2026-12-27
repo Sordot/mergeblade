@@ -387,10 +387,14 @@ export type EnemyPhase = 'approaching' | 'idle' | 'telegraph' | 'recover' | 'sta
 
 export type EnemyPatternMode = 'deck' | 'scripted_cycle';
 
+export type EnemyAttackAnimVariant = 'primary' | 'alt' | 'signature';
+
 export interface EnemyMove {
   id: string;
   name: string;
   defenseType: DefenseType;
+  /** Sprite animation strip used for this move (`'primary'`, `'alt'`, or Boss `'signature'`). */
+  animVariant?: EnemyAttackAnimVariant;
   /** Active telegraph wind-up duration in seconds (excluding optional feint pause). */
   telegraphSec: number;
   /** Multiplier applied to the enemy's base `attackDamage`. */
@@ -678,6 +682,7 @@ export type CombatEvent =
       moveId: string;
       moveName: string;
       defenseType: DefenseType;
+      animVariant?: EnemyAttackAnimVariant;
       telegraphSec: number;
       durationSec: number;
       isApproachShot?: boolean;

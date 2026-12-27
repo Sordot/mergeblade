@@ -3,6 +3,8 @@ import type {
   BiomePalette,
   CombatEvent,
   CombatState,
+  EnemyArchetype,
+  EnemyAttackAnimVariant,
   WeaponVisualArchetype,
 } from '../engine';
 import {
@@ -17,7 +19,11 @@ import {
   TIMING_TUNING,
   WEAPON_FEEL_PROFILES,
 } from './combat/constants';
-import { drawDyingEnemySprite, drawEnemy } from './combat/enemyRenderer';
+import {
+  drawBossSignatureImpactVfx,
+  drawDyingEnemySprite,
+  drawEnemy,
+} from './combat/enemyRenderer';
 import {
   createFloatingTextState,
   drawFloatingTexts,
@@ -51,6 +57,7 @@ import { drawPerspectiveRoad, drawSkyAndHorizon } from './combat/roadRenderer';
 import { drawTelegraphOverlay } from './combat/telegraphRenderer';
 import type {
   AmbientParticle,
+  BossSignatureVfxState,
   CameraMotionOffset,
   CanvasRenderOptions,
   DyingEnemyVfx,
@@ -80,7 +87,16 @@ export class CombatCanvasRenderer {
   private enemyFlashRemainingSec = 0;
   private enemyHitAnimRemainingSec = 0;
   private enemyStrikeAnimRemainingSec = 0;
+  private lastEnemyTelegraphAnimVariant: EnemyAttackAnimVariant = 'primary';
+  private lastEnemyStrikeAnimVariant: EnemyAttackAnimVariant = 'primary';
+  private activeEnemyArchetype: EnemyArchetype | null = null;
   private enemyStaggerAnimRemainingSec = 0;
+  private readonly bossSignatureVfx: BossSignatureVfxState = {
+    active: false,
+    archetype: 'warlord_boss',
+    elapsed: 0,
+    duration: TIMING_TUNING.bossSignatureVfxDurationSec,
+  };
   private bobClock = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
   private weaponAnimPunish = false;
@@ -119,7 +135,11 @@ export class CombatCanvasRenderer {
     this.enemyFlashRemainingSec = 0;
     this.enemyHitAnimRemainingSec = 0;
     this.enemyStrikeAnimRemainingSec = 0;
+    this.lastEnemyTelegraphAnimVariant = 'primary';
+    this.lastEnemyStrikeAnimVariant = 'primary';
     this.enemyStaggerAnimRemainingSec = 0;
+    this.bossSignatureVfx.active = false;
+    this.bossSignatureVfx.elapsed = 0;
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.weaponAnimPunish = false;
     this.screenFlash = null;
@@ -270,8 +290,26 @@ export class CombatCanvasRenderer {
           break;
         }
 
+        case 'enemy_telegraph_start': {
+          this.lastEnemyTelegraphAnimVariant = event.animVariant ?? 'primary';
+          if (event.animVariant === 'signature') {
+            const sigColor =
+              this.activeEnemyArchetype === 'mire_hydra_boss'
+                ? '#34d399'
+                : this.activeEnemyArchetype === 'behemoth_boss'
+                  ? '#fb923c'
+                  : this.activeEnemyArchetype === 'glacier_sovereign_boss'
+                    ? '#67e8f9'
+                    : this.activeEnemyArchetype === 'warden_boss'
+                      ? '#c084fc'
+                      : '#f5c84c';
+            spawnBurstParticles(this.particles, 0.5, 0.44, sigColor, 10);
+          }
+          break;
+        }
+
         case 'player_blocked': {
-          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
+          this.latchEnemyStrikeAnim();
           this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.26 };
           this.triggerShake(
             event.perfect ? SHAKE_TUNING.perfectParryPx : SHAKE_TUNING.normalBlockPx,
@@ -319,7 +357,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'player_dodged': {
-          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
+          this.latchEnemyStrikeAnim();
           this.weaponAnim = { kind: 'dodge', elapsed: 0, duration: 0.28 };
           if (event.perfect) {
             this.triggerHitstop(HITSTOP_TUNING.perfectDodge);
@@ -351,7 +389,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'guard_crushed': {
-          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
+          this.latchEnemyStrikeAnim();
           this.triggerHitstop(HITSTOP_TUNING.guardCrush, true);
           this.triggerShake(SHAKE_TUNING.guardCrushPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
@@ -475,7 +513,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'player_hit': {
-          this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
+          this.latchEnemyStrikeAnim();
           this.triggerShake(SHAKE_TUNING.playerHitPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#ef4444',
@@ -785,6 +823,13 @@ export class CombatCanvasRenderer {
       }
     }
 
+    if (this.bossSignatureVfx.active) {
+      this.bossSignatureVfx.elapsed += vfxDt;
+      if (this.bossSignatureVfx.elapsed >= this.bossSignatureVfx.duration) {
+        this.bossSignatureVfx.active = false;
+      }
+    }
+
     updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
     updateHitParticles(this.particles, vfxDt);
   }
@@ -857,6 +902,7 @@ export class CombatCanvasRenderer {
 
     // 3b. Active enemy scaled along perspective road
     this.renderedEnemyBounds.valid = false;
+    this.activeEnemyArchetype = combat.enemy ? combat.enemy.archetype : null;
     if (combat.enemy) {
       const effectiveBlockBonusSec =
         combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec;
@@ -866,6 +912,7 @@ export class CombatCanvasRenderer {
         enemyFlashRemainingSec: this.enemyFlashRemainingSec,
         enemyHitAnimRemainingSec: this.enemyHitAnimRemainingSec,
         enemyStrikeAnimRemainingSec: this.enemyStrikeAnimRemainingSec,
+        enemyStrikeAnimVariant: this.lastEnemyStrikeAnimVariant,
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
         blockWindowBonusSec: effectiveBlockBonusSec,
         dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
@@ -888,6 +935,11 @@ export class CombatCanvasRenderer {
           enemyBounds: this.renderedEnemyBounds,
         });
       }
+    }
+
+    // 4b. Stateless zero-blur Boss signature smash/spell impact overlay (280ms)
+    if (this.bossSignatureVfx.active) {
+      drawBossSignatureImpactVfx(ctx, cssW, cssH, this.bossSignatureVfx, reducedMotion);
     }
 
     // 5. First-person foreground weapon rig & tapered slash trail
@@ -926,6 +978,33 @@ export class CombatCanvasRenderer {
         this.particles.activeCount,
         this.floatingTextState.floatingTexts.length,
       );
+    }
+  }
+
+  private latchEnemyStrikeAnim(): void {
+    const variant = this.lastEnemyTelegraphAnimVariant;
+    this.lastEnemyStrikeAnimVariant = variant;
+    this.enemyStrikeAnimRemainingSec =
+      variant === 'signature'
+        ? TIMING_TUNING.enemySignatureStrikeAnimSec
+        : TIMING_TUNING.enemyStrikeAnimSec;
+
+    if (variant === 'signature' && this.activeEnemyArchetype) {
+      this.bossSignatureVfx.active = true;
+      this.bossSignatureVfx.archetype = this.activeEnemyArchetype;
+      this.bossSignatureVfx.elapsed = 0;
+      this.bossSignatureVfx.duration = TIMING_TUNING.bossSignatureVfxDurationSec;
+      const burstColor =
+        this.activeEnemyArchetype === 'mire_hydra_boss'
+          ? '#34d399'
+          : this.activeEnemyArchetype === 'behemoth_boss'
+            ? '#fb923c'
+            : this.activeEnemyArchetype === 'glacier_sovereign_boss'
+              ? '#67e8f9'
+              : this.activeEnemyArchetype === 'warden_boss'
+                ? '#f5c84c'
+                : '#fde047';
+      spawnBurstParticles(this.particles, 0.5, 0.54, burstColor, 14);
     }
   }
 

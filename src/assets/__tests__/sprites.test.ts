@@ -4,6 +4,7 @@ import { STARTER_COMPANIONS, STARTER_ITEMS } from '../../data/items';
 import { selectEnemySpriteFrame } from '../../renderer/combat/enemyRenderer';
 import {
   ALL_ENEMY_SPRITE_TAGS,
+  BASE_ENEMY_SPRITE_TAGS,
   COMPANION_ICON_MANIFEST,
   ENEMY_SPRITE_MANIFEST,
   ENV_SPRITE_MANIFEST,
@@ -80,7 +81,8 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
 
     const parsed = parseAsepriteMetadata(full12FrameJson);
     expect(parsed.frames).toHaveLength(12);
-    expect(ALL_ENEMY_SPRITE_TAGS).toHaveLength(7);
+    expect(BASE_ENEMY_SPRITE_TAGS).toHaveLength(7);
+    expect(ALL_ENEMY_SPRITE_TAGS).toHaveLength(11);
     expect(parsed.tags.idle).toEqual({ from: 0, to: 1, direction: 'pingpong' });
     expect(parsed.tags.approach).toEqual({ from: 2, to: 3, direction: 'forward' });
     expect(parsed.tags.telegraph).toEqual({ from: 4, to: 6, direction: 'forward' });
@@ -88,6 +90,82 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
     expect(parsed.tags.stagger).toEqual({ from: 9, to: 9, direction: 'forward' });
     expect(parsed.tags.hit).toEqual({ from: 10, to: 10, direction: 'forward' });
     expect(parsed.tags.death).toEqual({ from: 11, to: 11, direction: 'forward' });
+    // Legacy 12-frame JSON falls back optional alt/sig tags cleanly to telegraph/strike
+    expect(parsed.tags.telegraph_alt).toEqual(parsed.tags.telegraph);
+    expect(parsed.tags.strike_alt).toEqual(parsed.tags.strike);
+    expect(parsed.tags.telegraph_sig).toEqual(parsed.tags.telegraph);
+    expect(parsed.tags.strike_sig).toEqual(parsed.tags.strike);
+
+    // Full 22-frame Boss JSON parses all 11 tags cleanly and selects alt/signature frames
+    const full22FrameBossJson = {
+      frames: Array.from({ length: 22 }, (_, idx) => ({
+        frame: { x: idx * 64, y: 0, w: 64, h: 64 },
+        duration: 150,
+      })),
+      meta: {
+        frameTags: [
+          ...full12FrameJson.meta.frameTags,
+          { name: 'telegraph_alt', from: 12, to: 14, direction: 'forward' },
+          { name: 'strike_alt', from: 15, to: 16, direction: 'forward' },
+          { name: 'telegraph_sig', from: 17, to: 19, direction: 'forward' },
+          { name: 'strike_sig', from: 20, to: 21, direction: 'forward' },
+        ],
+      },
+    };
+    const parsed22 = parseAsepriteMetadata(full22FrameBossJson);
+    expect(parsed22.frames).toHaveLength(22);
+    expect(parsed22.tags.telegraph_alt).toEqual({ from: 12, to: 14, direction: 'forward' });
+    expect(parsed22.tags.strike_alt).toEqual({ from: 15, to: 16, direction: 'forward' });
+    expect(parsed22.tags.telegraph_sig).toEqual({ from: 17, to: 19, direction: 'forward' });
+    expect(parsed22.tags.strike_sig).toEqual({ from: 20, to: 21, direction: 'forward' });
+
+    const bossDummy = {
+      distance: 0,
+      phase: 'telegraph' as const,
+      phaseElapsedSec: 0.85,
+      phaseDurationSec: 1.0,
+      feintRemainingSec: 0,
+      counterStanceRemainingSec: 0,
+      approachDurationSec: 0.9,
+      currentDefenseType: 'dodge_only' as const,
+    };
+    expect(
+      selectEnemySpriteFrame({
+        enemy: { ...bossDummy, activeMove: { animVariant: 'alt' } },
+        tags: parsed22.tags,
+        bobClock: 0,
+        enemyHitAnimRemainingSec: 0,
+        enemyStrikeAnimRemainingSec: 0,
+        enemyStaggerAnimRemainingSec: 0,
+        isPunishActive: false,
+        sweetSpotSec: 0.26,
+      }),
+    ).toEqual({ tag: 'telegraph_alt', frameIndex: 14 });
+    expect(
+      selectEnemySpriteFrame({
+        enemy: { ...bossDummy, activeMove: { animVariant: 'signature' } },
+        tags: parsed22.tags,
+        bobClock: 0,
+        enemyHitAnimRemainingSec: 0,
+        enemyStrikeAnimRemainingSec: 0,
+        enemyStaggerAnimRemainingSec: 0,
+        isPunishActive: false,
+        sweetSpotSec: 0.26,
+      }),
+    ).toEqual({ tag: 'telegraph_sig', frameIndex: 19 });
+    expect(
+      selectEnemySpriteFrame({
+        enemy: { ...bossDummy, phase: 'recover' },
+        tags: parsed22.tags,
+        bobClock: 0,
+        enemyHitAnimRemainingSec: 0,
+        enemyStrikeAnimRemainingSec: 0.16,
+        enemyStrikeAnimVariant: 'signature',
+        enemyStaggerAnimRemainingSec: 0,
+        isPunishActive: false,
+        sweetSpotSec: 0.26,
+      }),
+    ).toEqual({ tag: 'strike_sig', frameIndex: 20 });
 
     // Partial/legacy metadata lacking approach, strike, or stagger falls back cleanly to idle
     const partialJson = {
