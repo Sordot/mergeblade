@@ -12,7 +12,7 @@ import {
   TIMING_TUNING,
 } from './constants';
 import { drawEnemyStatusMicroParticles } from './particles';
-import type { DyingEnemyVfx, EnemyGhostHpState } from './types';
+import type { DyingEnemyVfx, EnemyGhostHpState, RenderedEnemyBounds } from './types';
 
 const STATUS_PILL_SCRATCH = [
   { text: '', bg: '', border: '', fg: '' },
@@ -35,6 +35,8 @@ export interface DrawEnemyParams {
   punishMultiplier: number;
   reducedMotion: boolean;
   highContrast: boolean;
+  /** Optional reusable struct populated in-place with exact rendered sprite bounds & HUD ceiling. */
+  outBounds?: RenderedEnemyBounds;
 }
 
 export interface EnemyAnimSelectionInput {
@@ -191,6 +193,7 @@ export function drawEnemy(
     punishMultiplier,
     reducedMotion,
     highContrast,
+    outBounds,
   } = params;
   const { x, footY, scale } = getEnemyScreenAnchor(w, h, enemy.distance);
   const refScale = getRefScale(h);
@@ -282,6 +285,8 @@ export function drawEnemy(
     enemyStaggerAnimRemainingSec > 0 ||
     (isPunishActive && (enemy.phase === 'recover' || enemy.phase === 'idle'));
   const enemySprite = spriteAtlas.getEnemySprite(enemy.archetype);
+  const spriteDrawSize = enemy.isBoss ? 182 : enemy.isMidBoss ? 168 : 156;
+  let feintJitterX = 0;
 
   if (enemySprite) {
     const sweetSpotSec =
@@ -306,8 +311,7 @@ export function drawEnemy(
     });
 
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
-    const spriteDrawSize = enemy.isBoss ? 182 : enemy.isMidBoss ? 168 : 156;
-    const feintJitterX =
+    feintJitterX =
       !reducedMotion && tag === 'telegraph' && enemy.feintRemainingSec > 0
         ? Math.sin(bobClock * 42) * 3.5 * getFeelConfig().feintShudderScale
         : 0;
@@ -425,14 +429,17 @@ export function drawEnemy(
     ctx.restore();
   }
 
-  // Overhead enemy nameplate & obsidian-framed HP bar with delayed gold ghost drain
+  // Overhead enemy nameplate & obsidian-framed HP bar cleanly lifted above tall overhead weapons
   const barW = Math.max(
     enemy.isBoss ? 108 : enemy.isMidBoss ? 86 : 66,
     (enemy.isBoss ? 168 : enemy.isMidBoss ? 148 : 124) * scale,
   );
   const barH = Math.max(5, (enemy.isBoss ? 10 : enemy.isMidBoss ? 9 : 8) * scale);
   const barX = ex - barW * 0.5;
-  const barY = ey - (enemy.isBoss ? 148 : enemy.isMidBoss ? 138 : 128) * scale;
+  const barY = Math.max(
+    54 * refScale,
+    ey - (enemy.isBoss ? 226 : enemy.isMidBoss ? 210 : 196) * scale,
+  );
 
   ctx.fillStyle = 'rgba(11, 7, 20, 0.9)';
   ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
@@ -494,6 +501,7 @@ export function drawEnemy(
 
   // Compact elemental status pills directly beneath enemy HP bar (zero per-frame array churn)
   const st = enemy.statuses;
+  let hudBottomY = barY + barH;
   if (
     st.burnStacks > 0 ||
     st.chillRemainingSec > 0 ||
@@ -539,6 +547,7 @@ export function drawEnemy(
     const totalW = pillCount * pillW + (pillCount - 1) * gap;
     let cursorX = ex - totalW * 0.5;
     const pillY = barY + barH + 5;
+    hudBottomY = pillY + pillH;
 
     ctx.save();
     ctx.font = `800 ${Math.max(9, Math.round(10 * refScale))}px system-ui, sans-serif`;
@@ -558,6 +567,19 @@ export function drawEnemy(
       cursorX += pillW + gap;
     }
     ctx.restore();
+  }
+
+  // Expose exact drawn sprite bounds & HUD ceiling into reusable struct (zero allocations)
+  if (outBounds) {
+    outBounds.x = ex + (-spriteDrawSize * 0.5 + feintJitterX) * scale;
+    outBounds.y = ey + (-spriteDrawSize + 10) * scale;
+    outBounds.width = spriteDrawSize * scale;
+    outBounds.height = spriteDrawSize * scale;
+    outBounds.centerX = ex;
+    outBounds.scale = scale;
+    outBounds.hpBarTopY = barY;
+    outBounds.hudBottomY = hudBottomY;
+    outBounds.valid = true;
   }
 
   // Crisp PUNISH pill above enemy HP bar during Perfect Parry window (lightweight multi-stroke glow)

@@ -110,3 +110,19 @@ export interface EnemyGhostHpState {
   lastHpRatio: number;
   holdSec: number;
 }
+
+/**
+ * Reusable zero-allocation struct populated by `drawEnemy` each frame with the
+ * exact screen-space sprite bounding box and overhead HP/status HUD bottom edge.
+ */
+export interface RenderedEnemyBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  centerX: number;
+  scale: number;
+  hudBottomY: number;
+  hpBarTopY: number;
+  valid: boolean;
+}

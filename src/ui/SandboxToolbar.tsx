@@ -22,8 +22,12 @@ const DEV_WEAPON_OPTIONS = [
   { id: 'obsidian_greatsword', archetype: 'greatsword', label: 'Greatsword' },
 ] as const;
 
+type NumericFeelKey = {
+  [K in keyof FeelRuntimeConfig]: FeelRuntimeConfig[K] extends number ? K : never;
+}[keyof FeelRuntimeConfig];
+
 interface FeelSliderDef {
-  key: keyof FeelRuntimeConfig;
+  key: NumericFeelKey;
   label: string;
   min: number;
   max: number;
@@ -53,6 +57,14 @@ const FEEL_SLIDERS: readonly FeelSliderDef[] = [
     label: 'Cam Shake',
     min: 0,
     max: 2,
+    step: 0.05,
+    format: (v) => `${v.toFixed(2)}x`,
+  },
+  {
+    key: 'telegraphRingScale',
+    label: 'Ring Scale',
+    min: 0.6,
+    max: 1.4,
     step: 0.05,
     format: (v) => `${v.toFixed(2)}x`,
   },
@@ -132,8 +144,13 @@ export function SandboxToolbar() {
   const toggleManualPause = useGameStore((state) => state.toggleManualPause);
   const setToastMessage = useGameStore((state) => state.setToastMessage);
 
-  const handleSliderChange = (key: keyof FeelRuntimeConfig, value: number) => {
+  const handleSliderChange = (key: NumericFeelKey, value: number) => {
     const updated = updateFeelOverrides({ [key]: value });
+    setFeelConfig(updated);
+  };
+
+  const handleToggleApexDebug = (checked: boolean) => {
+    const updated = updateFeelOverrides({ showApexDebug: checked });
     setFeelConfig(updated);
   };
 
@@ -342,6 +359,17 @@ export function SandboxToolbar() {
           </div>
 
           <div className="feel-tuner-actions">
+            <label
+              className="sandbox-btn"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}
+            >
+              <input
+                type="checkbox"
+                checked={feelConfig.showApexDebug}
+                onChange={(e) => handleToggleApexDebug(e.target.checked)}
+              />
+              <span>Apex Debug</span>
+            </label>
             <button type="button" className="sandbox-btn" onClick={handleResetFeel}>
               Reset Defaults
             </button>

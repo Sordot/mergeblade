@@ -46,7 +46,8 @@ src/
 │       ├── roadRenderer.ts    # Biome skies, moon/mountains, 0.35x parallax silhouettes, perspective road & 5-biome roadside props
 │       ├── particles.ts       # Fixed-pool biome weather, KO/impact bursts, and enemy status micro-particles
 │       ├── enemyRenderer.ts   # 12-frame 7-tag state-driven sprite playback (idle/approach/3-stage telegraph/160ms hitstop-synced strike/stagger/hit/death), 3-layer grounded contact shadows, hit-flash, auras, delayed gold HP ghost bar, status pills
-│       ├── telegraphRenderer.ts # Quick-time sweet-spot target band, WINDOW OPEN lock ring + directional ticks, geometric Shield Crest vs Jagged Chevron emblems, FEINT — HOLD!, COMBO pip dots, high-contrast 4px obsidian backing
+│       ├── telegraphAnchors.ts # Pixel-verified 64x64 frame-6 strike-apex coordinates for all 15 enemies/bosses + per-move overrides & viewport/HUD clamping
+│       ├── telegraphRenderer.ts # Compact hollow strike-apex reticle (13–17px target band, translucent center, 4-pt pixel glint, WINDOW OPEN lock ticks, high-contrast rim pip), decoupled upper action pill & dev apex debug crosshair
 │       ├── weaponRenderer.ts  # Foreground weapon viewmodel rig (portrait clearance), tapered slash trails, guard/dodge motion
 │       └── floatingText.ts    # 3-zone spatial text manager, hard 2px obsidian drop shadows, elastic pop-in physics, ballistic arcs, 180ms tick coalescing, chamfered obsidian Verdict Pills & Wave Outro banner
 └── ui/          # React 19 views + modular Obsidian & Gold design system (`src/ui/styles/{tokens,primitives,title,combat,backpack,modals}.css`)
@@ -84,11 +85,11 @@ scripts/
 | Wave Duration | `20.0s` (W1–4) / `22.0s` (W6+) | Enters Finish-the-Fight overtime if an enemy is alive at timer expiry. Wave 5 Mid-Boss & Wave 10/Endless Bosses have no timer cutoff. |
 | Spawn Cutoff | `-2.0s` (`18s` / `20s`) | Halts all new enemy spawns (including on-kill respawns) inside the final `2.0s` of a timed wave. |
 | Wave-End Outro Beat | `1.2s` | Emits `wave_outro_start` (hitstop + banner) before transitioning to `wave_clear` (or `run_victory` on Wave 10 Road Boss kill). |
-| Tap-Only Attack & Commit | `0.15s–0.32s` (`0.24s+` Spec) | Holding Attack never auto-swings (`triggerPlayerAttack` fires strictly on discrete press/tap). Tight **`65ms` Attack tap buffer** queues tail-end rhythmic taps while ignoring frantic mashing (`> 65ms`). Tight **`45ms` Defend micro-buffer** catches tail-end guard presses while rejecting early mid-swing commits (`> 45ms`). |
+| Tap-Only Attack & Commit | `0.15s–0.32s` (`0.24s+` Spec) | Holding Attack never auto-swings (`triggerPlayerAttack` fires strictly on discrete press/tap). Tight **`100ms` Attack tap buffer** queues tail-end rhythmic taps while ignoring frantic mashing (`> 100ms`). Tight **`75ms` Defend micro-buffer** catches tail-end guard presses while rejecting early mid-swing commits (`> 75ms`). |
 | Heavy Weapon Stagger | `0.10s–0.25s` (Mid 75%, Boss 50%) | Heavy hits extend enemy `recover`/`idle` cleanly without stunlocking (per-cycle cap: **`0.45s` standard / `0.30s` Mid-Boss / `0.22s` Boss**; never cancels Boss/Mid-Boss telegraphs or feints/combos; 1× `0.06s` Punish pushback on standard foes). |
-| `block_only` — Perfect Parry | `<= 0.18s + bonus` (cap `0.33s`) | `100%` mitigation, `+0.45s` enemy recovery stagger, cracks Armor Poise, triggers Defend companion shield bonus, `1.5s` Punish Window (`1.5x+` dmg). |
+| `block_only` — Perfect Parry | `<= 0.23s + bonus` (cap `0.38s`) | `100%` mitigation, `+0.45s` enemy recovery stagger, cracks Armor Poise, triggers Defend companion shield bonus, `1.5s` Punish Window (`1.5x+` dmg). |
 | `block_only` — Normal Block | `> parry window` | `65%` mitigation (`35%` base chip leak further reduced by player Armor, applied to shield then HP), `0.12s` post-block cooldown. |
-| `dodge_only` — Tight Dodge | `<= 0.20s + bonus` (cap `0.25s`) | `100%` evasion (`<= 0.10s` Perfect Dodge accelerates Heal companion cooldown by `0.75s` and sets `0s` cd), clears `defendHeld`. |
+| `dodge_only` — Tight Dodge | `<= 0.26s + bonus` (cap `0.31s`) | `100%` evasion (`<= 0.13s` Perfect Dodge accelerates Heal companion cooldown by `0.75s` and sets `0s` cd), clears `defendHeld`. |
 | `dodge_only` — Guard Crush | `> dodge window` | Holding Guard early shatters stance: **`1.25×` enemy damage** (bypassing block mitigation), `defendHeld = false`, `0.35s` stagger lockout (`guard_crushed`). |
 | Armor Poise (`isArmored`) | `0.6x` normal ATK | Shieldbearers, Mid-Boss Champions & Armored Bosses take 40% less basic attack damage until cracked by Perfect Parry, Special, Ultimate, or **2 Warhammer hits** (`armor_cracked`). |
 | Shield Economy & Cap (`Slice 4.7`) | `÷ 5` (`0.20×`, min `1`), Cap `50%` Max HP | Global `scaleShieldGain(raw)` cuts Defend companion shields (interval/telegraph/Parry bonus) by `5×` (`min 1`); Ultimate shield reduced `25% -> 5%` Max HP (`ULTIMATE_SHIELD_HP_RATIO = 0.05`). |

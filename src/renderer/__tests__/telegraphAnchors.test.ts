@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { ALL_ENEMIES } from '../../data/enemies';
+import {
+  DEFAULT_STRIKE_APEX_ANCHOR,
+  ENEMY_STRIKE_APEX_ANCHORS,
+  MOVE_STRIKE_APEX_OVERRIDES,
+  getStrikeApexAnchor,
+  resolveEnemyStrikeApex,
+  type ResolvedStrikeApex,
+} from '../combat/telegraphAnchors';
+
+describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
+  it('defines explicit valid 64x64 frame coordinates for all 15 enemies and Road Bosses', () => {
+    expect(ALL_ENEMIES).toHaveLength(15);
+
+    for (const enemy of ALL_ENEMIES) {
+      const anchor = ENEMY_STRIKE_APEX_ANCHORS[enemy.id];
+      expect(anchor, `Missing strike-apex anchor for enemy "${enemy.id}"`).toBeDefined();
+      expect(Number.isInteger(anchor.px)).toBe(true);
+      expect(Number.isInteger(anchor.py)).toBe(true);
+      expect(anchor.px).toBeGreaterThanOrEqual(0);
+      expect(anchor.px).toBeLessThanOrEqual(63);
+      expect(anchor.py).toBeGreaterThanOrEqual(0);
+      expect(anchor.py).toBeLessThanOrEqual(63);
+    }
+  });
+
+  it('validates all per-move overrides reference real enemies/moves with valid 0..63 coordinates', () => {
+    const enemyMap = new Map(ALL_ENEMIES.map((e) => [e.id, e]));
+
+    for (const [key, anchor] of Object.entries(MOVE_STRIKE_APEX_OVERRIDES)) {
+      const [enemyId, moveId] = key.split(':');
+      const enemy = enemyMap.get(enemyId);
+      expect(enemy, `Override "${key}" references unknown enemy`).toBeDefined();
+      const hasMove =
+        enemy!.moves.some((m) => m.id === moveId) ||
+        enemy!.approachShot?.move.id === moveId;
+      expect(hasMove, `Override "${key}" references unknown move "${moveId}"`).toBe(true);
+      expect(anchor.px).toBeGreaterThanOrEqual(0);
+      expect(anchor.px).toBeLessThanOrEqual(63);
+      expect(anchor.py).toBeGreaterThanOrEqual(0);
+      expect(anchor.py).toBeLessThanOrEqual(63);
+    }
+  });
+
+  it('resolves per-move overrides when present and falls back cleanly to enemy default or generic fallback', () => {
+    // Specific override (Bone Slinger boot kick vs default bow shot)
+    expect(getStrikeApexAnchor('bone_slinger', 'bone_kick')).toEqual(
+      MOVE_STRIKE_APEX_OVERRIDES['bone_slinger:bone_kick'],
+    );
+    expect(getStrikeApexAnchor('bone_slinger', 'bone_arrow')).toEqual(
+      ENEMY_STRIKE_APEX_ANCHORS.bone_slinger,
+    );
+
+    // Shieldbearer shield bash vs spear thrust
+    expect(getStrikeApexAnchor('shieldbearer', 'shield_bash')).toEqual(
+      MOVE_STRIKE_APEX_OVERRIDES['shieldbearer:shield_bash'],
+    );
+    expect(getStrikeApexAnchor('shieldbearer', 'spear_thrust')).toEqual(
+      ENEMY_STRIKE_APEX_ANCHORS.shieldbearer,
+    );
+
+    // Unknown enemy falls back cleanly to { px: 32, py: 24 }
+    expect(getStrikeApexAnchor('unknown_void_foe', 'mystery_slash')).toEqual(
+      DEFAULT_STRIKE_APEX_ANCHOR,
+    );
+  });
+
+  it('maps sprite frame coordinates accurately into screen space and clamps safely inside viewport & HUD bounds', () => {
+    // 1. Exact un-clamped mapping on centered 156x156 sprite
+    const spriteRect = { x: 222, y: 295, width: 156, height: 156 };
+    const viewport = { width: 600, height: 640, hudSafeTopY: 220 };
+    const resolved = resolveEnemyStrikeApex(
+      'road_bandit',
+      'quick_slash',
+      spriteRect,
+      viewport,
+      16,
+    );
+    const expectedX = 222 + ((58 + 0.5) / 64) * 156;
+    const expectedY = 295 + ((7 + 0.5) / 64) * 156;
+    expect(resolved.x).toBeCloseTo(expectedX, 4);
+    expect(resolved.y).toBeCloseTo(expectedY, 4);
+    expect(resolved.px).toBe(58);
+    expect(resolved.py).toBe(7);
+    expect(resolved.clamped).toBe(false);
+
+    // 2. Clamping against top HUD safe floor for tall overhead weapons (Obsidian Warden)
+    const highSpriteRect = { x: 110, y: 120, width: 182, height: 182 };
+    const tightViewport = { width: 390, height: 640, hudSafeTopY: 160 };
+    const clampedTop = resolveEnemyStrikeApex(
+      'obsidian_warden',
+      'citadel_breaker',
+      highSpriteRect,
+      tightViewport,
+      18,
+    );
+    // Raw y = 120 + (6.5 / 64) * 182 = 138.48 < hudSafeTopY(160) + margin(26) = 186
+    expect(clampedTop.y).toBe(186);
+    expect(clampedTop.clamped).toBe(true);
+
+    // 3. Clamping against right screen edge & zero-allocation out-param reuse
+    const rightEdgeRect = { x: 290, y: 260, width: 156, height: 156 };
+    const scratch: ResolvedStrikeApex = { x: 0, y: 0, px: 0, py: 0, clamped: false };
+    const ret = resolveEnemyStrikeApex(
+      'road_bandit',
+      'quick_slash',
+      rightEdgeRect,
+      { width: 390, height: 640, hudSafeTopY: 120 },
+      16,
+      scratch,
+    );
+    expect(ret).toBe(scratch);
+    // Raw x = 290 + (58.5 / 64) * 156 = 432.59 > 390 - 24 = 366
+    expect(scratch.x).toBe(366);
+    expect(scratch.clamped).toBe(true);
+  });
+});

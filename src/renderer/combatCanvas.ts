@@ -55,6 +55,7 @@ import type {
   CanvasRenderOptions,
   DyingEnemyVfx,
   EnemyGhostHpState,
+  RenderedEnemyBounds,
   ScreenFlashState,
   WeaponAnimState,
 } from './combat/types';
@@ -96,6 +97,17 @@ export class CombatCanvasRenderer {
   private readonly floatingTextState = createFloatingTextState();
   private readonly particles: HitParticlePool = createHitParticlePool();
   private readonly ambientParticles: AmbientParticle[] = createAmbientParticlePool();
+  private readonly renderedEnemyBounds: RenderedEnemyBounds = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    centerX: 0,
+    scale: 1,
+    hudBottomY: 0,
+    hpBarTopY: 0,
+    valid: false,
+  };
 
   public resetVfx(): void {
     this.hitstopRemainingSec = 0;
@@ -844,6 +856,7 @@ export class CombatCanvasRenderer {
     }
 
     // 3b. Active enemy scaled along perspective road
+    this.renderedEnemyBounds.valid = false;
     if (combat.enemy) {
       const effectiveBlockBonusSec =
         combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec;
@@ -861,9 +874,10 @@ export class CombatCanvasRenderer {
         punishMultiplier: combat.loadout.punishDamageMultiplier,
         reducedMotion,
         highContrast,
+        outBounds: this.renderedEnemyBounds,
       });
 
-      // 4. High-contrast Block-Only / Dodge-Only telegraph emblems, rings & move label
+      // 4. Compact strike-apex quick-time reticle & decoupled upper action pill
       if (combat.enemy.phase === 'telegraph') {
         drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
           bobClock: this.bobClock,
@@ -871,6 +885,7 @@ export class CombatCanvasRenderer {
           reducedMotion,
           blockWindowBonusSec: effectiveBlockBonusSec,
           dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
+          enemyBounds: this.renderedEnemyBounds,
         });
       }
     }

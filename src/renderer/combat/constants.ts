@@ -101,8 +101,10 @@ export interface FeelRuntimeConfig {
   cameraMotionScale: number;
   cameraShakeScale: number;
   telegraphRingEaseExponent: number;
+  telegraphRingScale: number;
   feintShudderScale: number;
   windowOpenFlashOpacity: number;
+  showApexDebug: boolean;
 }
 
 export const DEFAULT_FEEL_CONFIG: Readonly<FeelRuntimeConfig> = {
@@ -110,8 +112,10 @@ export const DEFAULT_FEEL_CONFIG: Readonly<FeelRuntimeConfig> = {
   cameraMotionScale: 1.0,
   cameraShakeScale: 1.0,
   telegraphRingEaseExponent: 1.22,
+  telegraphRingScale: 1.0,
   feintShudderScale: 1.0,
   windowOpenFlashOpacity: 0.85,
+  showApexDebug: false,
 } as const;
 
 const liveFeelConfig: FeelRuntimeConfig = { ...DEFAULT_FEEL_CONFIG };
@@ -142,11 +146,17 @@ export function updateFeelOverrides(partial: Partial<FeelRuntimeConfig>): FeelRu
       1.8,
     );
   }
+  if (partial.telegraphRingScale !== undefined) {
+    liveFeelConfig.telegraphRingScale = clampFeelNumber(partial.telegraphRingScale, 0.6, 1.4);
+  }
   if (partial.feintShudderScale !== undefined) {
     liveFeelConfig.feintShudderScale = clampFeelNumber(partial.feintShudderScale, 0, 2);
   }
   if (partial.windowOpenFlashOpacity !== undefined) {
     liveFeelConfig.windowOpenFlashOpacity = clampFeelNumber(partial.windowOpenFlashOpacity, 0, 1);
+  }
+  if (partial.showApexDebug !== undefined) {
+    liveFeelConfig.showApexDebug = Boolean(partial.showApexDebug);
   }
   return { ...liveFeelConfig };
 }
@@ -274,15 +284,18 @@ export const CAMERA_TUNING = {
 } as const;
 
 export const TELEGRAPH_TUNING = {
-  targetRadius: 32,
-  outerExpandRadius: 46,
-  sweetSpotBlockSec: 0.18,
-  sweetSpotBlockMaxSec: 0.33,
-  sweetSpotDodgeSec: 0.2,
-  sweetSpotDodgeMaxSec: 0.25,
+  /** Compact target sweet-spot inner radius (~13–17px at standard 1x scale; ~53% smaller than Slice 4.5). */
+  targetRadius: 15,
+  /** Compact outer ring contraction span (starts at ~32–40px total radius, snapping into targetRadius). */
+  outerExpandRadius: 21,
+  sweetSpotBlockSec: 0.23,
+  sweetSpotBlockMaxSec: 0.38,
+  sweetSpotDodgeSec: 0.26,
+  sweetSpotDodgeMaxSec: 0.31,
   windowOpenFlashDurationSec: 0.07,
+  highContrastScaleMult: 1.18,
   highContrastStrokeMult: 1.35,
-  feintShudderAmp: 3.5,
+  feintShudderAmp: 2.6,
   colors: {
     blockRing: '#38bdf8',
     blockAccent: '#fde047',
