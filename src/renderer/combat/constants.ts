@@ -2,7 +2,12 @@ import type { BiomePalette, Rarity, WeaponVisualArchetype } from '../../engine';
 import type { EnemyScreenAnchor, FloatingTextTier } from './types';
 
 export interface WeaponFeelProfile {
+  /** Hitstop freeze duration (ms) on normal non-crit hits. */
   hitstopMs: number;
+  /** Hitstop freeze duration (ms) on Crit / Punish hits. */
+  critHitstopMs: number;
+  /** Base screen shake magnitude (px) on normal non-crit hits (0 = rock-steady). */
+  normalShakePx: number;
   cameraLungeScale: number;
   cameraShakeScale: number;
   slashArcWidth: number;
@@ -13,16 +18,20 @@ export interface WeaponFeelProfile {
 
 export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, WeaponFeelProfile>> = {
   dagger: {
-    hitstopMs: 22,
+    hitstopMs: 0,
+    critHitstopMs: 14,
+    normalShakePx: 0,
     cameraLungeScale: 0.65,
-    cameraShakeScale: 0.65,
+    cameraShakeScale: 0.85,
     slashArcWidth: 4.6,
     slashArcSpan: 0.68,
     swingDurationSec: 0.14,
     slashStyle: 'flick',
   },
   sword: {
-    hitstopMs: 38,
+    hitstopMs: 12,
+    critHitstopMs: 22,
+    normalShakePx: 0,
     cameraLungeScale: 1.0,
     cameraShakeScale: 1.0,
     slashArcWidth: 6.5,
@@ -31,44 +40,54 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     slashStyle: 'slash',
   },
   axe: {
-    hitstopMs: 55,
-    cameraLungeScale: 1.2,
-    cameraShakeScale: 1.22,
+    hitstopMs: 22,
+    critHitstopMs: 34,
+    normalShakePx: 0.8,
+    cameraLungeScale: 1.18,
+    cameraShakeScale: 1.15,
     slashArcWidth: 8.6,
     slashArcSpan: 1.15,
     swingDurationSec: 0.25,
     slashStyle: 'cleave',
   },
   warhammer: {
-    hitstopMs: 75,
-    cameraLungeScale: 1.35,
-    cameraShakeScale: 1.38,
+    hitstopMs: 34,
+    critHitstopMs: 48,
+    normalShakePx: 1.1,
+    cameraLungeScale: 1.32,
+    cameraShakeScale: 1.32,
     slashArcWidth: 10.5,
     slashArcSpan: 0.9,
     swingDurationSec: 0.3,
     slashStyle: 'crush',
   },
   arcane_staff: {
-    hitstopMs: 65,
-    cameraLungeScale: 1.18,
-    cameraShakeScale: 1.2,
+    hitstopMs: 26,
+    critHitstopMs: 40,
+    normalShakePx: 0.9,
+    cameraLungeScale: 1.15,
+    cameraShakeScale: 1.18,
     slashArcWidth: 9.0,
     slashArcSpan: 1.12,
     swingDurationSec: 0.31,
     slashStyle: 'arcane',
   },
   greatsword: {
-    hitstopMs: 85,
-    cameraLungeScale: 1.45,
-    cameraShakeScale: 1.45,
+    hitstopMs: 42,
+    critHitstopMs: 56,
+    normalShakePx: 1.2,
+    cameraLungeScale: 1.4,
+    cameraShakeScale: 1.42,
     slashArcWidth: 12.0,
     slashArcSpan: 1.26,
     swingDurationSec: 0.34,
     slashStyle: 'cleave',
   },
   unarmed: {
-    hitstopMs: 30,
-    cameraLungeScale: 0.85,
+    hitstopMs: 0,
+    critHitstopMs: 14,
+    normalShakePx: 0,
+    cameraLungeScale: 0.8,
     cameraShakeScale: 0.85,
     slashArcWidth: 5.4,
     slashArcSpan: 0.78,
@@ -171,22 +190,51 @@ export const ROAD_PERSPECTIVE = {
   segmentCount: 7,
 } as const;
 
+/** Minimum interval (s) between standard hitstops so rapid bursts never chain freezes. */
+export const HITSTOP_COOLDOWN_SEC = 0.22;
+
 export const HITSTOP_TUNING = {
-  ultimate: 0.06,
-  special: 0.05,
-  punish: 0.044,
-  crit: 0.048,
-  perfectParry: 0.055,
-  perfectDodge: 0.044,
-  guardCrush: 0.065,
-  comboDefended: 0.05,
-  counterReflected: 0.055,
-  counterShattered: 0.06,
-  enemyDefeated: 0.06,
-  shockDischarge: 0.036,
-  waveOutro: 0.085,
-  armorCracked: 0.055,
-  bossEnraged: 0.075,
+  ultimate: 0.048,
+  special: 0.036,
+  punish: 0.022,
+  crit: 0.022,
+  perfectParry: 0.045,
+  perfectDodge: 0.032,
+  guardCrush: 0.055,
+  comboDefended: 0.036,
+  counterReflected: 0.042,
+  counterShattered: 0.044,
+  enemyDefeated: 0.042,
+  bossDefeated: 0.056,
+  shockDischarge: 0.022,
+  waveOutro: 0.065,
+  armorCracked: 0.038,
+  bossEnraged: 0.055,
+} as const;
+
+export const SHAKE_TUNING = {
+  maxDesktopPx: 5.5,
+  maxPortraitPx: 3.5,
+  portraitBreakpointPx: 768,
+  expDecayRate: 3.4,
+  normalDurationSec: 0.12,
+  impactDurationSec: 0.14,
+  majorDurationSec: 0.16,
+  critPunishBasePx: 2.1,
+  specialBasePx: 2.8,
+  ultimateBasePx: 4.0,
+  normalBlockPx: 1.4,
+  perfectParryPx: 2.8,
+  enemyDefeatedPx: 3.2,
+  bossDefeatedPx: 3.5,
+  shockDischargePx: 1.8,
+  armorCrackedPx: 3.0,
+  counterShatteredPx: 3.0,
+  playerHitPx: 3.4,
+  counterReflectedPx: 3.8,
+  waveOutroPx: 3.5,
+  guardCrushPx: 4.8,
+  bossEnragedPx: 5.2,
 } as const;
 
 export const TIMING_TUNING = {
@@ -216,13 +264,13 @@ export const CAMERA_TUNING = {
   attackStrengthBasic: 0.42,
   attackStrengthSpecial: 0.75,
   attackStrengthUltimate: 1.0,
-  attackLungeY: -6.5,
-  attackZoomScale: 0.042,
-  dodgeSwayX: -16,
-  dodgeSwayY: 3,
-  dodgeTiltRad: -0.022,
-  blockRecoilY: 5.5,
-  blockShrinkScale: 0.016,
+  attackLungeY: -4.8,
+  attackZoomScale: 0.03,
+  dodgeSwayX: -12,
+  dodgeSwayY: 2.2,
+  dodgeTiltRad: -0.016,
+  blockRecoilY: 4.1,
+  blockShrinkScale: 0.012,
 } as const;
 
 export const TELEGRAPH_TUNING = {
@@ -270,6 +318,7 @@ export const FLOATING_TEXT_TUNING = {
 export const PARTICLE_TUNING = {
   ambientPoolCount: 26,
   ambientReducedCount: 8,
+  maxBurstParticles: 64,
   hitGravityYNorm: 0.55,
 } as const;
 

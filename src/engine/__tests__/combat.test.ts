@@ -1959,4 +1959,57 @@ describe('Pure Combat Simulation Engine', () => {
     expect(afterCommit.state.player.defendBufferRemainingSec).toBe(0);
     expect(afterCommit.events.some((e) => e.type === 'player_defend_start')).toBe(true);
   });
+
+  it('clears punishWindowRemainingSec immediately on enemy kill while preserving defenseStreak into the next enemy', () => {
+    const swordGrid = placeItem(
+      createEmptyGrid(),
+      createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'sw_punish_kill'),
+      0,
+      0,
+      0,
+    );
+    const loadout = computePlayerLoadout(swordGrid);
+    const bandit = ENEMIES_BY_ID.road_bandit;
+
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [bandit]);
+    state = spawnCombatEnemy(state, bandit, 0);
+
+    // Advance into Road Bandit's block_only opener telegraph and land a Perfect Parry
+    state = advanceUntilPhase(state, 'telegraph', 120, () => 0.99).state;
+    expect(state.enemy?.currentDefenseType).toBe('block_only');
+    state = advanceCombat(state, state.enemy!.phaseDurationSec - 0.08, 0.01).state;
+    const parried = advanceCombat(pressPlayerDefend(state).state, 0.1, 0.01);
+    expect(parried.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+    expect(parried.state.player.punishWindowRemainingSec).toBeGreaterThan(1.3);
+    expect(parried.state.player.defenseStreak).toBe(1);
+
+    // Release guard and drop enemy HP to 1 so the next Punish strike kills immediately
+    let preKill = releasePlayerDefend(parried.state).state;
+    preKill = {
+      ...preKill,
+      player: {
+        ...preKill.player,
+        attackCooldownRemainingSec: 0,
+        defendCooldownRemainingSec: 0,
+      },
+      enemy: {
+        ...preKill.enemy!,
+        hp: 1,
+      },
+    };
+
+    const killRes = triggerPlayerAttack(preKill, () => 0.99);
+    expect(killRes.events.some((e) => e.type === 'enemy_defeated')).toBe(true);
+    expect(killRes.state.enemy).toBeNull();
+    // Punish Window clears immediately on kill; defenseStreak is preserved across kills
+    expect(killRes.state.player.punishWindowRemainingSec).toBe(0);
+    expect(killRes.state.player.defenseStreak).toBe(1);
+
+    // Advance past inter-spawn delay so the next enemy spawns and approaches: Punish remains 0
+    const afterNextSpawn = advanceCombat(killRes.state, INTER_SPAWN_DELAY_SEC + 0.15, 0.05);
+    expect(afterNextSpawn.state.enemy).not.toBeNull();
+    expect(afterNextSpawn.state.enemy!.phase).toBe('approaching');
+    expect(afterNextSpawn.state.player.punishWindowRemainingSec).toBe(0);
+    expect(afterNextSpawn.state.player.defenseStreak).toBe(1);
+  });
 });

@@ -84,23 +84,134 @@ function resolveAudioContextCtor(): AudioContextCtor | null {
   return win.AudioContext ?? win.webkitAudioContext ?? null;
 }
 
+export const MAX_CONCURRENT_SFX_VOICES = 12;
+
+type NoiseFlavor = 'white' | 'pink';
+
+interface TrackedSfxVoice {
+  priority: 1 | 2 | 3;
+  stopAndCleanup: () => void;
+}
+
 // Cycling non-repeating offsets in [-1, 1] for organic anti-fatigue micro-variance
 const JITTER_OFFSETS = [-0.82, 0.54, -0.31, 0.91, -0.58, 0.24, 0.73, -0.95, 0.12, -0.44] as const;
 
 /**
  * Mastered zero-dependency Web Audio procedural SFX synthesizer routed through
- * a shared `DynamicsCompressorNode` soft limiter with anti-fatigue pitch/filter
- * jitter, pentatonic `defenseStreak` harmonic progression, and headless fallbacks.
+ * a shared `DynamicsCompressorNode` soft limiter with pooled white/pink noise
+ * buffers, a strict 12-voice concurrency cap with explicit `onended` node
+ * disconnection, anti-fatigue pitch/filter jitter, and pentatonic `defenseStreak` progression.
  */
-class ProceduralSfxEngine {
+export class ProceduralSfxEngine {
   private ctx: AudioContext | null = null;
   private masterBusInput: AudioNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private readonly activeVoices: TrackedSfxVoice[] = [];
   private settings: AudioSettings = loadAudioSettings();
   private readonly listeners = new Set<SettingsListener>();
   private readonly duckListeners = new Set<FanfareDuckListener>();
   private jitterCursor = 0;
   private fallbackStreak = 0;
+
+  public getActiveVoiceCount(): number {
+    return this.activeVoices.length;
+  }
+
+  public getMaxConcurrentVoices(): number {
+    return MAX_CONCURRENT_SFX_VOICES;
+  }
+
+  public hasCachedNoiseBuffers(): { white: boolean; pink: boolean } {
+    return {
+      white: this.whiteNoiseBuffer !== null,
+      pink: this.pinkNoiseBuffer !== null,
+    };
+  }
+
+  /**
+   * Test-only injector for deterministic verification of noise-buffer reuse
+   * and strict 12-voice eviction against a mock AudioContext.
+   */
+  public bindContextForTest(mockCtx: AudioContext | null): void {
+    this.clearAllVoices();
+    this.ctx = mockCtx;
+    this.masterBusInput = mockCtx ? mockCtx.destination : null;
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+    if (mockCtx) {
+      this.initNoiseBuffers(mockCtx);
+    }
+  }
+
+  private clearAllVoices(): void {
+    while (this.activeVoices.length > 0) {
+      const voice = this.activeVoices.pop();
+      voice?.stopAndCleanup();
+    }
+  }
+
+  private reserveVoiceSlot(priority: 1 | 2 | 3): boolean {
+    if (this.activeVoices.length < MAX_CONCURRENT_SFX_VOICES) {
+      return true;
+    }
+    // Evict oldest lowest-priority voice (<= incoming priority)
+    let evictIdx = -1;
+    let lowestPrio = priority;
+    for (let i = 0; i < this.activeVoices.length; i++) {
+      const v = this.activeVoices[i];
+      if (v.priority <= lowestPrio) {
+        if (evictIdx === -1 || v.priority < this.activeVoices[evictIdx].priority) {
+          evictIdx = i;
+          lowestPrio = v.priority;
+        }
+      }
+    }
+    if (evictIdx === -1) {
+      return false;
+    }
+    const [evicted] = this.activeVoices.splice(evictIdx, 1);
+    evicted.stopAndCleanup();
+    return true;
+  }
+
+  private registerVoice(
+    priority: 1 | 2 | 3,
+    sourceNode: OscillatorNode | AudioBufferSourceNode,
+    nodesToDisconnect: AudioNode[],
+  ): void {
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      const idx = this.activeVoices.indexOf(entry);
+      if (idx >= 0) {
+        this.activeVoices.splice(idx, 1);
+      }
+      for (let i = 0; i < nodesToDisconnect.length; i++) {
+        try {
+          nodesToDisconnect[i].disconnect();
+        } catch {
+          // Ignore already-disconnected nodes
+        }
+      }
+    };
+
+    const entry: TrackedSfxVoice = {
+      priority,
+      stopAndCleanup: () => {
+        try {
+          sourceNode.stop();
+        } catch {
+          // Ignore if already stopped
+        }
+        cleanup();
+      },
+    };
+
+    sourceNode.onended = cleanup;
+    this.activeVoices.push(entry);
+  }
 
   public getSettings(): AudioSettings {
     return { ...this.settings };
@@ -239,26 +350,62 @@ class ProceduralSfxEngine {
         this.masterBusInput = ctx.destination;
       }
 
+      // Pre-generate shared reusable white & pink noise buffers once on AudioContext init
+      this.initNoiseBuffers(ctx);
+
       return ctx;
     } catch {
       return null;
     }
   }
 
-  private getNoiseBuffer(ctx: AudioContext): AudioBuffer | null {
-    if (this.noiseBuffer) return this.noiseBuffer;
+  private initNoiseBuffers(ctx: AudioContext): void {
     try {
-      const length = Math.floor(ctx.sampleRate * 0.25);
-      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < length; i++) {
-        data[i] = Math.random() * 2 - 1;
+      const length = Math.max(1, Math.floor(ctx.sampleRate * 0.35));
+      if (!this.whiteNoiseBuffer) {
+        const white = ctx.createBuffer(1, length, ctx.sampleRate);
+        const wData = white.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          wData[i] = Math.random() * 2 - 1;
+        }
+        this.whiteNoiseBuffer = white;
       }
-      this.noiseBuffer = buffer;
-      return buffer;
+      if (!this.pinkNoiseBuffer) {
+        const pink = ctx.createBuffer(1, length, ctx.sampleRate);
+        const pData = pink.getChannelData(0);
+        let b0 = 0;
+        let b1 = 0;
+        let b2 = 0;
+        let b3 = 0;
+        let b4 = 0;
+        let b5 = 0;
+        let b6 = 0;
+        for (let i = 0; i < length; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.969 * b2 + white * 0.153852;
+          b3 = 0.8665 * b3 + white * 0.3104856;
+          b4 = 0.55 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.016898;
+          pData[i] = Math.max(
+            -1,
+            Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11),
+          );
+          b6 = white * 0.115926;
+        }
+        this.pinkNoiseBuffer = pink;
+      }
     } catch {
-      return null;
+      // Safe fallback in partial Web Audio mocks
     }
+  }
+
+  private getNoiseBuffer(ctx: AudioContext, flavor: NoiseFlavor = 'white'): AudioBuffer | null {
+    if (!this.whiteNoiseBuffer || !this.pinkNoiseBuffer) {
+      this.initNoiseBuffers(ctx);
+    }
+    return flavor === 'pink' ? this.pinkNoiseBuffer : this.whiteNoiseBuffer;
   }
 
   private withActiveContext(fn: (ctx: AudioContext, now: number, master: number) => void): void {
@@ -283,7 +430,9 @@ class ProceduralSfxEngine {
     endFreq: number,
     type: OscillatorType,
     peakGain: number,
+    priority: 1 | 2 | 3 = 2,
   ): void {
+    if (!this.reserveVoiceSlot(priority)) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
@@ -297,6 +446,7 @@ class ProceduralSfxEngine {
 
     osc.connect(gain);
     gain.connect(this.getMasterDestination(ctx));
+    this.registerVoice(priority, osc, [osc, gain]);
     osc.start(startTime);
     osc.stop(startTime + durationSec + 0.02);
   }
@@ -309,9 +459,12 @@ class ProceduralSfxEngine {
     frequency: number,
     q: number,
     peakGain: number,
+    flavor: NoiseFlavor = 'white',
+    priority: 1 | 2 | 3 = 2,
   ): void {
-    const buffer = this.getNoiseBuffer(ctx);
+    const buffer = this.getNoiseBuffer(ctx, flavor);
     if (!buffer) return;
+    if (!this.reserveVoiceSlot(priority)) return;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
 
@@ -328,6 +481,7 @@ class ProceduralSfxEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.getMasterDestination(ctx));
+    this.registerVoice(priority, src, [src, filter, gain]);
     src.start(startTime);
     src.stop(startTime + durationSec + 0.02);
   }
@@ -351,26 +505,26 @@ class ProceduralSfxEngine {
         this.playFilteredNoise(ctx, now, 0.14, 'bandpass', 1450 * pitchBoost * filterJitter, 1.8, 0.2 * master);
         this.playTone(ctx, now, 0.17, 360 * pitchBoost, 190, 'sawtooth', 0.16 * master);
       } else if (weaponArchetype === 'dagger') {
-        this.playFilteredNoise(ctx, now, 0.06, 'highpass', 2400 * pitchBoost * filterJitter, 1.3, 0.13 * master);
-        this.playTone(ctx, now, 0.055, 680 * pitchBoost, 410 * pitchBoost, 'triangle', 0.1 * master);
+        this.playFilteredNoise(ctx, now, 0.06, 'highpass', 2400 * pitchBoost * filterJitter, 1.3, 0.13 * master, 'white', 1);
+        this.playTone(ctx, now, 0.055, 680 * pitchBoost, 410 * pitchBoost, 'triangle', 0.1 * master, 1);
       } else if (weaponArchetype === 'axe') {
-        this.playFilteredNoise(ctx, now, 0.11, 'bandpass', 1150 * pitchBoost * filterJitter, 1.2, 0.16 * master);
-        this.playTone(ctx, now, 0.11, 310 * pitchBoost, 145 * pitchBoost, 'sawtooth', 0.12 * master);
+        this.playFilteredNoise(ctx, now, 0.11, 'bandpass', 1150 * pitchBoost * filterJitter, 1.2, 0.16 * master, 'white', 1);
+        this.playTone(ctx, now, 0.11, 310 * pitchBoost, 145 * pitchBoost, 'sawtooth', 0.12 * master, 1);
       } else if (weaponArchetype === 'warhammer') {
-        this.playFilteredNoise(ctx, now, 0.13, 'lowpass', 720 * pitchBoost * filterJitter, 1.0, 0.19 * master);
-        this.playTone(ctx, now, 0.15, 175 * pitchBoost, 68, 'sawtooth', 0.18 * master);
-        this.playTone(ctx, now + 0.015, 0.12, 420 * pitchBoost, 260, 'triangle', 0.09 * master);
+        this.playFilteredNoise(ctx, now, 0.13, 'lowpass', 720 * pitchBoost * filterJitter, 1.0, 0.19 * master, 'pink', 1);
+        this.playTone(ctx, now, 0.15, 175 * pitchBoost, 68, 'sawtooth', 0.18 * master, 1);
+        this.playTone(ctx, now + 0.015, 0.12, 420 * pitchBoost, 260, 'triangle', 0.09 * master, 1);
       } else if (weaponArchetype === 'greatsword') {
-        this.playFilteredNoise(ctx, now, 0.15, 'bandpass', 920 * pitchBoost * filterJitter, 1.1, 0.2 * master);
-        this.playTone(ctx, now, 0.17, 210 * pitchBoost, 84, 'sawtooth', 0.18 * master);
-        this.playTone(ctx, now + 0.02, 0.16, 520 * pitchBoost, 340, 'triangle', 0.11 * master);
+        this.playFilteredNoise(ctx, now, 0.15, 'bandpass', 920 * pitchBoost * filterJitter, 1.1, 0.2 * master, 'pink', 1);
+        this.playTone(ctx, now, 0.17, 210 * pitchBoost, 84, 'sawtooth', 0.18 * master, 1);
+        this.playTone(ctx, now + 0.02, 0.16, 520 * pitchBoost, 340, 'triangle', 0.11 * master, 1);
       } else if (weaponArchetype === 'arcane_staff') {
-        this.playTone(ctx, now, 0.14, 240 * pitchBoost, 105, 'triangle', 0.15 * master);
-        this.playTone(ctx, now, 0.18, 880 * pitchBoost, 1320 * pitchBoost, 'sine', 0.12 * master);
-        this.playFilteredNoise(ctx, now, 0.1, 'highpass', 2100 * pitchBoost * filterJitter, 1.5, 0.11 * master);
+        this.playTone(ctx, now, 0.14, 240 * pitchBoost, 105, 'triangle', 0.15 * master, 1);
+        this.playTone(ctx, now, 0.18, 880 * pitchBoost, 1320 * pitchBoost, 'sine', 0.12 * master, 1);
+        this.playFilteredNoise(ctx, now, 0.1, 'highpass', 2100 * pitchBoost * filterJitter, 1.5, 0.11 * master, 'white', 1);
       } else {
-        this.playFilteredNoise(ctx, now, 0.09, 'highpass', 1600 * pitchBoost * filterJitter, 1.1, 0.14 * master);
-        this.playTone(ctx, now, 0.085, 420 * pitchBoost, 220 * pitchBoost, 'triangle', 0.11 * master);
+        this.playFilteredNoise(ctx, now, 0.09, 'highpass', 1600 * pitchBoost * filterJitter, 1.1, 0.14 * master, 'white', 1);
+        this.playTone(ctx, now, 0.085, 420 * pitchBoost, 220 * pitchBoost, 'triangle', 0.11 * master, 1);
       }
     });
   }
@@ -385,16 +539,15 @@ class ProceduralSfxEngine {
   public playBlock(perfect: boolean, defenseStreak: number = 1): void {
     this.withActiveContext((ctx, now, master) => {
       if (perfect) {
-        // Dark pentatonic pitch ladder across consecutive defense streaks (1 -> 6+)
         const mult = getStreakPitchMultiplier(defenseStreak);
-        const root = 587.33 * mult; // D5 pentatonic ladder (587 -> 1174 Hz, leaves 1500+ Hz dodge warning clear)
-        this.playTone(ctx, now, 0.32, root, root, 'sine', 0.19 * master);
-        this.playTone(ctx, now, 0.26, root * 1.5, root * 1.498, 'triangle', 0.15 * master);
-        this.playTone(ctx, now + 0.02, 0.34, root * 2.0, root * 1.996, 'sine', 0.09 * master);
+        const root = 587.33 * mult;
+        this.playTone(ctx, now, 0.32, root, root, 'sine', 0.19 * master, 3);
+        this.playTone(ctx, now, 0.26, root * 1.5, root * 1.498, 'triangle', 0.15 * master, 3);
+        this.playTone(ctx, now + 0.02, 0.34, root * 2.0, root * 1.996, 'sine', 0.09 * master, 3);
       } else {
         const j = this.nextJitter(0.045);
-        this.playTone(ctx, now, 0.13, 185 * j, 82, 'triangle', 0.2 * master);
-        this.playFilteredNoise(ctx, now, 0.08, 'lowpass', 720 * j, 1.2, 0.12 * master);
+        this.playTone(ctx, now, 0.13, 185 * j, 82, 'triangle', 0.2 * master, 2);
+        this.playFilteredNoise(ctx, now, 0.08, 'lowpass', 720 * j, 1.2, 0.12 * master, 'pink', 2);
       }
     });
   }
@@ -402,6 +555,7 @@ class ProceduralSfxEngine {
   public playDodge(perfect: boolean, defenseStreak: number = 1): void {
     this.withActiveContext((ctx, now, master) => {
       const mult = perfect ? getStreakPitchMultiplier(defenseStreak) : this.nextJitter(0.04);
+      const prio: 1 | 2 | 3 = perfect ? 3 : 2;
       this.playFilteredNoise(
         ctx,
         now,
@@ -410,6 +564,8 @@ class ProceduralSfxEngine {
         (perfect ? 2350 : 1850) * this.nextJitter(0.04),
         1.4,
         0.17 * master,
+        'white',
+        prio,
       );
       this.playTone(
         ctx,
@@ -419,36 +575,35 @@ class ProceduralSfxEngine {
         (perfect ? 880 : 640) * mult,
         'sine',
         0.14 * master,
+        prio,
       );
     });
   }
 
   public playGuardCrush(): void {
     this.withActiveContext((ctx, now, master) => {
-      this.playFilteredNoise(ctx, now, 0.24, 'bandpass', 640, 0.9, 0.28 * master);
-      this.playTone(ctx, now, 0.28, 170, 52, 'sawtooth', 0.24 * master);
-      this.playTone(ctx, now + 0.03, 0.18, 920, 260, 'square', 0.1 * master);
+      this.playFilteredNoise(ctx, now, 0.24, 'bandpass', 640, 0.9, 0.28 * master, 'pink', 3);
+      this.playTone(ctx, now, 0.28, 170, 52, 'sawtooth', 0.24 * master, 3);
+      this.playTone(ctx, now + 0.03, 0.18, 920, 260, 'square', 0.1 * master, 3);
     });
   }
 
   public playPlayerHit(): void {
     this.withActiveContext((ctx, now, master) => {
       const j = this.nextJitter(0.04);
-      this.playTone(ctx, now, 0.15, 145 * j, 62, 'sawtooth', 0.18 * master);
-      this.playFilteredNoise(ctx, now, 0.1, 'lowpass', 480 * j, 1.0, 0.14 * master);
+      this.playTone(ctx, now, 0.15, 145 * j, 62, 'sawtooth', 0.18 * master, 2);
+      this.playFilteredNoise(ctx, now, 0.1, 'lowpass', 480 * j, 1.0, 0.14 * master, 'pink', 2);
     });
   }
 
   public playTelegraph(defenseType: 'block_only' | 'dodge_only'): void {
     this.withActiveContext((ctx, now, master) => {
       if (defenseType === 'block_only') {
-        // Warm resonant low-mid metallic shield-brace draw
-        this.playTone(ctx, now, 0.13, 196, 262, 'triangle', 0.1 * master);
-        this.playFilteredNoise(ctx, now, 0.09, 'bandpass', 460, 2.2, 0.07 * master);
+        this.playTone(ctx, now, 0.13, 196, 262, 'triangle', 0.1 * master, 3);
+        this.playFilteredNoise(ctx, now, 0.09, 'bandpass', 460, 2.2, 0.07 * master, 'pink', 3);
       } else {
-        // High crystalline crimson double-ping warning for dodge_only unblockables
-        this.playTone(ctx, now, 0.1, 1244.5, 1568, 'sine', 0.125 * master);
-        this.playTone(ctx, now + 0.048, 0.11, 1568, 1975.5, 'sine', 0.115 * master);
+        this.playTone(ctx, now, 0.1, 1244.5, 1568, 'sine', 0.125 * master, 3);
+        this.playTone(ctx, now + 0.048, 0.11, 1568, 1975.5, 'sine', 0.115 * master, 3);
       }
     });
   }
@@ -526,14 +681,14 @@ class ProceduralSfxEngine {
   public playHoverTick(): void {
     this.withActiveContext((ctx, now, master) => {
       const j = this.nextJitter(0.055);
-      this.playTone(ctx, now, 0.028, 620 * j, 740 * j, 'sine', 0.045 * master);
+      this.playTone(ctx, now, 0.028, 620 * j, 740 * j, 'sine', 0.045 * master, 1);
     });
   }
 
   public playGridSnap(): void {
     this.withActiveContext((ctx, now, master) => {
       const j = this.nextJitter(0.055);
-      this.playTone(ctx, now, 0.055, 320 * j, 480 * j, 'triangle', 0.11 * master);
+      this.playTone(ctx, now, 0.055, 320 * j, 480 * j, 'triangle', 0.11 * master, 1);
     });
   }
 

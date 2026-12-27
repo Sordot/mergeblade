@@ -10,8 +10,10 @@ import {
   DEFAULT_BIOME_PALETTE,
   getFeelConfig,
   getRefScale,
+  HITSTOP_COOLDOWN_SEC,
   HITSTOP_TUNING,
   MAX_BACKING_DPR,
+  SHAKE_TUNING,
   TIMING_TUNING,
   WEAPON_FEEL_PROFILES,
 } from './combat/constants';
@@ -22,6 +24,7 @@ import {
   drawScreenFlash,
   drawVerdictBanner,
   drawWaveOutroBanner,
+  invalidateFloatingTextCaches,
   resetFloatingTextState,
   setVerdictBanner,
   spawnCoalescedFlankTick,
@@ -30,12 +33,20 @@ import {
 } from './combat/floatingText';
 import {
   createAmbientParticlePool,
+  createHitParticlePool,
   drawBiomeWeather,
   drawHitParticles,
+  resetHitParticlePool,
   spawnBurstParticles,
   updateAmbientParticles,
   updateHitParticles,
+  type HitParticlePool,
 } from './combat/particles';
+import {
+  recordCanvasDrawSample,
+  recordFrameSample,
+  recordHitstopFrozenMs,
+} from './combat/perfStats';
 import { drawPerspectiveRoad, drawSkyAndHorizon } from './combat/roadRenderer';
 import { drawTelegraphOverlay } from './combat/telegraphRenderer';
 import type {
@@ -44,7 +55,6 @@ import type {
   CanvasRenderOptions,
   DyingEnemyVfx,
   EnemyGhostHpState,
-  HitParticle,
   ScreenFlashState,
   WeaponAnimState,
 } from './combat/types';
@@ -61,6 +71,7 @@ export class CombatCanvasRenderer {
   private cachedCanvas: HTMLCanvasElement | null = null;
   private cachedCtx: CanvasRenderingContext2D | null = null;
   private hitstopRemainingSec = 0;
+  private hitstopCooldownRemainingSec = 0;
   private outroSlowMoRemainingSec = 0;
   private shakeElapsed = 0;
   private shakeDuration = 0;
@@ -83,11 +94,12 @@ export class CombatCanvasRenderer {
     holdSec: 0,
   };
   private readonly floatingTextState = createFloatingTextState();
-  private particles: HitParticle[] = [];
+  private readonly particles: HitParticlePool = createHitParticlePool();
   private readonly ambientParticles: AmbientParticle[] = createAmbientParticlePool();
 
   public resetVfx(): void {
     this.hitstopRemainingSec = 0;
+    this.hitstopCooldownRemainingSec = 0;
     this.outroSlowMoRemainingSec = 0;
     this.shakeElapsed = 0;
     this.shakeDuration = 0;
@@ -107,7 +119,7 @@ export class CombatCanvasRenderer {
       holdSec: 0,
     };
     resetFloatingTextState(this.floatingTextState);
-    this.particles = [];
+    resetHitParticlePool(this.particles);
   }
 
   public isInHitstop(): boolean {
@@ -132,13 +144,17 @@ export class CombatCanvasRenderer {
           if (event.hit) {
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashHitSec;
             this.enemyHitAnimRemainingSec = TIMING_TUNING.enemyHitAnimSec;
-            const weaponHitstopSec = profile.hitstopMs / 1000;
+            const normalHitstopSec = profile.hitstopMs / 1000;
+            const critHitstopSec = profile.critHitstopMs / 1000;
             const shakeScale = profile.cameraShakeScale;
 
             if (event.kind === 'ultimate') {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.ultimate, weaponHitstopSec * 1.25));
-              this.triggerShake(9 * shakeScale, 0.28);
-              spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 18);
+              this.triggerHitstop(Math.max(HITSTOP_TUNING.ultimate, critHitstopSec));
+              this.triggerShake(
+                SHAKE_TUNING.ultimateBasePx * shakeScale,
+                SHAKE_TUNING.majorDurationSec,
+              );
+              spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 14);
               spawnDamageNumber(
                 this.floatingTextState,
                 event.isPunish ? `PUNISH -${event.damage}!` : `ULT -${event.damage}!`,
@@ -146,8 +162,11 @@ export class CombatCanvasRenderer {
                 'major',
               );
             } else if (event.kind === 'special') {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.special, weaponHitstopSec * 1.15));
-              this.triggerShake(6.5 * shakeScale, 0.22);
+              this.triggerHitstop(Math.max(HITSTOP_TUNING.special, critHitstopSec));
+              this.triggerShake(
+                SHAKE_TUNING.specialBasePx * shakeScale,
+                SHAKE_TUNING.impactDurationSec,
+              );
               spawnBurstParticles(
                 this.particles,
                 0.5,
@@ -157,7 +176,7 @@ export class CombatCanvasRenderer {
                   : event.weaponArchetype === 'arcane_staff'
                     ? '#c084fc'
                     : '#60a5fa',
-                14,
+                11,
               );
               spawnDamageNumber(
                 this.floatingTextState,
@@ -166,9 +185,12 @@ export class CombatCanvasRenderer {
                 'major',
               );
             } else if (event.isPunish) {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.punish, weaponHitstopSec * 1.12));
-              this.triggerShake(5.2 * shakeScale, 0.16);
-              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 12);
+              this.triggerHitstop(Math.max(HITSTOP_TUNING.punish, critHitstopSec));
+              this.triggerShake(
+                SHAKE_TUNING.critPunishBasePx * shakeScale,
+                SHAKE_TUNING.impactDurationSec,
+              );
+              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 10);
               spawnDamageNumber(
                 this.floatingTextState,
                 `PUNISH -${event.damage}!`,
@@ -176,9 +198,12 @@ export class CombatCanvasRenderer {
                 'major',
               );
             } else if (event.crit) {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.crit, weaponHitstopSec * 1.12));
-              this.triggerShake(5.5 * shakeScale, 0.18);
-              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 10);
+              this.triggerHitstop(Math.max(HITSTOP_TUNING.crit, critHitstopSec));
+              this.triggerShake(
+                SHAKE_TUNING.critPunishBasePx * shakeScale,
+                SHAKE_TUNING.impactDurationSec,
+              );
+              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 8);
               spawnDamageNumber(
                 this.floatingTextState,
                 `CRIT -${event.damage}!`,
@@ -186,10 +211,12 @@ export class CombatCanvasRenderer {
                 'major',
               );
             } else {
-              if (weaponHitstopSec >= 0.03) {
-                this.triggerHitstop(weaponHitstopSec * 0.72);
+              if (normalHitstopSec > 0) {
+                this.triggerHitstop(normalHitstopSec);
               }
-              this.triggerShake(2.4 * shakeScale, 0.11);
+              if (profile.normalShakePx > 0) {
+                this.triggerShake(profile.normalShakePx, SHAKE_TUNING.normalDurationSec);
+              }
               const burstColor =
                 event.weaponArchetype === 'arcane_staff'
                   ? '#d8b4fe'
@@ -201,15 +228,15 @@ export class CombatCanvasRenderer {
                 0.5,
                 0.48,
                 burstColor,
-                event.weaponArchetype === 'dagger' ? 4 : event.weaponArchetype === 'greatsword' ? 10 : 6,
+                event.weaponArchetype === 'dagger' ? 3 : event.weaponArchetype === 'greatsword' ? 8 : 5,
               );
               spawnDamageNumber(this.floatingTextState, `-${event.damage}`, '#ffffff', 'standard');
             }
 
             if (event.weaponArchetype === 'arcane_staff') {
-              spawnBurstParticles(this.particles, 0.5, 0.45, '#c084fc', 6);
+              spawnBurstParticles(this.particles, 0.5, 0.45, '#c084fc', 5);
             } else if (event.weaponArchetype === 'warhammer') {
-              spawnBurstParticles(this.particles, 0.5, 0.54, '#cbd5e1', 7);
+              spawnBurstParticles(this.particles, 0.5, 0.54, '#cbd5e1', 5);
             }
           }
           break;
@@ -234,9 +261,12 @@ export class CombatCanvasRenderer {
         case 'player_blocked': {
           this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
           this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.26 };
-          this.triggerShake(event.perfect ? 6.5 : 3.5, 0.2);
+          this.triggerShake(
+            event.perfect ? SHAKE_TUNING.perfectParryPx : SHAKE_TUNING.normalBlockPx,
+            event.perfect ? SHAKE_TUNING.impactDurationSec : SHAKE_TUNING.normalDurationSec,
+          );
           if (event.perfect) {
-            this.triggerHitstop(HITSTOP_TUNING.perfectParry);
+            this.triggerHitstop(HITSTOP_TUNING.perfectParry, true);
           }
           this.screenFlash = {
             color: event.perfect ? '#fde047' : '#38bdf8',
@@ -298,8 +328,8 @@ export class CombatCanvasRenderer {
 
         case 'guard_crushed': {
           this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
-          this.triggerHitstop(HITSTOP_TUNING.guardCrush);
-          this.triggerShake(11, 0.34);
+          this.triggerHitstop(HITSTOP_TUNING.guardCrush, true);
+          this.triggerShake(SHAKE_TUNING.guardCrushPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
             color: '#ef4444',
             style: 'vignette',
@@ -307,8 +337,8 @@ export class CombatCanvasRenderer {
             duration: 0.42,
             maxAlpha: 0.72,
           };
-          spawnBurstParticles(this.particles, 0.5, 0.56, '#f87171', 20);
-          spawnBurstParticles(this.particles, 0.5, 0.56, '#fbbf24', 12);
+          spawnBurstParticles(this.particles, 0.5, 0.56, '#f87171', 14);
+          spawnBurstParticles(this.particles, 0.5, 0.56, '#fbbf24', 8);
           setVerdictBanner(
             this.floatingTextState,
             'GUARD CRUSH!',
@@ -369,7 +399,7 @@ export class CombatCanvasRenderer {
 
         case 'counter_reflected': {
           this.triggerHitstop(HITSTOP_TUNING.counterReflected);
-          this.triggerShake(9.5, 0.28);
+          this.triggerShake(SHAKE_TUNING.counterReflectedPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#f59e0b',
             style: 'vignette',
@@ -397,7 +427,7 @@ export class CombatCanvasRenderer {
             TIMING_TUNING.enemyBreakStaggerAnimSec,
           );
           this.triggerHitstop(HITSTOP_TUNING.counterShattered);
-          this.triggerShake(8, 0.24);
+          this.triggerShake(SHAKE_TUNING.counterShatteredPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#ffe793',
             style: 'edge',
@@ -421,7 +451,7 @@ export class CombatCanvasRenderer {
 
         case 'player_hit': {
           this.enemyStrikeAnimRemainingSec = TIMING_TUNING.enemyStrikeAnimSec;
-          this.triggerShake(8, 0.24);
+          this.triggerShake(SHAKE_TUNING.playerHitPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#ef4444',
             style: 'vignette',
@@ -456,19 +486,25 @@ export class CombatCanvasRenderer {
         }
 
         case 'enemy_defeated': {
-          this.triggerHitstop(HITSTOP_TUNING.enemyDefeated);
-          this.triggerShake(7.5, 0.26);
+          const isBossArchetype = event.archetype.endsWith('_boss');
+          this.triggerHitstop(
+            isBossArchetype ? HITSTOP_TUNING.bossDefeated : HITSTOP_TUNING.enemyDefeated,
+            isBossArchetype,
+          );
+          this.triggerShake(
+            isBossArchetype ? SHAKE_TUNING.bossDefeatedPx : SHAKE_TUNING.enemyDefeatedPx,
+            SHAKE_TUNING.impactDurationSec,
+          );
           this.enemyHitAnimRemainingSec = 0;
           this.enemyStrikeAnimRemainingSec = 0;
           this.enemyStaggerAnimRemainingSec = 0;
-          const isBossArchetype = event.archetype.endsWith('_boss');
           this.dyingEnemy = {
             archetype: event.archetype,
             isBoss: isBossArchetype,
             elapsed: 0,
             duration: TIMING_TUNING.dyingEnemyDurationSec,
           };
-          spawnBurstParticles(this.particles, 0.5, 0.46, '#fbbf24', 20);
+          spawnBurstParticles(this.particles, 0.5, 0.46, '#fbbf24', 14);
           setVerdictBanner(
             this.floatingTextState,
             `${event.enemyName.toUpperCase()} KO!`,
@@ -550,9 +586,9 @@ export class CombatCanvasRenderer {
             );
           } else if (event.status === 'shock') {
             this.triggerHitstop(HITSTOP_TUNING.shockDischarge);
-            this.triggerShake(4.8, 0.16);
-            spawnBurstParticles(this.particles, 0.5, 0.44, '#38bdf8', 12);
-            spawnBurstParticles(this.particles, 0.5, 0.44, '#fde047', 8);
+            this.triggerShake(SHAKE_TUNING.shockDischargePx, SHAKE_TUNING.normalDurationSec);
+            spawnBurstParticles(this.particles, 0.5, 0.44, '#38bdf8', 9);
+            spawnBurstParticles(this.particles, 0.5, 0.44, '#fde047', 6);
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'tick_left',
@@ -570,7 +606,7 @@ export class CombatCanvasRenderer {
         case 'wave_outro_start': {
           this.triggerHitstop(HITSTOP_TUNING.waveOutro);
           this.outroSlowMoRemainingSec = TIMING_TUNING.outroSlowMoSec;
-          this.triggerShake(8.5, 0.3);
+          this.triggerShake(SHAKE_TUNING.waveOutroPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
             color: '#fbbf24',
             style: 'edge',
@@ -578,8 +614,8 @@ export class CombatCanvasRenderer {
             duration: 0.65,
             maxAlpha: 0.56,
           };
-          spawnBurstParticles(this.particles, 0.5, 0.46, '#fde047', 26);
-          spawnBurstParticles(this.particles, 0.5, 0.48, '#fb923c', 16);
+          spawnBurstParticles(this.particles, 0.5, 0.46, '#fde047', 18);
+          spawnBurstParticles(this.particles, 0.5, 0.48, '#fb923c', 12);
           break;
         }
 
@@ -589,9 +625,9 @@ export class CombatCanvasRenderer {
             TIMING_TUNING.enemyBreakStaggerAnimSec,
           );
           this.triggerHitstop(HITSTOP_TUNING.armorCracked);
-          this.triggerShake(7.5, 0.24);
-          spawnBurstParticles(this.particles, 0.5, 0.45, '#38bdf8', 16);
-          spawnBurstParticles(this.particles, 0.5, 0.45, '#fde047', 10);
+          this.triggerShake(SHAKE_TUNING.armorCrackedPx, SHAKE_TUNING.impactDurationSec);
+          spawnBurstParticles(this.particles, 0.5, 0.45, '#38bdf8', 12);
+          spawnBurstParticles(this.particles, 0.5, 0.45, '#fde047', 8);
           setVerdictBanner(
             this.floatingTextState,
             'ARMOR CRACKED!',
@@ -606,7 +642,7 @@ export class CombatCanvasRenderer {
 
         case 'boss_enraged': {
           this.triggerHitstop(HITSTOP_TUNING.bossEnraged);
-          this.triggerShake(11, 0.38);
+          this.triggerShake(SHAKE_TUNING.bossEnragedPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
             color: '#ef4444',
             style: 'edge',
@@ -614,8 +650,8 @@ export class CombatCanvasRenderer {
             duration: 0.55,
             maxAlpha: 0.62,
           };
-          spawnBurstParticles(this.particles, 0.5, 0.46, '#ef4444', 22);
-          spawnBurstParticles(this.particles, 0.5, 0.46, '#fbbf24', 14);
+          spawnBurstParticles(this.particles, 0.5, 0.46, '#ef4444', 16);
+          spawnBurstParticles(this.particles, 0.5, 0.46, '#fbbf24', 10);
           setVerdictBanner(
             this.floatingTextState,
             'BOSS ENRAGED!',
@@ -650,8 +686,14 @@ export class CombatCanvasRenderer {
     const safeDt = Math.min(Math.max(dt, 0), TIMING_TUNING.maxVfxDt);
 
     if (this.hitstopRemainingSec > 0) {
+      const consumedSec = Math.min(this.hitstopRemainingSec, safeDt);
       this.hitstopRemainingSec = Math.max(0, this.hitstopRemainingSec - safeDt);
+      recordHitstopFrozenMs(consumedSec * 1000);
       return;
+    }
+
+    if (this.hitstopCooldownRemainingSec > 0) {
+      this.hitstopCooldownRemainingSec = Math.max(0, this.hitstopCooldownRemainingSec - safeDt);
     }
 
     let vfxDt = safeDt;
@@ -741,9 +783,18 @@ export class CombatCanvasRenderer {
     const backingW = Math.round(cssW * dpr);
     const backingH = Math.round(cssH * dpr);
 
+    const drawStartMs =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : 0;
+    if (drawStartMs > 0) {
+      recordFrameSample(drawStartMs);
+    }
+
     if (canvas.width !== backingW || canvas.height !== backingH) {
       canvas.width = backingW;
       canvas.height = backingH;
+      invalidateFloatingTextCaches();
     }
 
     if (this.cachedCanvas !== canvas) {
@@ -756,8 +807,8 @@ export class CombatCanvasRenderer {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Apply decaying camera screen shake + dynamic combat camera lunge/sway/recoil
-    const { shakeX, shakeY } = this.computeShakeOffset(reducedMotion);
+    // Apply clamped exponential-decay camera screen shake + gentler camera lunge/sway/recoil
+    const { shakeX, shakeY } = this.computeShakeOffset(cssW, reducedMotion);
     const cam = this.computeCameraMotion(cssH, reducedMotion);
     ctx.translate(cssW * 0.5 + shakeX + cam.tx, cssH * 0.5 + shakeY + cam.ty);
     if (cam.rot !== 0) ctx.rotate(cam.rot);
@@ -792,7 +843,7 @@ export class CombatCanvasRenderer {
         blockWindowBonusSec: effectiveBlockBonusSec,
         dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
         ghostHp: this.enemyGhostHp,
-        isPunishActive: combat.player.punishWindowRemainingSec > 0,
+        isPunishActive: combat.enemy.hp > 0 && combat.player.punishWindowRemainingSec > 0,
         punishMultiplier: combat.loadout.punishDamageMultiplier,
         reducedMotion,
         highContrast,
@@ -839,33 +890,61 @@ export class CombatCanvasRenderer {
     }
 
     ctx.restore();
+
+    if (drawStartMs > 0) {
+      recordCanvasDrawSample(
+        performance.now() - drawStartMs,
+        this.particles.activeCount,
+        this.floatingTextState.floatingTexts.length,
+      );
+    }
   }
 
-  private triggerHitstop(durationSec: number): void {
+  private triggerHitstop(durationSec: number, bypassCooldown: boolean = false): void {
+    if (!bypassCooldown && this.hitstopCooldownRemainingSec > 0) {
+      return;
+    }
     const feel = getFeelConfig();
     const motionFactor = this.reducedMotionActive ? 0.3 : 1;
     const scaled = durationSec * feel.hitstopScale * motionFactor;
     if (scaled <= 0.001) return;
     this.hitstopRemainingSec = Math.max(this.hitstopRemainingSec, scaled);
+    this.hitstopCooldownRemainingSec = HITSTOP_COOLDOWN_SEC;
   }
 
   private triggerShake(magnitude: number, duration: number): void {
-    if (magnitude >= this.shakeMagnitude || this.shakeDuration === 0) {
-      this.shakeMagnitude = magnitude;
-      this.shakeDuration = duration;
+    if (magnitude <= 0 || duration <= 0) return;
+    // Non-stacking max-clamp against current decaying amplitude with strict desktop ceiling
+    let currentAmp = 0;
+    if (this.shakeDuration > 0 && this.shakeMagnitude > 0) {
+      const prevT = Math.min(1, this.shakeElapsed / this.shakeDuration);
+      currentAmp = this.shakeMagnitude * Math.exp(-SHAKE_TUNING.expDecayRate * prevT) * (1 - prevT);
+    }
+    const nextMag = Math.min(SHAKE_TUNING.maxDesktopPx, Math.max(currentAmp, magnitude));
+    if (nextMag > currentAmp + 0.05 || this.shakeDuration === 0) {
+      this.shakeMagnitude = nextMag;
+      this.shakeDuration = Math.min(SHAKE_TUNING.majorDurationSec, Math.max(0.1, duration));
       this.shakeElapsed = 0;
     }
   }
 
-  private computeShakeOffset(reducedMotion: boolean): { shakeX: number; shakeY: number } {
+  private computeShakeOffset(
+    viewportWidth: number,
+    reducedMotion: boolean,
+  ): { shakeX: number; shakeY: number } {
     if (this.shakeDuration <= 0 || this.shakeMagnitude <= 0) {
       return { shakeX: 0, shakeY: 0 };
     }
     const feel = getFeelConfig();
     const t = Math.min(1, this.shakeElapsed / this.shakeDuration);
-    const decay = (1 - t) * (1 - t);
+    const decay = Math.exp(-SHAKE_TUNING.expDecayRate * t) * (1 - t);
     const motionScale = reducedMotion ? CAMERA_TUNING.reducedMotionShakeScale : 1;
-    const amp = this.shakeMagnitude * decay * motionScale * feel.cameraShakeScale;
+    const hardCap =
+      viewportWidth < SHAKE_TUNING.portraitBreakpointPx
+        ? SHAKE_TUNING.maxPortraitPx
+        : SHAKE_TUNING.maxDesktopPx;
+    const clampedPeak = Math.min(hardCap, this.shakeMagnitude * feel.cameraShakeScale);
+    const amp = clampedPeak * decay * motionScale;
     return {
       shakeX: Math.sin(this.shakeElapsed * CAMERA_TUNING.shakeFreqX) * amp,
       shakeY:

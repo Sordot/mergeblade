@@ -2,6 +2,36 @@ import type { ActiveEnemy, BiomeId, BiomePalette } from '../../engine';
 import { getRefScale, PARTICLE_TUNING } from './constants';
 import type { AmbientParticle, HitParticle } from './types';
 
+export const MAX_BURST_PARTICLES = PARTICLE_TUNING.maxBurstParticles;
+
+export interface HitParticlePool {
+  items: HitParticle[];
+  activeCount: number;
+  overwriteCursor: number;
+}
+
+export function createHitParticlePool(capacity: number = MAX_BURST_PARTICLES): HitParticlePool {
+  const items: HitParticle[] = new Array<HitParticle>(capacity);
+  for (let i = 0; i < capacity; i++) {
+    items[i] = {
+      xNorm: 0,
+      yNorm: 0,
+      vxNorm: 0,
+      vyNorm: 0,
+      size: 2,
+      color: '#ffffff',
+      elapsed: 0,
+      duration: 0.4,
+    };
+  }
+  return { items, activeCount: 0, overwriteCursor: 0 };
+}
+
+export function resetHitParticlePool(pool: HitParticlePool): void {
+  pool.activeCount = 0;
+  pool.overwriteCursor = 0;
+}
+
 export function createAmbientParticlePool(): AmbientParticle[] {
   return Array.from({ length: PARTICLE_TUNING.ambientPoolCount }, (_, i) => {
     const seed = (i * 9301 + 49297) % 233280;
@@ -23,7 +53,8 @@ export function updateAmbientParticles(
   vfxDt: number,
 ): void {
   // Advance ambient biome weather particle pool in-place (zero GC pressure)
-  for (const ap of pool) {
+  for (let i = 0; i < pool.length; i++) {
+    const ap = pool[i];
     ap.xNorm += ap.vxNorm * vfxDt;
     ap.yNorm += ap.vyNorm * vfxDt;
     ap.phase += vfxDt * 3.1;
@@ -59,7 +90,6 @@ export function drawBiomeWeather(
 
     ctx.globalAlpha = reducedMotion ? twinkle * 0.5 : twinkle;
     if (biomeId === 'blighted_mire') {
-      // Drifting toxic emerald & violet swamp spores
       ctx.fillStyle = i % 3 === 0 ? '#c084fc' : '#34d399';
       ctx.beginPath();
       ctx.arc(px + Math.cos(p.phase) * 6 * refScale, py, p.size * 1.2 * refScale, 0, Math.PI * 2);
@@ -68,7 +98,6 @@ export function drawBiomeWeather(
       ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
       ctx.fillRect(px, py, p.size * 1.3 * refScale, p.size * 1.8 * refScale);
     } else if (biomeId === 'frostspire_keep') {
-      // Diagonal driving snow streaks
       ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#7dd3fc';
       ctx.lineWidth = Math.max(1.2, p.size * 0.7 * refScale);
       ctx.beginPath();
@@ -89,37 +118,57 @@ export function drawBiomeWeather(
 }
 
 export function spawnBurstParticles(
-  particles: HitParticle[],
+  pool: HitParticlePool,
   xNorm: number,
   yNorm: number,
   color: string,
   count: number,
 ): void {
+  const capacity = pool.items.length;
+  if (capacity === 0 || count <= 0) return;
+
   for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      // Constant-time ring overwrite when burst cap (64) is reached (zero allocations)
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+    }
     const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
     const speed = 0.12 + Math.random() * 0.24;
-    particles.push({
-      xNorm,
-      yNorm,
-      vxNorm: Math.cos(angle) * speed,
-      vyNorm: Math.sin(angle) * speed - 0.08,
-      size: 2.2 + Math.random() * 2.8,
-      color,
-      elapsed: 0,
-      duration: 0.34 + Math.random() * 0.22,
-    });
+    slot.xNorm = xNorm;
+    slot.yNorm = yNorm;
+    slot.vxNorm = Math.cos(angle) * speed;
+    slot.vyNorm = Math.sin(angle) * speed - 0.08;
+    slot.size = 2.2 + Math.random() * 2.8;
+    slot.color = color;
+    slot.elapsed = 0;
+    slot.duration = 0.34 + Math.random() * 0.22;
   }
 }
 
-export function updateHitParticles(particles: HitParticle[], vfxDt: number): void {
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const p = particles[i];
+export function updateHitParticles(pool: HitParticlePool, vfxDt: number): void {
+  const items = pool.items;
+  let i = 0;
+  while (i < pool.activeCount) {
+    const p = items[i];
     p.elapsed += vfxDt;
-    p.xNorm += p.vxNorm * vfxDt;
-    p.yNorm += p.vyNorm * vfxDt;
-    p.vyNorm += PARTICLE_TUNING.hitGravityYNorm * vfxDt;
     if (p.elapsed >= p.duration) {
-      particles.splice(i, 1);
+      // O(1) swap-remove compaction (zero .filter() / .splice() GC churn)
+      pool.activeCount -= 1;
+      if (i < pool.activeCount) {
+        const last = items[pool.activeCount];
+        items[pool.activeCount] = p;
+        items[i] = last;
+      }
+    } else {
+      p.xNorm += p.vxNorm * vfxDt;
+      p.yNorm += p.vyNorm * vfxDt;
+      p.vyNorm += PARTICLE_TUNING.hitGravityYNorm * vfxDt;
+      i += 1;
     }
   }
 }
@@ -128,22 +177,25 @@ export function drawHitParticles(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  particles: readonly HitParticle[],
+  pool: HitParticlePool,
 ): void {
+  if (pool.activeCount === 0) return;
   const cx = w * 0.5;
   const laneSpan = Math.min(w, h * 0.72);
   const refScale = getRefScale(h);
+  const items = pool.items;
 
-  for (const p of particles) {
+  ctx.save();
+  for (let i = 0; i < pool.activeCount; i++) {
+    const p = items[i];
     const alpha = Math.max(0, 1 - p.elapsed / p.duration);
-    ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = p.color;
     ctx.beginPath();
     ctx.arc(cx + (p.xNorm - 0.5) * laneSpan, p.yNorm * h, p.size * refScale, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
+  ctx.restore();
 }
 
 export function drawEnemyStatusMicroParticles(

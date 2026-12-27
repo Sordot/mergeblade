@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { sfx } from '../audio/sfx';
 import {
   getFeelConfig,
+  PARTICLE_TUNING,
   resetFeelOverrides,
   updateFeelOverrides,
   type FeelRuntimeConfig,
 } from '../renderer/combat/constants';
+import {
+  getRendererPerfSnapshot,
+  type RendererPerfSnapshot,
+} from '../renderer/combat/perfStats';
 import { useGameStore } from '../store/gameStore';
 
 const DEV_WEAPON_OPTIONS = [
@@ -76,10 +82,49 @@ const FEEL_SLIDERS: readonly FeelSliderDef[] = [
   },
 ];
 
+interface PerfHudSnapshot extends RendererPerfSnapshot {
+  storeCommitsPerSec: number;
+  audioVoices: number;
+  maxAudioVoices: number;
+}
+
+function readPerfHudSnapshot(storeCommitsPerSec: number): PerfHudSnapshot {
+  return {
+    ...getRendererPerfSnapshot(),
+    storeCommitsPerSec,
+    audioVoices: sfx.getActiveVoiceCount(),
+    maxAudioVoices: sfx.getMaxConcurrentVoices(),
+  };
+}
+
 export function SandboxToolbar() {
   const [collapsed, setCollapsed] = useState(false);
   const [tunerOpen, setTunerOpen] = useState(false);
+  const [perfHudOpen, setPerfHudOpen] = useState(false);
+  const [perfSnap, setPerfSnap] = useState<PerfHudSnapshot>(() => readPerfHudSnapshot(0));
   const [feelConfig, setFeelConfig] = useState<FeelRuntimeConfig>(() => ({ ...getFeelConfig() }));
+
+  // Zero-overhead read-only telemetry polled at 2Hz strictly while Perf HUD is open
+  useEffect(() => {
+    if (!perfHudOpen) return;
+    let commitsInWindow = 0;
+    const unsubStore = useGameStore.subscribe(() => {
+      commitsInWindow += 1;
+    });
+
+    setPerfSnap(readPerfHudSnapshot(0));
+    const id = window.setInterval(() => {
+      // 500ms interval -> multiply by 2 for commits/sec
+      const rate = commitsInWindow * 2;
+      commitsInWindow = 0;
+      setPerfSnap(readPerfHudSnapshot(rate));
+    }, 500);
+
+    return () => {
+      unsubStore();
+      window.clearInterval(id);
+    };
+  }, [perfHudOpen]);
 
   const isManualPaused = useGameStore((state) => state.isManualPaused);
   const combatStatus = useGameStore((state) => state.combat.status);
@@ -125,6 +170,14 @@ export function SandboxToolbar() {
         <div className="sandbox-header-actions">
           <button
             type="button"
+            className={`sandbox-collapse-btn ${perfHudOpen ? 'sandbox-collapse-btn--active' : ''}`}
+            onClick={() => setPerfHudOpen((prev) => !prev)}
+            aria-expanded={perfHudOpen}
+          >
+            Perf HUD {perfHudOpen ? '▴' : '▾'}
+          </button>
+          <button
+            type="button"
             className={`sandbox-collapse-btn ${tunerOpen ? 'sandbox-collapse-btn--active' : ''}`}
             onClick={() => setTunerOpen((prev) => !prev)}
             aria-expanded={tunerOpen}
@@ -141,6 +194,47 @@ export function SandboxToolbar() {
           </button>
         </div>
       </div>
+
+      {perfHudOpen && (
+        <section
+          className="feel-tuner-panel"
+          aria-label="Live performance telemetry"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '6px',
+            fontVariantNumeric: 'tabular-nums',
+            fontSize: '10px',
+          }}
+        >
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            FPS: <strong>{perfSnap.fps}</strong>
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Frame: <strong>{perfSnap.avgFrameMs.toFixed(1)}</strong>ms (p95{' '}
+            <strong>{perfSnap.p95FrameMs.toFixed(1)}</strong>ms)
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Draw: <strong>{perfSnap.avgDrawMs.toFixed(2)}</strong>ms (pk{' '}
+            <strong>{perfSnap.peakDrawMs.toFixed(2)}</strong>ms)
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Store: <strong>{perfSnap.storeCommitsPerSec}</strong>/s
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Hitstop(1s): <strong>{perfSnap.hitstopMsLastSec}</strong>ms
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Parts: <strong>{perfSnap.activeParticles}</strong>/{PARTICLE_TUNING.maxBurstParticles}
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Texts: <strong>{perfSnap.activeFloatingTexts}</strong>
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            Voices: <strong>{perfSnap.audioVoices}</strong>/{perfSnap.maxAudioVoices}
+          </span>
+        </section>
+      )}
 
       {!collapsed && (
         <>

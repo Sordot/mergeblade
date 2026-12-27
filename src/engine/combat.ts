@@ -316,6 +316,7 @@ function cloneCombatState(state: CombatState): CombatState {
 
 function beginWaveOutroInPlace(state: CombatState, events: CombatEvent[]): void {
   clearHeldInputsInPlace(state.player);
+  state.player.punishWindowRemainingSec = 0;
   state.isOvertime = true;
   state.enemy = null;
   state.respawnDelayRemainingSec = 0;
@@ -490,6 +491,10 @@ function damageEnemyInPlace(
   }
 
   if (target.hp <= 0) {
+    // Punish Window is strictly bound to the staggered target; clear immediately on kill
+    // (preserve `defenseStreak` across kills).
+    state.player.punishWindowRemainingSec = 0;
+
     events.push({
       type: 'enemy_defeated',
       enemyInstanceId: target.instanceId,

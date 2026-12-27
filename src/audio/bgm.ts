@@ -179,6 +179,10 @@ class AdaptiveObsidianBgmEngine {
     return Date.now() < this.duckUntilMs;
   }
 
+  public isSchedulerActive(): boolean {
+    return this.schedulerId !== null;
+  }
+
   public unlock(): void {
     this.unlocked = true;
     sfx.unlock();
@@ -502,6 +506,16 @@ class AdaptiveObsidianBgmEngine {
       filter.connect(gain);
       gain.connect(this.musicBusGain);
 
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected nodes
+        }
+      };
+
       osc.start(startTime);
       osc.stop(startTime + durationSec + 0.02);
     } catch {
@@ -531,6 +545,16 @@ class AdaptiveObsidianBgmEngine {
 
       osc.connect(gain);
       gain.connect(this.musicBusGain);
+
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected nodes
+        }
+      };
+
       osc.start(startTime);
       osc.stop(startTime + durationSec + 0.02);
     } catch {

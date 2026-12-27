@@ -14,6 +14,13 @@ import {
 import { drawEnemyStatusMicroParticles } from './particles';
 import type { DyingEnemyVfx, EnemyGhostHpState } from './types';
 
+const STATUS_PILL_SCRATCH = [
+  { text: '', bg: '', border: '', fg: '' },
+  { text: '', bg: '', border: '', fg: '' },
+  { text: '', bg: '', border: '', fg: '' },
+  { text: '', bg: '', border: '', fg: '' },
+];
+
 export interface DrawEnemyParams {
   enemy: ActiveEnemy;
   bobClock: number;
@@ -217,42 +224,37 @@ export function drawEnemy(
   const ex = x + staggerOffset;
   const ey = footY - strideBob + telegraphLean + strikeLungeY + hitKnockbackY;
 
-  // Enraged Boss fiery crimson aura behind sprite in Phase 2
+  // Enraged Boss fiery crimson aura behind sprite in Phase 2 (zero-allocation layered circles)
   if (enemy.isEnraged) {
     const enragePulse = 0.5 + 0.5 * Math.sin(bobClock * 16);
-    const enrageGrad = ctx.createRadialGradient(
-      ex,
-      ey - 64 * scale,
-      14 * scale,
-      ex,
-      ey - 64 * scale,
-      96 * scale,
-    );
-    enrageGrad.addColorStop(0, `rgba(239, 68, 68, ${0.34 + enragePulse * 0.18})`);
-    enrageGrad.addColorStop(0.55, `rgba(249, 115, 22, ${0.18 + enragePulse * 0.12})`);
-    enrageGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    ctx.fillStyle = enrageGrad;
+    const auraCy = ey - 64 * scale;
+    const outerR = 94 * scale;
+    ctx.fillStyle = `rgba(239, 68, 68, ${(0.11 + enragePulse * 0.06).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(ex, ey - 64 * scale, 96 * scale, 0, Math.PI * 2);
+    ctx.arc(ex, auraCy, outerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(249, 115, 22, ${(0.16 + enragePulse * 0.09).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ex, auraCy, outerR * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(239, 68, 68, ${(0.24 + enragePulse * 0.12).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ex, auraCy, outerR * 0.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Subtle golden shimmer aura behind enemy while Perfect Parry Punish is active
-  if (isPunishActive && enemy.distance <= 0.01) {
+  // Subtle golden shimmer aura behind enemy while Perfect Parry Punish is active (zero-allocation)
+  if (isPunishActive && enemy.hp > 0 && enemy.distance <= 0.01) {
     const shimmerPulse = 0.5 + 0.5 * Math.sin(bobClock * 14);
-    const auraGrad = ctx.createRadialGradient(
-      ex,
-      ey - 56 * scale,
-      12 * scale,
-      ex,
-      ey - 56 * scale,
-      84 * scale,
-    );
-    auraGrad.addColorStop(0, `rgba(253, 224, 71, ${0.26 + shimmerPulse * 0.16})`);
-    auraGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
-    ctx.fillStyle = auraGrad;
+    const auraCy = ey - 56 * scale;
+    const outerR = 82 * scale;
+    ctx.fillStyle = `rgba(251, 191, 36, ${(0.1 + shimmerPulse * 0.06).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(ex, ey - 56 * scale, 84 * scale, 0, Math.PI * 2);
+    ctx.arc(ex, auraCy, outerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(253, 224, 71, ${(0.2 + shimmerPulse * 0.11).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ex, auraCy, outerR * 0.58, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -483,49 +485,51 @@ export function drawEnemy(
       : '';
   ctx.fillText(`${enemy.name}${statusSuffix}`, ex, barY - 6);
 
-  // Compact elemental status pills directly beneath enemy HP bar
-  const statusPills: { text: string; bg: string; border: string; fg: string }[] = [];
-  if (enemy.statuses.burnStacks > 0) {
-    statusPills.push({
-      text: highContrast ? `BRN${enemy.statuses.burnStacks}` : `🔥${enemy.statuses.burnStacks}`,
-      bg: 'rgba(154, 52, 18, 0.94)',
-      border: '#fb923c',
-      fg: '#fed7aa',
-    });
-  }
-  if (enemy.statuses.chillRemainingSec > 0) {
-    statusPills.push({
-      text: highContrast ? 'CHL' : '❄️',
-      bg: 'rgba(14, 116, 144, 0.94)',
-      border: '#67e8f9',
-      fg: '#cffafe',
-    });
-  }
-  if (enemy.statuses.bleedStacks > 0) {
-    statusPills.push({
-      text: highContrast ? `BLD${enemy.statuses.bleedStacks}` : `🩸${enemy.statuses.bleedStacks}`,
-      bg: 'rgba(136, 19, 55, 0.94)',
-      border: '#fb7185',
-      fg: '#fecdd3',
-    });
-  }
-  if (enemy.statuses.shockStacks > 0) {
-    statusPills.push({
-      text: highContrast ? `SHK${enemy.statuses.shockStacks}` : `⚡${enemy.statuses.shockStacks}`,
-      bg: 'rgba(30, 58, 138, 0.94)',
-      border: '#fde047',
-      fg: '#fef08a',
-    });
-  }
+  // Compact elemental status pills directly beneath enemy HP bar (zero per-frame array churn)
+  const st = enemy.statuses;
+  if (
+    st.burnStacks > 0 ||
+    st.chillRemainingSec > 0 ||
+    st.bleedStacks > 0 ||
+    st.shockStacks > 0
+  ) {
+    let pillCount = 0;
+    if (st.burnStacks > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? `BRN${st.burnStacks}` : `🔥${st.burnStacks}`;
+      slot.bg = 'rgba(154, 52, 18, 0.94)';
+      slot.border = '#fb923c';
+      slot.fg = '#fed7aa';
+    }
+    if (st.chillRemainingSec > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? 'CHL' : '❄️';
+      slot.bg = 'rgba(14, 116, 144, 0.94)';
+      slot.border = '#67e8f9';
+      slot.fg = '#cffafe';
+    }
+    if (st.bleedStacks > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? `BLD${st.bleedStacks}` : `🩸${st.bleedStacks}`;
+      slot.bg = 'rgba(136, 19, 55, 0.94)';
+      slot.border = '#fb7185';
+      slot.fg = '#fecdd3';
+    }
+    if (st.shockStacks > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? `SHK${st.shockStacks}` : `⚡${st.shockStacks}`;
+      slot.bg = 'rgba(30, 58, 138, 0.94)';
+      slot.border = '#fde047';
+      slot.fg = '#fef08a';
+    }
 
-  if (statusPills.length > 0) {
     const pillH = Math.max(14, Math.round(16 * refScale));
     const pillW = Math.max(
       highContrast ? 34 : 26,
       Math.round((highContrast ? 38 : 30) * refScale),
     );
     const gap = 4 * refScale;
-    const totalW = statusPills.length * pillW + (statusPills.length - 1) * gap;
+    const totalW = pillCount * pillW + (pillCount - 1) * gap;
     let cursorX = ex - totalW * 0.5;
     const pillY = barY + barH + 5;
 
@@ -533,7 +537,8 @@ export function drawEnemy(
     ctx.font = `800 ${Math.max(9, Math.round(10 * refScale))}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const pill of statusPills) {
+    for (let i = 0; i < pillCount; i++) {
+      const pill = STATUS_PILL_SCRATCH[i];
       ctx.fillStyle = pill.bg;
       ctx.strokeStyle = pill.border;
       ctx.lineWidth = 1.2;
@@ -549,7 +554,7 @@ export function drawEnemy(
   }
 
   // Crisp PUNISH pill above enemy HP bar during Perfect Parry window (lightweight multi-stroke glow)
-  if (isPunishActive) {
+  if (isPunishActive && enemy.hp > 0) {
     const pillW = 104 * refScale;
     const pillH = 20 * refScale;
     const pillX = ex - pillW * 0.5;

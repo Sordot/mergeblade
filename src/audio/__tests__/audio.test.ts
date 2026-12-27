@@ -10,7 +10,12 @@ import {
   vibrateLight,
   vibrateMergeSuccess,
 } from '../haptics';
-import { getStreakPitchMultiplier, sfx } from '../sfx';
+import {
+  getStreakPitchMultiplier,
+  MAX_CONCURRENT_SFX_VOICES,
+  ProceduralSfxEngine,
+  sfx,
+} from '../sfx';
 
 describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Headless Safety)', () => {
   it('toggles mute and volume settings cleanly and notifies subscribers', () => {
@@ -186,5 +191,126 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     expect(vibrateChestBurst(true)).toBe(false);
     expect(vibrateGuardCrush()).toBe(false);
     expect(vibrateBossEnrage()).toBe(false);
+  });
+
+  it('pools white & pink noise buffers once, enforces the 12-voice cap with node disconnection, and halts BGM scheduler when muted/hidden', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      stopped: boolean;
+      disconnected: boolean;
+    }> = [];
+
+    const makeParam = () => ({
+      value: 1,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          stopped: false,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {
+            node.stopped = true;
+          },
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          stopped: false,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {
+            node.stopped = true;
+          },
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const testSfx = new ProceduralSfxEngine();
+    testSfx.setMuted(false);
+    testSfx.setVolume(0.7);
+    testSfx.bindContextForTest(mockCtx);
+
+    // Reusable white + pink noise buffers allocated exactly once
+    expect(testSfx.hasCachedNoiseBuffers()).toEqual({ white: true, pink: true });
+    expect(createdBuffers).toHaveLength(2);
+
+    // Rapid burst of 20 overlapping weapon impacts must never exceed MAX_CONCURRENT_SFX_VOICES (12)
+    expect(MAX_CONCURRENT_SFX_VOICES).toBe(12);
+    for (let i = 0; i < 20; i++) {
+      testSfx.playAttack('basic', false, false, i % 2 === 0 ? 'warhammer' : 'sword');
+      expect(testSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    }
+    expect(testSfx.getActiveVoiceCount()).toBe(MAX_CONCURRENT_SFX_VOICES);
+    expect(createdBuffers).toHaveLength(2);
+
+    // High-priority Guard Crush evicts lowest-priority voices cleanly without breaching the cap
+    testSfx.playGuardCrush();
+    expect(testSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Firing onended removes every tracked voice and disconnects all source nodes
+    for (const n of createdNodes) {
+      if (n.onended) n.onended();
+    }
+    expect(testSfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+
+    // BGM scheduler remains cleanly stopped when muted, volume=0, or hidden
+    bgm.applySettings({ muted: true });
+    expect(bgm.isSchedulerActive()).toBe(false);
+    bgm.applySettings({ muted: false, volume: 0 });
+    expect(bgm.isSchedulerActive()).toBe(false);
+    bgm.applySettings({ muted: false, volume: 0.45 });
+    bgm.setHiddenSuspended(true);
+    expect(bgm.isSchedulerActive()).toBe(false);
+    bgm.setHiddenSuspended(false);
   });
 });
