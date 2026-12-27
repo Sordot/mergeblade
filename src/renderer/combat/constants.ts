@@ -25,7 +25,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 0.85,
     slashArcWidth: 4.6,
     slashArcSpan: 0.68,
-    swingDurationSec: 0.14,
+    swingDurationSec: 0.22,
     slashStyle: 'flick',
   },
   sword: {
@@ -36,7 +36,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 1.0,
     slashArcWidth: 6.5,
     slashArcSpan: 1.0,
-    swingDurationSec: 0.2,
+    swingDurationSec: 0.28,
     slashStyle: 'slash',
   },
   axe: {
@@ -47,7 +47,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 1.15,
     slashArcWidth: 8.6,
     slashArcSpan: 1.15,
-    swingDurationSec: 0.25,
+    swingDurationSec: 0.34,
     slashStyle: 'cleave',
   },
   warhammer: {
@@ -58,7 +58,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 1.32,
     slashArcWidth: 10.5,
     slashArcSpan: 0.9,
-    swingDurationSec: 0.3,
+    swingDurationSec: 0.4,
     slashStyle: 'crush',
   },
   arcane_staff: {
@@ -69,7 +69,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 1.18,
     slashArcWidth: 9.0,
     slashArcSpan: 1.12,
-    swingDurationSec: 0.31,
+    swingDurationSec: 0.42,
     slashStyle: 'arcane',
   },
   greatsword: {
@@ -80,7 +80,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 1.42,
     slashArcWidth: 12.0,
     slashArcSpan: 1.26,
-    swingDurationSec: 0.34,
+    swingDurationSec: 0.46,
     slashStyle: 'cleave',
   },
   unarmed: {
@@ -91,7 +91,7 @@ export const WEAPON_FEEL_PROFILES: Readonly<Record<WeaponVisualArchetype, Weapon
     cameraShakeScale: 0.85,
     slashArcWidth: 5.4,
     slashArcSpan: 0.78,
-    swingDurationSec: 0.18,
+    swingDurationSec: 0.26,
     slashStyle: 'flick',
   },
 } as const;

@@ -80,19 +80,28 @@ describe('Mastery Feats & Unlockable Cosmetic Themes (Slice 2.8)', () => {
     expect(profile.unlockedFeatIds).toHaveLength(5);
     expect(isUiThemeUnlocked(profile, 'obsidian_citadel')).toBe(true);
 
-    // 4. Citadel Conqueror (Iron Citadel A2+) + Endless Walker (Wave 10+)
+    // 4. Citadel Conqueror (Iron Citadel A2+) at standard Wave 10 must NOT prematurely unlock Endless Walker (Wave 15+)
     const eval3 = evaluateFeats(profile, {
       biomeId: 'iron_citadel',
       ascensionLevel: 2,
       victory: true,
       waveReached: 10,
     });
-    expect(eval3.newlyUnlocked.map((f) => f.id)).toEqual(['citadel_conqueror', 'endless_walker']);
+    expect(eval3.newlyUnlocked.map((f) => f.id)).toEqual(['citadel_conqueror']);
     profile = eval3.profile;
 
-    // 5. Class Master (clear with all 3 Hero Classes)
+    // 4b. Reaching Wave 15 in Endless Road unlocks Endless Walker
+    const evalEndless = evaluateFeats(profile, {
+      biomeId: 'iron_citadel',
+      ascensionLevel: 2,
+      waveReached: 15,
+    });
+    expect(evalEndless.newlyUnlocked.map((f) => f.id)).toEqual(['endless_walker']);
+    profile = evalEndless.profile;
+
+    // 5. Class Master (clear 10-wave run with all 3 Hero Classes)
     const sampleSummary = {
-      wavesCleared: 5,
+      wavesCleared: 10,
       enemiesDefeated: 20,
       perfectParries: 5,
       perfectDodges: 5,

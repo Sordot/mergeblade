@@ -1,4 +1,8 @@
 export const GRID_SIZE = 7 as const;
+export const WAVES_PER_BIOME = 10 as const;
+export const MID_BOSS_WAVE = 5 as const;
+export const ENDLESS_START_WAVE = 11 as const;
+export const ENDLESS_WALKER_TARGET_WAVE = 15 as const;
 
 export type CellOffset = readonly [row: number, col: number];
 export type ShapeCells = readonly CellOffset[];
@@ -370,6 +374,7 @@ export interface BiomeDefinition {
   subtitle: string;
   wavesPerRun: number;
   standardEnemyIds: readonly string[];
+  midBossEnemyId: string;
   bossId: string;
   hpMultiplier: number;
   damageMultiplier: number;
@@ -433,7 +438,9 @@ export interface EnemyDefinition {
   approachShot?: ApproachShotSpec;
   /** Arrives with an Armor Poise layer reducing normal Attack damage by 40% until cracked. */
   isArmored?: boolean;
-  /** Marks a Wave 5 Road Boss (no 25s cutoff; Phase 2 Enrage at 50% HP). */
+  /** Marks a Wave 5 Mid-Boss Champion (no wave timer cutoff; clears into `wave_clear` with Rare+ & Companion Box). */
+  isMidBoss?: boolean;
+  /** Marks a Wave 10 Road Boss or Endless Wave 15+ Boss (no wave timer cutoff; Wave 10 triggers `run_victory`). */
   isBoss?: boolean;
   /** Structured weighted moveset for this enemy. */
   moves: readonly EnemyMove[];
@@ -454,6 +461,7 @@ export interface ActiveEnemy {
   approachShot?: ApproachShotSpec;
   approachShotFired: boolean;
   isFiringApproachShot: boolean;
+  isMidBoss: boolean;
   isBoss: boolean;
   isEnraged: boolean;
   /** True if this enemy archetype spawned with Armored Poise (refreshed on Boss Phase 2 Enrage). */
@@ -509,6 +517,7 @@ export interface PlayerCombatRuntime {
   shield: number;
   attackCooldownRemainingSec: number;
   attackCommitRemainingSec: number;
+  attackBufferRemainingSec: number;
   defendBufferRemainingSec: number;
   attackHeld: boolean;
   defendHeld: boolean;
@@ -530,7 +539,9 @@ export interface CombatState {
   waveNumber: number;
   waveElapsedSec: number;
   waveDurationSec: number;
-  /** True on Wave 5 Boss encounters (no 25s cutoff; victory triggers `run_victory`). */
+  /** True on Wave 5 Mid-Boss Champion encounters (no wave timer cutoff; clears into `wave_clear`). */
+  isMidBossWave: boolean;
+  /** True on Wave 10 Road Boss & Endless Wave 15+ Boss encounters (no cutoff; Wave 10 triggers `run_victory`). */
   isBossWave: boolean;
   /** Remaining duration of the post-wave outro beat before transitioning to `wave_clear` / `run_victory`. */
   outroRemainingSec: number;
@@ -724,6 +735,7 @@ export interface WaveRewardBundle {
   waveNumber: number;
   items: ItemInstance[];
   companionBoxCount: number;
+  scrapReward: number;
 }
 
 export type CampUpgradeId =

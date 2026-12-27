@@ -298,20 +298,20 @@ export function triggerCompanionTelegraph(state: CompanionSystemState): Companio
 
   const nextCompanions: CompanionRuntimeState[] = state.companions.map((entry) => {
     if (entry.companion.type !== 'defend') {
-      return { ...entry, companion: { ...entry.companion } };
+      return entry;
     }
 
     const canReact =
       entry.lastTriggeredAtSec === null || entry.cooldownRemainingSec <= TIME_EPSILON;
 
     if (!canReact) {
-      return { ...entry, companion: { ...entry.companion } };
+      return entry;
     }
 
     actions.push(buildCompanionAction(entry.companion, state.elapsedSec, 'telegraph'));
 
     return {
-      companion: { ...entry.companion },
+      companion: entry.companion,
       cooldownRemainingSec: entry.companion.cooldownSec,
       triggerCount: entry.triggerCount + 1,
       lastTriggeredAtSec: state.elapsedSec,
@@ -382,7 +382,7 @@ export function tickCompanions(
     }
 
     return {
-      companion: { ...entry.companion },
+      companion: entry.companion,
       cooldownRemainingSec: cd,
       triggerCount,
       lastTriggeredAtSec,

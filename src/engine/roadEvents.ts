@@ -39,7 +39,7 @@ export function createStandardRoadChoice(nextWaveNumber: number = 2): RoadChoice
 }
 
 export function createEliteAmbushChoice(nextWaveNumber: number): RoadChoice {
-  const minRarity: 'uncommon' | 'rare' = nextWaveNumber >= 3 ? 'rare' : 'uncommon';
+  const minRarity: 'uncommon' | 'rare' = nextWaveNumber >= 4 ? 'rare' : 'uncommon';
   return {
     id: `w${nextWaveNumber}_elite`,
     kind: 'elite_ambush',
@@ -98,9 +98,9 @@ export function createWanderingTinkerChoice(nextWaveNumber: number): RoadChoice 
 }
 
 /**
- * Deterministically generates 2 distinct road choices before non-boss waves
- * (Waves 2, 3, 4 and Endless Waves 6, 7, 8, 9, 11...).
- * Returns `[]` for Wave 1 or Boss waves (Wave 5, 10, 15...).
+ * Deterministically generates 2 distinct road choices before non-milestone waves
+ * (Waves 2, 3, 4, 6, 7, 8, 9 and Endless non-multiples-of-5: 11, 12, 13, 14, 16...).
+ * Returns `[]` for Wave 1, Wave 5 Mid-Boss, Wave 10 Road Boss, and Endless Boss waves (15, 20...).
  */
 export function generateRoadChoices(
   nextWaveNumber: number,

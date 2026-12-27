@@ -12,6 +12,7 @@
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "probe": "node scripts/run-probe.cjs --full",
     "probe:assets": "node scripts/probe-assets.cjs",
+    "bench": "node scripts/run-bench.cjs",
     "verify": "npm test && npm run build && node scripts/check-boundaries.mjs"
   },
   "dependencies": {

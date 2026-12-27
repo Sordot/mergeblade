@@ -191,22 +191,35 @@ export function TitleBackdropCanvas({ reducedMotion }: TitleBackdropCanvasProps)
     }
 
     const startTime = lastTime;
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      const elapsedSec = (now - startTime) / 1000;
+    let lastDrawMs = 0;
+    const FRAME_INTERVAL_MS = 1000 / 30; // Throttle idle title backdrop cleanly to 30fps
 
-      for (const ember of embers) {
-        ember.x += (ember.vx + Math.sin(elapsedSec * 0.7 + ember.phase) * 0.004) * dt;
-        ember.y += ember.vy * dt;
-        if (ember.y < -0.04) {
-          ember.y = 1.04;
-        }
-        if (ember.x < -0.03) ember.x = 1.03;
-        if (ember.x > 1.03) ember.x = -0.03;
+    const tick = (now: number) => {
+      if (document.hidden) {
+        lastTime = now;
+        rafId = window.requestAnimationFrame(tick);
+        return;
       }
 
-      drawScene(elapsedSec);
+      if (now - lastDrawMs >= FRAME_INTERVAL_MS) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+        lastDrawMs = now;
+        const elapsedSec = (now - startTime) / 1000;
+
+        for (let i = 0; i < embers.length; i++) {
+          const ember = embers[i];
+          ember.x += (ember.vx + Math.sin(elapsedSec * 0.7 + ember.phase) * 0.004) * dt;
+          ember.y += ember.vy * dt;
+          if (ember.y < -0.04) {
+            ember.y = 1.04;
+          }
+          if (ember.x < -0.03) ember.x = 1.03;
+          if (ember.x > 1.03) ember.x = -0.03;
+        }
+
+        drawScene(elapsedSec);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
 

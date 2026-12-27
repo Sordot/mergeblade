@@ -42,7 +42,6 @@
   box-shadow: 0 -16px 44px rgba(0, 0, 0, 0.8);
   transform: translateY(100%);
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .backpack-drawer--open {
@@ -243,20 +242,21 @@
 }
 
 .route-node {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 900;
-  padding: 1.5px 6px;
+  padding: 1.5px 4.5px;
   border-radius: 999px;
   border: 1px solid var(--border-obsidian);
   background: rgba(12, 8, 20, 0.9);
   color: var(--text-secondary);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.route-node--fork {
-  font-size: 8px;
-  padding: 1px 4.5px;
-  border-style: dashed;
+.route-node--midboss.route-node--upcoming {
+  border-color: rgba(245, 200, 76, 0.65);
+  background: rgba(166, 116, 27, 0.24);
+  color: var(--gold-gleam);
 }
 
 .route-node--done {
@@ -279,7 +279,7 @@
 }
 
 .route-connector {
-  width: 7px;
+  width: 5px;
   height: 2px;
   background: rgba(147, 94, 232, 0.28);
 }
@@ -1007,13 +1007,14 @@
 
 .floating-drag-ghost {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 100;
   pointer-events: none;
   opacity: 0.96;
   transform-origin: 0 0;
-  will-change: transform, left, top;
+  will-change: transform;
   filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.84));
-  transition: transform 55ms linear;
 }
 
 .floating-drag-rotator {
@@ -1876,5 +1877,14 @@
   .road-fork-card {
     padding: 12px 14px;
     gap: 5px;
+  }
+}
+
+/* Mobile GPU hygiene: replace full-screen road-fork backdrop blur with solid obsidian scrim */
+@media (max-width: 768px) {
+  .road-fork-stage-wrap {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(8, 5, 14, 0.88);
   }
 }

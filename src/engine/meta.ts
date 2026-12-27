@@ -1,14 +1,16 @@
-import type {
-  AscensionModifiers,
-  BiomeId,
-  CampBonuses,
-  CampUpgradeDefinition,
-  CampUpgradeId,
-  DailyHistoryEntry,
-  HeroClassId,
-  MetaProfile,
-  RunHistoryEntry,
-  RunSummaryStats,
+import {
+  ENDLESS_START_WAVE,
+  WAVES_PER_BIOME,
+  type AscensionModifiers,
+  type BiomeId,
+  type CampBonuses,
+  type CampUpgradeDefinition,
+  type CampUpgradeId,
+  type DailyHistoryEntry,
+  type HeroClassId,
+  type MetaProfile,
+  type RunHistoryEntry,
+  type RunSummaryStats,
 } from './types';
 
 export const META_PROFILE_VERSION = 1 as const;
@@ -336,7 +338,7 @@ export function recordRunVictory(
       legendariesForged: profile.lifetimeStats.legendariesForged + summary.legendariesForged,
       highestEndlessWave: Math.max(
         profile.lifetimeStats.highestEndlessWave,
-        summary.wavesCleared > 5 ? summary.wavesCleared : 0,
+        summary.wavesCleared > WAVES_PER_BIOME ? summary.wavesCleared : 0,
       ),
     },
     dailyHistory: { ...profile.dailyHistory },
@@ -371,7 +373,7 @@ export function recordPartialRunStats(
       legendariesForged: profile.lifetimeStats.legendariesForged + summary.legendariesForged,
       highestEndlessWave: Math.max(
         profile.lifetimeStats.highestEndlessWave,
-        reachedWave >= 6 ? reachedWave : 0,
+        reachedWave >= ENDLESS_START_WAVE ? reachedWave : 0,
       ),
     },
     dailyHistory: { ...profile.dailyHistory },

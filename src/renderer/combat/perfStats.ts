@@ -17,6 +17,7 @@ let hitstopCount = 0;
 
 let activeParticles = 0;
 let activeFloatingTexts = 0;
+let rafMountCount = 0;
 
 const sortScratch = new Float64Array(SAMPLE_WINDOW);
 
@@ -29,6 +30,15 @@ export interface RendererPerfSnapshot {
   hitstopMsLastSec: number;
   activeParticles: number;
   activeFloatingTexts: number;
+  rafMountCount: number;
+}
+
+export function recordRafMount(): void {
+  rafMountCount += 1;
+}
+
+export function recordRafUnmount(): void {
+  rafMountCount = Math.max(0, rafMountCount - 1);
 }
 
 function getNowMs(): number {
@@ -134,5 +144,6 @@ export function getRendererPerfSnapshot(): RendererPerfSnapshot {
     hitstopMsLastSec: Math.round(hitstopMsLastSec),
     activeParticles,
     activeFloatingTexts,
+    rafMountCount,
   };
 }

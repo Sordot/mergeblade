@@ -1,5 +1,8 @@
 import { BIOMES_BY_ID, getBiomeWaveEnemies } from '../../data/biomes';
 import {
+  ENDLESS_START_WAVE,
+  MID_BOSS_WAVE,
+  WAVES_PER_BIOME,
   applyDailyMutatorToEnemies,
   applyRoadChoiceToCombatState,
   applyRoadChoiceToEnemies,
@@ -26,8 +29,16 @@ import {
   triggerPlayerSpecial,
   triggerPlayerUltimate,
   type CombatEvent,
+  type CombatState,
   type Rotation,
 } from '../../engine';
+import {
+  CONTINUOUS_COMBAT_COMMIT_INTERVAL_SEC,
+  getLiveCombatState,
+  getLiveRunStats,
+  getUncommittedSimSec,
+  setLiveCombatState,
+} from '../liveCombat';
 import {
   RUN_SNAPSHOT_VERSION,
   clearSavedRun,
@@ -67,20 +78,82 @@ function accumulateCombatEvents(stats: RunStats, events: readonly CombatEvent[])
   return next ?? stats;
 }
 
+function hasDiscreteHudChange(prev: CombatState, next: CombatState): boolean {
+  if (
+    prev.status !== next.status ||
+    prev.isOvertime !== next.isOvertime ||
+    prev.waveNumber !== next.waveNumber ||
+    prev.enemiesDefeated !== next.enemiesDefeated
+  ) {
+    return true;
+  }
+
+  const prevP = prev.player;
+  const nextP = next.player;
+  if (
+    prevP.hp !== nextP.hp ||
+    prevP.maxHp !== nextP.maxHp ||
+    prevP.shield !== nextP.shield ||
+    prevP.defendHeld !== nextP.defendHeld ||
+    prevP.attackHeld !== nextP.attackHeld ||
+    prevP.defenseStreak !== nextP.defenseStreak ||
+    prevP.companionBlockWindowBonusSec !== nextP.companionBlockWindowBonusSec ||
+    (prevP.guardCrushRemainingSec > 0) !== (nextP.guardCrushRemainingSec > 0) ||
+    (prevP.punishWindowRemainingSec > 0) !== (nextP.punishWindowRemainingSec > 0) ||
+    (prevP.specialCharge >= 100) !== (nextP.specialCharge >= 100) ||
+    (prevP.ultimateCharge >= 100) !== (nextP.ultimateCharge >= 100)
+  ) {
+    return true;
+  }
+
+  const prevComps = prev.companions.companions;
+  const nextComps = next.companions.companions;
+  if (prevComps.length !== nextComps.length) return true;
+  for (let i = 0; i < prevComps.length; i++) {
+    if (
+      prevComps[i].triggerCount !== nextComps[i].triggerCount ||
+      (prevComps[i].cooldownRemainingSec <= 0) !== (nextComps[i].cooldownRemainingSec <= 0)
+    ) {
+      return true;
+    }
+  }
+
+  const prevE = prev.enemy;
+  const nextE = next.enemy;
+  if (prevE === null && nextE === null) return false;
+  if (prevE === null || nextE === null) return true;
+  if (
+    prevE.instanceId !== nextE.instanceId ||
+    prevE.hp !== nextE.hp ||
+    prevE.armorIntact !== nextE.armorIntact ||
+    prevE.isEnraged !== nextE.isEnraged ||
+    (prevE.phase === 'telegraph') !== (nextE.phase === 'telegraph') ||
+    prevE.currentDefenseType !== nextE.currentDefenseType ||
+    prevE.activeMove?.id !== nextE.activeMove?.id ||
+    (prevE.counterStanceRemainingSec > 0) !== (nextE.counterStanceRemainingSec > 0)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActions {
   return {
     stepCombat: (dt, rng) => {
       const state = get();
+      const liveCombat = getLiveCombatState(state.combat);
       const canStepStatus =
-        state.combat.status === 'fighting' || state.combat.status === 'wave_outro';
+        liveCombat.status === 'fighting' || liveCombat.status === 'wave_outro';
       if (state.isCombatPaused || !canStepStatus) {
         return [];
       }
 
       const combatRng = resolveRunRng(state, 'combat', rng);
-      const prevStatus = state.combat.status;
-      const res = tickCombat(state.combat, dt, combatRng);
-      const updatedStats = accumulateCombatEvents(state.runStats, res.events);
+      const prevStatus = liveCombat.status;
+      const res = tickCombat(liveCombat, dt, combatRng);
+      const liveStats = getLiveRunStats(state.runStats);
+      const updatedStats = accumulateCombatEvents(liveStats, res.events);
 
       if (
         prevStatus !== 'run_victory' &&
@@ -161,6 +234,9 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         saveMetaProfile(nextMeta);
         clearSavedRun();
 
+        const bossScrapGain = Math.round(bossReward.scrapReward * ascMods.scrapRewardMultiplier);
+
+        setLiveCombatState(res.state, true, 0, finalRunStats);
         set({
           meta: nextMeta,
           savedRun: null,
@@ -168,6 +244,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           combat: res.state,
           lootTray: nextTray,
           trayRotations: nextTrayRotations,
+          scrap: state.scrap + bossScrapGain,
           lastWaveReward: bossReward,
           pendingChestReveal: null,
           rewardedWaveNumber: res.state.waveNumber,
@@ -192,15 +269,15 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         const ascMods = getAscensionModifiers(state.ascensionLevel);
         const activeRoad = state.activeWaveRoadChoice;
         const isEvenWave = res.state.waveNumber % 2 === 0;
-        const isEndlessBossClear = res.state.waveNumber >= 10 && res.state.waveNumber % 5 === 0;
+        const isMidBossClear = res.state.waveNumber === MID_BOSS_WAVE;
+        const isEndlessBossClear =
+          res.state.waveNumber > WAVES_PER_BIOME && res.state.waveNumber % 5 === 0;
         const roadBonusItems = activeRoad?.bonusClearItems ?? 0;
-        const roadBonusScrap = (activeRoad?.bonusClearScrap ?? 0) + (isEndlessBossClear ? 40 : 0);
         const rewardBundle = generateWaveRewards(res.state.waveNumber, rewardRng, {
           idPrefix: `w${res.state.waveNumber}_r${state.nextIdSeq}`,
           bonusItemCount:
             (isEvenWave ? campBonuses.extraLootChoice : 0) +
-            roadBonusItems +
-            (isEndlessBossClear ? 1 : 0),
+            roadBonusItems,
           bonusRelicCount: state.dailyConfig?.mutator.bonusRelicsPerWave ?? 0,
           guaranteedMinRarity: isEndlessBossClear
             ? 'epic'
@@ -208,6 +285,9 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           rarityBoost: ascMods.rarityBoost,
           lootBias: BIOMES_BY_ID[state.biomeId]?.lootBias,
         });
+        const waveScrapGain = Math.round(rewardBundle.scrapReward * ascMods.scrapRewardMultiplier);
+        const roadBonusScrap = (activeRoad?.bonusClearScrap ?? 0) + (isEndlessBossClear ? 40 : 0);
+        const totalScrapGain = waveScrapGain + roadBonusScrap;
         const nextTray = [...state.lootTray, ...rewardBundle.items];
         const nextTrayRotations: Record<string, Rotation> = { ...state.trayRotations };
         let bestRarity = updatedStats.highestRarity;
@@ -220,7 +300,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           rewardBundle.companionBoxCount > 0
             ? ` + ${rewardBundle.companionBoxCount} Companion Box!`
             : '';
-        const scrapSuffix = roadBonusScrap > 0 ? ` +${roadBonusScrap} Scrap` : '';
+        const scrapSuffix = totalScrapGain > 0 ? ` +${totalScrapGain} Scrap` : '';
 
         const nextRunStats: RunStats = {
           ...updatedStats,
@@ -229,7 +309,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         };
         const nextPendingBoxes = state.pendingCompanionBoxes + rewardBundle.companionBoxCount;
         const nextSeq = state.nextIdSeq + rewardBundle.items.length;
-        const nextScrap = state.scrap + roadBonusScrap;
+        const nextScrap = state.scrap + totalScrapGain;
         const nextRoadChoices = generateRoadChoices(
           res.state.waveNumber + 1,
           state.biomeId,
@@ -241,7 +321,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           rewardBundle.items.map((item) => item.definitionId),
         );
         if (
-          res.state.waveNumber >= 6 &&
+          res.state.waveNumber >= ENDLESS_START_WAVE &&
           res.state.waveNumber > nextMeta.lifetimeStats.highestEndlessWave
         ) {
           nextMeta = {
@@ -281,13 +361,14 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           roadChoiceLocked: false,
           tinkerDiscountActive: false,
           dailyConfig: state.dailyConfig,
-          isEndlessMode: state.isEndlessMode || res.state.waveNumber >= 6,
+          isEndlessMode: state.isEndlessMode || res.state.waveNumber >= ENDLESS_START_WAVE,
           runStats: nextRunStats,
           nextIdSeq: nextSeq,
           savedAtIso: new Date().toISOString(),
         };
         saveActiveRun(snapshot);
 
+        setLiveCombatState(res.state, true, 0, nextRunStats);
         set({
           meta: nextMeta,
           savedRun: snapshot,
@@ -311,7 +392,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           nextIdSeq: nextSeq,
           toastMessage:
             waveFeatCheck.featToast ??
-            `Wave ${res.state.waveNumber} Cleared! +${rewardBundle.items.length} Items Dropped${scrapSuffix}${boxSuffix}`,
+            `${isMidBossClear ? 'Mid-Boss Champion Defeated!' : `Wave ${res.state.waveNumber} Cleared!`} +${rewardBundle.items.length} Items${scrapSuffix}${boxSuffix}`,
         });
       } else {
         let nextMeta = state.meta;
@@ -321,11 +402,23 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
             saveMetaProfile(nextMeta);
           }
         }
-        set({
-          ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
-          combat: res.state,
-          runStats: updatedStats,
-        });
+
+        const pendingSimSec = getUncommittedSimSec() + dt;
+        const shouldCommitToReact =
+          nextMeta !== state.meta ||
+          pendingSimSec >= CONTINUOUS_COMBAT_COMMIT_INTERVAL_SEC - 1e-6 ||
+          hasDiscreteHudChange(state.combat, res.state);
+
+        if (shouldCommitToReact) {
+          setLiveCombatState(res.state, true, 0, updatedStats);
+          set({
+            ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
+            combat: res.state,
+            runStats: updatedStats,
+          });
+        } else {
+          setLiveCombatState(res.state, false, dt, updatedStats);
+        }
       }
 
       emitCombatEvents(res.events);
@@ -335,8 +428,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
     combatAttack: (rng) => {
       const state = get();
       if (state.isCombatPaused) return [];
-      const res = triggerPlayerAttack(state.combat, resolveRunRng(state, 'combat', rng));
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = triggerPlayerAttack(liveCombat, resolveRunRng(state, 'combat', rng));
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -346,8 +441,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
     pressDefend: () => {
       const state = get();
       if (state.isCombatPaused) return [];
-      const res = pressPlayerDefend(state.combat);
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = pressPlayerDefend(liveCombat);
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -356,8 +453,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     releaseDefend: () => {
       const state = get();
-      const res = releasePlayerDefend(state.combat);
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = releasePlayerDefend(liveCombat);
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -367,8 +466,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
     setAttackHeld: (held, rng) => {
       const state = get();
       if (held && state.isCombatPaused) return [];
-      const res = setPlayerAttackHeld(state.combat, held, resolveRunRng(state, 'combat', rng));
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = setPlayerAttackHeld(liveCombat, held, resolveRunRng(state, 'combat', rng));
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -377,8 +478,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     clearHeldCombatInputs: () => {
       const state = get();
-      const cleared = clearPlayerHeldInputs(state.combat);
-      if (cleared !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const cleared = clearPlayerHeldInputs(liveCombat);
+      if (cleared !== liveCombat) {
+        setLiveCombatState(cleared, true);
         set({ combat: cleared });
       }
     },
@@ -386,8 +489,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
     combatSpecial: (rng) => {
       const state = get();
       if (state.isCombatPaused) return [];
-      const res = triggerPlayerSpecial(state.combat, resolveRunRng(state, 'combat', rng));
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = triggerPlayerSpecial(liveCombat, resolveRunRng(state, 'combat', rng));
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -397,8 +502,10 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
     combatUltimate: (rng) => {
       const state = get();
       if (state.isCombatPaused) return [];
-      const res = triggerPlayerUltimate(state.combat, resolveRunRng(state, 'combat', rng));
-      if (res.state !== state.combat) {
+      const liveCombat = getLiveCombatState(state.combat);
+      const res = triggerPlayerUltimate(liveCombat, resolveRunRng(state, 'combat', rng));
+      if (res.state !== liveCombat) {
+        setLiveCombatState(res.state, true);
         set({ combat: res.state });
       }
       emitCombatEvents(res.events);
@@ -407,7 +514,8 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     restartWave: (waveNumber) => {
       const state = get();
-      const targetWave = waveNumber ?? state.combat.waveNumber;
+      const liveCombat = getLiveCombatState(state.combat);
+      const targetWave = waveNumber ?? liveCombat.waveNumber;
       const enemies = applyDailyMutatorToEnemies(
         getBiomeWaveEnemies(state.biomeId, targetWave, state.ascensionLevel),
         state.dailyConfig?.mutator,
@@ -421,6 +529,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         }
       }
 
+      setLiveCombatState(nextCombat, true);
       set({
         ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
         combat: nextCombat,
@@ -437,7 +546,8 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     startNextWave: () => {
       const state = get();
-      const targetWave = state.combat.waveNumber + 1;
+      const liveCombat = getLiveCombatState(state.combat);
+      const targetWave = liveCombat.waveNumber + 1;
       const chosenRoad = state.selectedRoadChoice ?? createStandardRoadChoice(targetWave);
       const baseEnemies = applyDailyMutatorToEnemies(
         getBiomeWaveEnemies(state.biomeId, targetWave, state.ascensionLevel),
@@ -445,21 +555,25 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
       );
       const roadScaledEnemies = applyRoadChoiceToEnemies(baseEnemies, chosenRoad);
       const rawNextCombat = createNextWaveCombatState(
-        state.combat,
+        liveCombat,
         state.loadout,
         state.companions,
         roadScaledEnemies,
       );
       const nextCombat = applyRoadChoiceToCombatState(rawNextCombat, chosenRoad);
 
-      const isNextBoss = targetWave % 5 === 0;
+      const isNextMidBoss = targetWave === MID_BOSS_WAVE;
+      const isNextBoss = targetWave >= WAVES_PER_BIOME && targetWave % 5 === 0;
+      const isNextMilestone = isNextMidBoss || isNextBoss;
       const roadLabel = isNextBoss
         ? `BOSS FIGHT — Wave ${targetWave}!`
-        : chosenRoad.kind === 'elite_ambush'
-          ? `Wave ${targetWave} — Elite Ambush!`
-          : chosenRoad.kind === 'blood_shrine'
-            ? `Wave ${targetWave} — Blood Pact (75% HP)!`
-            : `Advancing to Wave ${targetWave}!`;
+        : isNextMidBoss
+          ? `CHAMPION DUEL — Wave ${targetWave}!`
+          : chosenRoad.kind === 'elite_ambush'
+            ? `Wave ${targetWave} — Elite Ambush!`
+            : chosenRoad.kind === 'blood_shrine'
+              ? `Wave ${targetWave} — Blood Pact (75% HP)!`
+              : `Advancing to Wave ${targetWave}!`;
 
       let nextMeta = state.meta;
       if (nextCombat.enemy?.definitionId) {
@@ -469,6 +583,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         }
       }
 
+      setLiveCombatState(nextCombat, true);
       set({
         ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
         combat: nextCombat,
@@ -481,7 +596,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         rewardedWaveNumber: null,
         roadChoices: [],
         selectedRoadChoice: null,
-        activeWaveRoadChoice: isNextBoss ? null : chosenRoad,
+        activeWaveRoadChoice: isNextMilestone ? null : chosenRoad,
         roadChoiceLocked: false,
         tinkerDiscountActive: false,
         toastMessage: roadLabel,
@@ -494,11 +609,13 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     instantClearWave: () => {
       const state = get();
-      if (state.combat.status !== 'fighting') {
+      const liveCombat = getLiveCombatState(state.combat);
+      if (liveCombat.status !== 'fighting') {
         return [];
       }
 
-      const res = forceWaveOutro(state.combat);
+      const res = forceWaveOutro(liveCombat);
+      setLiveCombatState(res.state, true);
       set({
         combat: res.state,
         isBagOpen: false,
@@ -511,7 +628,8 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
 
     spawnTestEnemy: () => {
       const state = get();
-      const nextCombat = spawnCombatEnemy(state.combat, undefined, 0.35);
+      const liveCombat = getLiveCombatState(state.combat);
+      const nextCombat = spawnCombatEnemy(liveCombat, undefined, 0.35);
       let nextMeta = state.meta;
       if (nextCombat.enemy?.definitionId) {
         nextMeta = recordDiscoveredEnemy(nextMeta, nextCombat.enemy.definitionId);
@@ -520,6 +638,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
         }
       }
 
+      setLiveCombatState(nextCombat, true);
       set({
         ...(nextMeta !== state.meta ? { meta: nextMeta } : {}),
         combat: nextCombat,

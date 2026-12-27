@@ -1,11 +1,12 @@
-import type {
-  BiomeId,
-  FeatDefinition,
-  FeatId,
-  MetaProfile,
-  RunSummaryStats,
-  UiThemeDefinition,
-  UiThemeId,
+import {
+  ENDLESS_WALKER_TARGET_WAVE,
+  type BiomeId,
+  type FeatDefinition,
+  type FeatId,
+  type MetaProfile,
+  type RunSummaryStats,
+  type UiThemeDefinition,
+  type UiThemeId,
 } from './types';
 
 export const MASTERY_FEATS: readonly FeatDefinition[] = [
@@ -48,13 +49,13 @@ export const MASTERY_FEATS: readonly FeatDefinition[] = [
   {
     id: 'endless_walker',
     name: 'Endless Walker',
-    description: 'Reach Wave 10 in Endless Road.',
+    description: `Reach Wave ${ENDLESS_WALKER_TARGET_WAVE} in Endless Road.`,
     icon: '∞',
   },
   {
     id: 'class_master',
     name: 'Class Master',
-    description: 'Clear a 5-wave run with all 3 Hero Classes.',
+    description: 'Clear a 10-wave run with all 3 Hero Classes.',
     icon: '👑',
   },
 ] as const;
@@ -140,7 +141,8 @@ function isFeatEarned(
       );
     case 'endless_walker':
       return (
-        profile.lifetimeStats.highestEndlessWave >= 10 || (ctx.waveReached ?? 0) >= 10
+        profile.lifetimeStats.highestEndlessWave >= ENDLESS_WALKER_TARGET_WAVE ||
+        (ctx.waveReached ?? 0) >= ENDLESS_WALKER_TARGET_WAVE
       );
     case 'class_master':
       return (

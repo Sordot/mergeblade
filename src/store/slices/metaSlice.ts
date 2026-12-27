@@ -3,6 +3,7 @@ import { sfx } from '../../audio/sfx';
 import { BIOMES_BY_ID, getBiomeWaveEnemies } from '../../data/biomes';
 import { DEFAULT_HERO_CLASS_ID, HERO_CLASSES_BY_ID } from '../../data/classes';
 import {
+  ENDLESS_START_WAVE,
   applyDailyMutatorToEnemies,
   applyDailyMutatorToLoadout,
   clearPlayerHeldInputs,
@@ -177,7 +178,7 @@ export function createMetaSlice(set: StoreSet, get: StoreGet): MetaSliceActions 
         isBagOpen: true,
         isRoadForkOpen: false,
         isCombatPaused: true,
-        toastMessage: 'Entered Endless Ascension! Organize your Boss loot before Wave 6.',
+        toastMessage: `Entered Endless Road! Organize your Boss loot before Wave ${ENDLESS_START_WAVE}.`,
       };
       set(nextStatePartial);
       persistBetweenWavesIfClear(get, set);
@@ -221,7 +222,8 @@ export function createMetaSlice(set: StoreSet, get: StoreGet): MetaSliceActions 
         selectedClassId: resumedClassId,
         ascensionLevel: snapshot.ascensionLevel,
         isDailyRun: resumedDailyConfig !== null,
-        isEndlessMode: Boolean(snapshot.isEndlessMode) || snapshot.waveNumber >= 6,
+        isEndlessMode:
+          Boolean(snapshot.isEndlessMode) || snapshot.waveNumber >= ENDLESS_START_WAVE,
         dailyConfig: resumedDailyConfig,
         runStats: snapshot.runStats,
         grid: snapshot.grid,

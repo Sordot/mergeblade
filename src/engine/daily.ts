@@ -1,13 +1,15 @@
-import type {
-  BiomeId,
-  DailyChallengeConfig,
-  DailyMutator,
-  DailyMutatorId,
-  EnemyDefinition,
-  PlayerCombatStats,
-  Rarity,
-  RngFn,
-  RunSummaryStats,
+import {
+  MID_BOSS_WAVE,
+  WAVES_PER_BIOME,
+  type BiomeId,
+  type DailyChallengeConfig,
+  type DailyMutator,
+  type DailyMutatorId,
+  type EnemyDefinition,
+  type PlayerCombatStats,
+  type Rarity,
+  type RngFn,
+  type RunSummaryStats,
 } from './types';
 
 const DAILY_BIOME_POOL: readonly BiomeId[] = [
@@ -209,14 +211,14 @@ export function formatDailyShareText(
   cleared: boolean,
   topItemRarities: readonly Rarity[] = [],
 ): string {
-  const wavesDisplay = `${Math.min(5, summary.wavesCleared)}/5`;
+  const wavesDisplay = `${Math.min(WAVES_PER_BIOME, summary.wavesCleared)}/${WAVES_PER_BIOME}`;
   const trophy = cleared ? ' 🏆' : ' 💀';
   const ascTag = config.ascensionLevel > 0 ? ` (A${config.ascensionLevel})` : ' (A0)';
 
   const waveCells: string[] = [];
-  for (let w = 1; w <= 5; w++) {
+  for (let w = 1; w <= WAVES_PER_BIOME; w++) {
     if (w <= summary.wavesCleared) {
-      waveCells.push(w === 5 ? '👑' : '🟩');
+      waveCells.push(w === WAVES_PER_BIOME ? '👑' : w === MID_BOSS_WAVE ? '⭐' : '🟩');
     } else if (!cleared && w === summary.wavesCleared + 1) {
       waveCells.push('🟥');
     } else {

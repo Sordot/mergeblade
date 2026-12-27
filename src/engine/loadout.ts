@@ -2,8 +2,7 @@ import { HERO_CLASSES_BY_ID } from '../data/classes';
 import {
   canMoveItem,
   canPlaceItem,
-  canSwapGridItem,
-  getOrthogonallyAdjacentItems,
+  getSwapPlan,
   moveItem,
   placeItem,
   removeItem,
@@ -11,7 +10,7 @@ import {
 } from './grid';
 import { scaleStats } from './items';
 import { canMergeItems, getNextRarity, getRarityIndex } from './merge';
-import { rotateShapeByDegrees } from './shapes';
+import { getRotatedShapeCached } from './shapes';
 import type {
   GridState,
   HeroClassId,
@@ -40,11 +39,11 @@ export const MAX_DODGE_WINDOW_BONUS_SEC = 0.05;
 export const BASE_PUNISH_DAMAGE_MULTIPLIER = 1.5;
 export const MAX_PUNISH_DAMAGE_BONUS = 0.6;
 
-export const BASE_ATTACK_COOLDOWN_SEC = 0.35;
-export const BASE_ATTACK_COMMIT_SEC = 0.15;
-export const WARHAMMER_ATTACK_COOLDOWN_SEC = 0.54;
+export const BASE_ATTACK_COOLDOWN_SEC = 0.56;
+export const BASE_ATTACK_COMMIT_SEC = 0.2;
+export const WARHAMMER_ATTACK_COOLDOWN_SEC = 0.8;
 export const BUCKLE_PUNISH_BONUS = 0.15;
-export const MIN_ATTACK_COOLDOWN_SEC = 0.18;
+export const MIN_ATTACK_COOLDOWN_SEC = 0.28;
 export const MAX_ARMOR_MITIGATION_RATIO = 0.6;
 export const ARMOR_HP_PER_POINT = 2;
 
@@ -58,50 +57,50 @@ export interface WeaponTempoProfile {
 
 export const WEAPON_TEMPO_DEFAULTS: Readonly<Record<WeaponVisualArchetype, WeaponTempoProfile>> = {
   dagger: {
-    attackCooldownSec: 0.24,
-    attackCommitSec: 0.1,
+    attackCooldownSec: 0.42,
+    attackCommitSec: 0.15,
     staggerSec: 0,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Fast',
   },
   sword: {
-    attackCooldownSec: 0.35,
-    attackCommitSec: 0.15,
+    attackCooldownSec: 0.56,
+    attackCommitSec: 0.2,
     staggerSec: 0,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Balanced',
   },
   axe: {
-    attackCooldownSec: 0.44,
-    attackCommitSec: 0.19,
-    staggerSec: 0.08,
+    attackCooldownSec: 0.68,
+    attackCommitSec: 0.24,
+    staggerSec: 0.1,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Medium-Heavy',
   },
   warhammer: {
-    attackCooldownSec: 0.54,
-    attackCommitSec: 0.22,
-    staggerSec: 0.16,
+    attackCooldownSec: 0.8,
+    attackCommitSec: 0.28,
+    staggerSec: 0.18,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Heavy',
   },
   arcane_staff: {
-    attackCooldownSec: 0.58,
-    attackCommitSec: 0.23,
-    staggerSec: 0.18,
+    attackCooldownSec: 0.85,
+    attackCommitSec: 0.29,
+    staggerSec: 0.2,
     chargeGainMultiplier: 1.3,
     speedLabel: 'Heavy',
   },
   greatsword: {
-    attackCooldownSec: 0.62,
-    attackCommitSec: 0.25,
-    staggerSec: 0.22,
+    attackCooldownSec: 0.92,
+    attackCommitSec: 0.32,
+    staggerSec: 0.25,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Very Heavy',
   },
   unarmed: {
-    attackCooldownSec: 0.35,
-    attackCommitSec: 0.15,
+    attackCooldownSec: 0.56,
+    attackCommitSec: 0.2,
     staggerSec: 0,
     chargeGainMultiplier: 1.0,
     speedLabel: 'Balanced',
@@ -163,13 +162,13 @@ export function getWeaponTempoProfile(item: {
   const fallback = WEAPON_TEMPO_DEFAULTS[visual];
   const attackCooldownSec = item.attackCooldownSec ?? fallback.attackCooldownSec;
   const speedLabel =
-    attackCooldownSec <= 0.28
+    attackCooldownSec <= 0.45
       ? 'Fast'
-      : attackCooldownSec <= 0.39
+      : attackCooldownSec <= 0.6
         ? 'Balanced'
-        : attackCooldownSec <= 0.48
+        : attackCooldownSec <= 0.72
           ? 'Medium-Heavy'
-          : attackCooldownSec <= 0.59
+          : attackCooldownSec <= 0.86
             ? 'Heavy'
             : 'Very Heavy';
   return {
@@ -218,6 +217,85 @@ function getOneByOneRelicEfficiency(copyIndex: number): number {
   return 0.25;
 }
 
+const SCRATCH_GRID_DIM = 7;
+const SCRATCH_CELL_CAP = SCRATCH_GRID_DIM * SCRATCH_GRID_DIM;
+const scratchAdjMatrix = new Uint8Array(SCRATCH_CELL_CAP * SCRATCH_CELL_CAP);
+const scratchEfficiencies = new Float64Array(SCRATCH_CELL_CAP);
+
+function compareInstanceId(a: { instanceId: string }, b: { instanceId: string }): number {
+  return a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0;
+}
+
+function findItemIndex(sortedItems: readonly PlacedItem[], id: string): number {
+  // Binary search on sorted `instanceId`s: O(log n) with zero hash-map allocations
+  let lo = 0;
+  let hi = sortedItems.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const midId = sortedItems[mid].instanceId;
+    if (midId === id) return mid;
+    if (midId < id) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+/**
+ * Builds a symmetric `n*n` orthogonal adjacency matrix in a single O(cells) pass
+ * over `grid.cells`, only resolving item indices on actual inter-item boundary edges
+ * via O(log n) binary search (zero Map/Object/TypedArray allocations on `<= 7x7` grids).
+ */
+function buildAdjacencyMatrix(
+  grid: GridState,
+  sortedItems: readonly PlacedItem[],
+): Uint8Array {
+  const n = sortedItems.length;
+  const adjLen = n * n;
+  const adj = adjLen <= scratchAdjMatrix.length ? scratchAdjMatrix : new Uint8Array(adjLen);
+  adj.fill(0, 0, adjLen);
+  if (n <= 1) return adj;
+
+  const size = grid.size;
+  const cells = grid.cells;
+
+  for (let r = 0; r < size; r++) {
+    const row = cells[r];
+    const nextRow = r + 1 < size ? cells[r + 1] : null;
+    for (let c = 0; c < size; c++) {
+      const idA = row[c];
+      if (idA === null) continue;
+
+      let idxA = -2;
+
+      if (c + 1 < size) {
+        const idRight = row[c + 1];
+        if (idRight !== null && idRight !== idA) {
+          idxA = findItemIndex(sortedItems, idA);
+          const idxB = findItemIndex(sortedItems, idRight);
+          if (idxA >= 0 && idxB >= 0) {
+            adj[idxA * n + idxB] = 1;
+            adj[idxB * n + idxA] = 1;
+          }
+        }
+      }
+
+      if (nextRow !== null) {
+        const idDown = nextRow[c];
+        if (idDown !== null && idDown !== idA) {
+          if (idxA === -2) idxA = findItemIndex(sortedItems, idA);
+          const idxB = findItemIndex(sortedItems, idDown);
+          if (idxA >= 0 && idxB >= 0) {
+            adj[idxA * n + idxB] = 1;
+            adj[idxB * n + idxA] = 1;
+          }
+        }
+      }
+    }
+  }
+
+  return adj;
+}
+
 /**
  * Pure aggregator converting placed items in a 7x7 `GridState` into
  * derived `PlayerCombatStats`, including orthogonal adjacency synergies,
@@ -228,27 +306,40 @@ export function computePlayerLoadout(
   classId?: HeroClassId,
 ): PlayerCombatStats {
   const classPassive = classId ? HERO_CLASSES_BY_ID[classId]?.passive ?? null : null;
-  const items = Object.values(grid.items).sort((a, b) =>
-    a.instanceId.localeCompare(b.instanceId),
-  );
+  const items = Object.values(grid.items);
+  const itemCount = items.length;
+  if (itemCount > 1) {
+    items.sort(compareInstanceId);
+  }
 
   // Assign deterministic copy index for 1x1 relics (best rarity/damage copies keep full efficiency)
-  const oneByOneRelics = items
-    .filter((item) => item.category === 'relic' && item.shape.length === 1)
-    .sort((a, b) => {
+  const oneByOneIndices: number[] = [];
+  for (let i = 0; i < itemCount; i++) {
+    const item = items[i];
+    if (item.category === 'relic' && item.shape.length === 1) {
+      oneByOneIndices.push(i);
+    }
+  }
+  const efficiencies =
+    itemCount <= scratchEfficiencies.length ? scratchEfficiencies : new Float64Array(itemCount);
+  efficiencies.fill(1.0, 0, itemCount);
+  if (oneByOneIndices.length > 2) {
+    oneByOneIndices.sort((ia, ib) => {
+      const a = items[ia];
+      const b = items[ib];
       const rDiff = getRarityIndex(b.rarity) - getRarityIndex(a.rarity);
       if (rDiff !== 0) return rDiff;
       const dDiff = (b.stats.damage ?? 0) - (a.stats.damage ?? 0);
       if (dDiff !== 0) return dDiff;
-      return a.instanceId.localeCompare(b.instanceId);
+      return ia - ib;
     });
-
-  const relicEfficiencyById = new Map<string, number>();
-  oneByOneRelics.forEach((relic, index) => {
-    relicEfficiencyById.set(relic.instanceId, getOneByOneRelicEfficiency(index));
-  });
+    for (let k = 0; k < oneByOneIndices.length; k++) {
+      efficiencies[oneByOneIndices[k]] = getOneByOneRelicEfficiency(k);
+    }
+  }
 
   const weapons: PlacedItem[] = [];
+  const weaponIndices: number[] = [];
   let bonusDamage = 0;
   let itemMaxHp = 0;
   let totalArmor = 0;
@@ -265,33 +356,45 @@ export function computePlayerLoadout(
   let bleedDamagePerStack = 0;
   let shockChance = 0;
 
-  for (const item of items) {
-    const efficiency =
-      item.category === 'relic' && item.shape.length === 1
-        ? (relicEfficiencyById.get(item.instanceId) ?? 1.0)
-        : 1.0;
+  let flameCount = 0;
+  let frostCount = 0;
+  let stormCount = 0;
+  let bloodCount = 0;
+  let bastionCount = 0;
+  let hasRelicOrArcaneStaff = false;
+
+  for (let i = 0; i < itemCount; i++) {
+    const item = items[i];
+    const efficiency = efficiencies[i];
     const rarityTier = Math.max(0, getRarityIndex(item.rarity));
 
     if (item.category === 'weapon') {
       weapons.push(item);
+      weaponIndices.push(i);
+      if (item.archetype === 'arcane_staff') {
+        hasRelicOrArcaneStaff = true;
+      }
     } else if (item.category === 'armor') {
-      // Duelist Buckler grants +15% Punish damage
+      bastionCount += 1;
       if (item.archetype === 'buckler') {
         punishDamageBonus += BUCKLE_PUNISH_BONUS;
       }
     } else if (item.category === 'relic') {
+      hasRelicOrArcaneStaff = true;
       bonusDamage += (item.stats.damage ?? 0) * efficiency;
 
-      // Elemental & polyomino relic status identities
       switch (item.archetype) {
         case 'flame_relic':
+          flameCount += 1;
           burnChance += 0.38 * efficiency;
           burnTickDamage = Math.max(burnTickDamage, BASE_BURN_TICK_DAMAGE + rarityTier);
           break;
         case 'frost_relic':
+          frostCount += 1;
           chillChance += 0.42 + rarityTier * 0.05;
           break;
         case 'blood_relic':
+          bloodCount += 1;
           bleedChance += 0.75 + rarityTier * 0.08;
           bleedDamagePerStack = Math.max(
             bleedDamagePerStack,
@@ -299,11 +402,18 @@ export function computePlayerLoadout(
           );
           break;
         case 'storm_relic':
+          stormCount += 1;
           shockChance += 0.42 + rarityTier * 0.05;
           break;
         case 'chrono_prism':
+          frostCount += 1;
+          stormCount += 1;
           chillChance += 0.28 + rarityTier * 0.04;
           shockChance += 0.28 + rarityTier * 0.04;
+          break;
+        case 'bastion_relic':
+        case 'titan_core':
+          bastionCount += 1;
           break;
       }
     }
@@ -318,7 +428,9 @@ export function computePlayerLoadout(
       maxAttackSpeed = item.stats.attackSpeed;
     }
 
-    for (const affix of item.bonusAffixes) {
+    const affixes = item.bonusAffixes;
+    for (let a = 0; a < affixes.length; a++) {
+      const affix = affixes[a];
       switch (affix.type) {
         case 'critChance':
           critChance += affix.value;
@@ -354,7 +466,9 @@ export function computePlayerLoadout(
   const primaryWeapon = selectPrimaryWeapon(weapons);
   let weaponDamageBonus = 0;
 
-  if (weapons.length > 0) {
+  if (weapons.length === 1) {
+    weaponDamageBonus = Math.round(weapons[0].stats.damage ?? 0);
+  } else if (weapons.length > 1) {
     const sortedDamages = weapons
       .map((w) => w.stats.damage ?? 0)
       .sort((a, b) => b - a);
@@ -370,174 +484,192 @@ export function computePlayerLoadout(
 
   const attackDamage = BASE_PLAYER_ATTACK_DAMAGE + weaponDamageBonus;
 
-  // Evaluate orthogonal adjacency synergies for all placed relics
+  // Evaluate orthogonal adjacency synergies using single-pass flat adjacency matrix
   const activeSynergies: SynergyLink[] = [];
   let synergyWeaponDamagePct = 0;
   let synergyArmorHpPct = 0;
 
-  for (const item of items) {
-    if (item.category !== 'relic') continue;
+  if (hasRelicOrArcaneStaff && itemCount > 1) {
+    const adj = buildAdjacencyMatrix(grid, items);
 
-    const efficiency = relicEfficiencyById.get(item.instanceId) ?? 1.0;
-    const neighbors = getOrthogonallyAdjacentItems(grid, item.instanceId);
-    if (neighbors.length === 0) continue;
+    for (let i = 0; i < itemCount; i++) {
+      const item = items[i];
+      if (item.category !== 'relic') continue;
 
-    switch (item.archetype) {
-      case 'flame_relic': {
-        // 1x1 gap filler activator: +10% weapon bonus damage if adjacent to any Weapon
-        const adjacentWeapons = neighbors.filter((n) => n.category === 'weapon');
-        if (adjacentWeapons.length > 0) {
-          synergyWeaponDamagePct += FLAME_RELIC_WEAPON_DMG_RATIO * efficiency;
+      const efficiency = efficiencies[i];
+      const rowOff = i * itemCount;
+
+      switch (item.archetype) {
+        case 'flame_relic': {
+          let anyWeapon = false;
           const pctLabel = Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * efficiency * 100);
-          for (const weapon of adjacentWeapons) {
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: weapon.instanceId,
-              label: `+${pctLabel}% Weapon DMG`,
-            });
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon') {
+              anyWeapon = true;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: `+${pctLabel}% Weapon DMG`,
+              });
+            }
           }
+          if (anyWeapon) {
+            synergyWeaponDamagePct += FLAME_RELIC_WEAPON_DMG_RATIO * efficiency;
+          }
+          break;
         }
-        break;
-      }
 
-      case 'frost_relic': {
-        // L-shape Frost Hook: +0.15x Punish Multiplier per adjacent Weapon or Armor
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'weapon' || neighbor.category === 'armor') {
-            punishDamageBonus += FROST_RELIC_PUNISH_PER_NEIGHBOR;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+0.15x Punish DMG',
-            });
+        case 'frost_relic': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon' || neighbor.category === 'armor') {
+              punishDamageBonus += FROST_RELIC_PUNISH_PER_NEIGHBOR;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+0.15x Punish DMG',
+              });
+            }
           }
+          break;
         }
-        break;
-      }
 
-      case 'storm_relic': {
-        // T-shape Storm Sigil: +6% Crit Chance per adjacent Weapon
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'weapon') {
-            critChance += STORM_RELIC_CRIT_PER_WEAPON;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+6% Crit Chance',
-            });
+        case 'storm_relic': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon') {
+              critChance += STORM_RELIC_CRIT_PER_WEAPON;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+6% Crit Chance',
+              });
+            }
           }
+          break;
         }
-        break;
-      }
 
-      case 'bastion_relic': {
-        // L-shape Bastion Idol: +15% Armor & Max HP per adjacent Armor piece
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'armor') {
-            synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+15% Armor & HP',
-            });
+        case 'bastion_relic': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'armor') {
+              synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+15% Armor & HP',
+              });
+            }
           }
+          break;
         }
-        break;
-      }
 
-      case 'blood_relic': {
-        // Hook-shape Reaper Hook: +12% Weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'weapon') {
-            synergyWeaponDamagePct += BLOOD_RELIC_WEAPON_DMG_RATIO;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+12% Weapon DMG',
-            });
-          } else if (neighbor.category === 'armor') {
-            synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+15% Armor & HP',
-            });
+        case 'blood_relic': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon') {
+              synergyWeaponDamagePct += BLOOD_RELIC_WEAPON_DMG_RATIO;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+12% Weapon DMG',
+              });
+            } else if (neighbor.category === 'armor') {
+              synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+15% Armor & HP',
+              });
+            }
           }
+          break;
         }
-        break;
-      }
 
-      case 'chrono_prism': {
-        // Z-shape Chrono Prism: +0.15x Punish DMG & +4% Crit per adjacent Weapon or Armor
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'weapon' || neighbor.category === 'armor') {
-            punishDamageBonus += FROST_RELIC_PUNISH_PER_NEIGHBOR;
-            critChance += 0.04;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+0.15x Punish & +4% Crit',
-            });
+        case 'chrono_prism': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon' || neighbor.category === 'armor') {
+              punishDamageBonus += FROST_RELIC_PUNISH_PER_NEIGHBOR;
+              critChance += 0.04;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+0.15x Punish & +4% Crit',
+              });
+            }
           }
+          break;
         }
-        break;
-      }
 
-      case 'titan_core': {
-        // 2x2 Titan Core: +12% Weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor
-        for (const neighbor of neighbors) {
-          if (neighbor.category === 'weapon') {
-            synergyWeaponDamagePct += BLOOD_RELIC_WEAPON_DMG_RATIO;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+12% Weapon DMG',
-            });
-          } else if (neighbor.category === 'armor') {
-            synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
-            activeSynergies.push({
-              sourceId: item.instanceId,
-              targetId: neighbor.instanceId,
-              label: '+15% Armor & HP',
-            });
+        case 'titan_core': {
+          for (let j = 0; j < itemCount; j++) {
+            if (!adj[rowOff + j]) continue;
+            const neighbor = items[j];
+            if (neighbor.category === 'weapon') {
+              synergyWeaponDamagePct += BLOOD_RELIC_WEAPON_DMG_RATIO;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+12% Weapon DMG',
+              });
+            } else if (neighbor.category === 'armor') {
+              synergyArmorHpPct += ARMOR_SYNERGY_BONUS_RATIO;
+              activeSynergies.push({
+                sourceId: item.instanceId,
+                targetId: neighbor.instanceId,
+                label: '+15% Armor & HP',
+              });
+            }
           }
+          break;
         }
-        break;
       }
     }
-  }
 
-  // Runic Staff weapon-side elemental adjacency synergy: +5% elemental trigger per adjacent elemental Relic
-  for (const weapon of weapons) {
-    if (weapon.archetype !== 'arcane_staff') continue;
-    const neighbors = getOrthogonallyAdjacentItems(grid, weapon.instanceId);
-    for (const neighbor of neighbors) {
-      if (neighbor.category !== 'relic' || !ELEMENTAL_RELIC_ARCHETYPES.has(neighbor.archetype)) {
-        continue;
+    // Runic Staff weapon-side elemental adjacency synergy
+    for (let wi = 0; wi < weaponIndices.length; wi++) {
+      const i = weaponIndices[wi];
+      const weapon = items[i];
+      if (weapon.archetype !== 'arcane_staff') continue;
+      const rowOff = i * itemCount;
+      for (let j = 0; j < itemCount; j++) {
+        if (!adj[rowOff + j]) continue;
+        const neighbor = items[j];
+        if (neighbor.category !== 'relic' || !ELEMENTAL_RELIC_ARCHETYPES.has(neighbor.archetype)) {
+          continue;
+        }
+        switch (neighbor.archetype) {
+          case 'flame_relic':
+            burnChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            break;
+          case 'frost_relic':
+            chillChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            break;
+          case 'storm_relic':
+            shockChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            break;
+          case 'blood_relic':
+            bleedChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            break;
+          case 'chrono_prism':
+            chillChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            shockChance += ARCANE_STAFF_ELEMENTAL_BONUS;
+            break;
+        }
+        activeSynergies.push({
+          sourceId: weapon.instanceId,
+          targetId: neighbor.instanceId,
+          label: '+5% Elemental Trigger',
+        });
       }
-      switch (neighbor.archetype) {
-        case 'flame_relic':
-          burnChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          break;
-        case 'frost_relic':
-          chillChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          break;
-        case 'storm_relic':
-          shockChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          break;
-        case 'blood_relic':
-          bleedChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          break;
-        case 'chrono_prism':
-          chillChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          shockChance += ARCANE_STAFF_ELEMENTAL_BONUS;
-          break;
-      }
-      activeSynergies.push({
-        sourceId: weapon.instanceId,
-        targetId: neighbor.instanceId,
-        label: '+5% Elemental Trigger',
-      });
     }
   }
 
@@ -545,21 +677,6 @@ export function computePlayerLoadout(
   const activeSetBonuses: SetBonusInfo[] = [];
   let burnTickIntervalSec = BASE_BURN_TICK_INTERVAL_SEC;
   let setMaxHpMultiplier = 1.0;
-
-  const flameCount = items.filter((i) => i.archetype === 'flame_relic').length;
-  const frostCount = items.filter(
-    (i) => i.archetype === 'frost_relic' || i.archetype === 'chrono_prism',
-  ).length;
-  const stormCount = items.filter(
-    (i) => i.archetype === 'storm_relic' || i.archetype === 'chrono_prism',
-  ).length;
-  const bloodCount = items.filter((i) => i.archetype === 'blood_relic').length;
-  const bastionCount = items.filter(
-    (i) =>
-      i.category === 'armor' ||
-      i.archetype === 'bastion_relic' ||
-      i.archetype === 'titan_core',
-  ).length;
   const vanguardCount = weapons.length;
 
   if (flameCount >= 2) {
@@ -728,10 +845,85 @@ export function computePlayerLoadout(
   };
 }
 
+function getSynergyLabelBetween(
+  source: ItemInstance,
+  target: ItemInstance,
+  flameEfficiency: number,
+): string | null {
+  if (source.category === 'relic') {
+    switch (source.archetype) {
+      case 'flame_relic':
+        return target.category === 'weapon'
+          ? `+${Math.round(FLAME_RELIC_WEAPON_DMG_RATIO * flameEfficiency * 100)}% Weapon DMG`
+          : null;
+      case 'frost_relic':
+        return target.category === 'weapon' || target.category === 'armor'
+          ? '+0.15x Punish DMG'
+          : null;
+      case 'storm_relic':
+        return target.category === 'weapon' ? '+6% Crit Chance' : null;
+      case 'bastion_relic':
+        return target.category === 'armor' ? '+15% Armor & HP' : null;
+      case 'blood_relic':
+      case 'titan_core':
+        if (target.category === 'weapon') return '+12% Weapon DMG';
+        if (target.category === 'armor') return '+15% Armor & HP';
+        return null;
+      case 'chrono_prism':
+        return target.category === 'weapon' || target.category === 'armor'
+          ? '+0.15x Punish & +4% Crit'
+          : null;
+      default:
+        return null;
+    }
+  }
+  if (
+    source.category === 'weapon' &&
+    source.archetype === 'arcane_staff' &&
+    target.category === 'relic' &&
+    ELEMENTAL_RELIC_ARCHETYPES.has(target.archetype)
+  ) {
+    return '+5% Elemental Trigger';
+  }
+  return null;
+}
+
+function getOneByOneEfficiencyInGrid(
+  grid: GridState,
+  candidateItem: ItemInstance,
+  targetId: string,
+): number {
+  const oneByOnes: ItemInstance[] = [];
+  let hasCandidate = false;
+  for (const key in grid.items) {
+    const it = grid.items[key];
+    if (it.instanceId === candidateItem.instanceId) {
+      hasCandidate = true;
+    }
+    if (it.category === 'relic' && it.shape.length === 1) {
+      oneByOnes.push(it);
+    }
+  }
+  if (!hasCandidate && candidateItem.category === 'relic' && candidateItem.shape.length === 1) {
+    oneByOnes.push(candidateItem);
+  }
+  if (oneByOnes.length <= 2) return 1.0;
+
+  oneByOnes.sort((a, b) => {
+    const rDiff = getRarityIndex(b.rarity) - getRarityIndex(a.rarity);
+    if (rDiff !== 0) return rDiff;
+    const dDiff = (b.stats.damage ?? 0) - (a.stats.damage ?? 0);
+    if (dDiff !== 0) return dDiff;
+    return compareInstanceId(a, b);
+  });
+  const idx = oneByOnes.findIndex((it) => it.instanceId === targetId);
+  return idx >= 0 ? getOneByOneRelicEfficiency(idx) : 1.0;
+}
+
 /**
  * Pure pre-drop synergy preview: computes all `SynergyLink`s involving `draggedItem`
- * that WOULD activate if dropped at `(targetRow, targetCol, rotation)` — supporting
- * tray placements, grid moves (ignoring self), and valid single-target swaps.
+ * directly against `grid.cells` without deep-cloning `grid.items` — supporting tray
+ * placements, grid moves (ignoring self), and valid single-target swaps.
  */
 export function previewPlacementSynergies(
   grid: GridState,
@@ -740,35 +932,123 @@ export function previewPlacementSynergies(
   targetCol: number,
   rotation: Rotation = 0,
 ): SynergyLink[] {
-  let hypotheticalGrid: GridState;
+  const isOnGrid = Boolean(grid.items[draggedItem.instanceId]);
+  const oriented = getRotatedShapeCached(draggedItem.shape, rotation);
+  const canDirectlyPlace = canPlaceItem(
+    grid,
+    oriented,
+    targetRow,
+    targetCol,
+    isOnGrid ? draggedItem.instanceId : undefined,
+  );
 
-  if (grid.items[draggedItem.instanceId]) {
-    if (canMoveItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation)) {
-      hypotheticalGrid = moveItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation);
-    } else if (canSwapGridItem(grid, draggedItem.instanceId, targetRow, targetCol, rotation)) {
-      hypotheticalGrid = swapGridItems(
-        grid,
-        draggedItem.instanceId,
-        targetRow,
-        targetCol,
-        rotation,
-      ).grid;
-    } else {
-      return [];
-    }
-  } else {
-    const oriented = rotateShapeByDegrees(draggedItem.shape, rotation);
-    if (!canPlaceItem(grid, oriented, targetRow, targetCol)) {
-      return [];
-    }
-    hypotheticalGrid = placeItem(grid, draggedItem, targetRow, targetCol, rotation);
+  if (!canDirectlyPlace) {
+    if (!isOnGrid) return [];
+    const swapPlan = getSwapPlan(grid, draggedItem.instanceId, targetRow, targetCol, rotation);
+    if (!swapPlan) return [];
+    const swappedGrid = swapGridItems(
+      grid,
+      draggedItem.instanceId,
+      targetRow,
+      targetCol,
+      rotation,
+    ).grid;
+    const derived = computePlayerLoadout(swappedGrid);
+    return derived.activeSynergies.filter(
+      (link) =>
+        link.sourceId === draggedItem.instanceId || link.targetId === draggedItem.instanceId,
+    );
   }
 
-  const derived = computePlayerLoadout(hypotheticalGrid);
-  return derived.activeSynergies.filter(
-    (link) =>
-      link.sourceId === draggedItem.instanceId || link.targetId === draggedItem.instanceId,
-  );
+  // Zero-clone fast path: scan orthogonal neighbor cells of the candidate footprint directly
+  const size = grid.size;
+  const cells = grid.cells;
+  const items = grid.items;
+  const draggedId = draggedItem.instanceId;
+  const seenNeighbors: PlacedItem[] = [];
+  const seenIds: Record<string, boolean> = Object.create(null);
+
+  for (let i = 0; i < oriented.length; i++) {
+    const r = targetRow + oriented[i][0];
+    const c = targetCol + oriented[i][1];
+    if (r > 0) {
+      const id = cells[r - 1][c];
+      if (id && id !== draggedId && !seenIds[id]) {
+        const n = items[id];
+        if (n) {
+          seenIds[id] = true;
+          seenNeighbors.push(n);
+        }
+      }
+    }
+    if (r + 1 < size) {
+      const id = cells[r + 1][c];
+      if (id && id !== draggedId && !seenIds[id]) {
+        const n = items[id];
+        if (n) {
+          seenIds[id] = true;
+          seenNeighbors.push(n);
+        }
+      }
+    }
+    if (c > 0) {
+      const id = cells[r][c - 1];
+      if (id && id !== draggedId && !seenIds[id]) {
+        const n = items[id];
+        if (n) {
+          seenIds[id] = true;
+          seenNeighbors.push(n);
+        }
+      }
+    }
+    if (c + 1 < size) {
+      const id = cells[r][c + 1];
+      if (id && id !== draggedId && !seenIds[id]) {
+        const n = items[id];
+        if (n) {
+          seenIds[id] = true;
+          seenNeighbors.push(n);
+        }
+      }
+    }
+  }
+
+  if (seenNeighbors.length === 0) return [];
+  if (seenNeighbors.length > 1) {
+    seenNeighbors.sort(compareInstanceId);
+  }
+
+  const links: SynergyLink[] = [];
+  const draggedFlameEff =
+    draggedItem.archetype === 'flame_relic' && draggedItem.shape.length === 1
+      ? getOneByOneEfficiencyInGrid(grid, draggedItem, draggedId)
+      : 1.0;
+
+  for (let i = 0; i < seenNeighbors.length; i++) {
+    const neighbor = seenNeighbors[i];
+    const outgoingLabel = getSynergyLabelBetween(draggedItem, neighbor, draggedFlameEff);
+    if (outgoingLabel) {
+      links.push({
+        sourceId: draggedId,
+        targetId: neighbor.instanceId,
+        label: outgoingLabel,
+      });
+    }
+    const neighborFlameEff =
+      neighbor.archetype === 'flame_relic' && neighbor.shape.length === 1
+        ? getOneByOneEfficiencyInGrid(grid, draggedItem, neighbor.instanceId)
+        : 1.0;
+    const incomingLabel = getSynergyLabelBetween(neighbor, draggedItem, neighborFlameEff);
+    if (incomingLabel) {
+      links.push({
+        sourceId: neighbor.instanceId,
+        targetId: draggedId,
+        label: incomingLabel,
+      });
+    }
+  }
+
+  return links;
 }
 
 export type LoadoutPreviewAction =
@@ -812,6 +1092,7 @@ export function previewLoadoutDelta(
   grid: GridState,
   candidateAction: LoadoutPreviewAction,
   heroClassId?: HeroClassId,
+  cachedBefore?: PlayerCombatStats,
 ): LoadoutStatDelta | null {
   let hypotheticalGrid: GridState | null = null;
 
@@ -824,7 +1105,7 @@ export function previewLoadoutDelta(
         }
         hypotheticalGrid = moveItem(grid, item.instanceId, row, col, rotation);
       } else {
-        const oriented = rotateShapeByDegrees(item.shape, rotation);
+        const oriented = getRotatedShapeCached(item.shape, rotation);
         if (!canPlaceItem(grid, oriented, row, col)) {
           return null;
         }
@@ -835,10 +1116,22 @@ export function previewLoadoutDelta(
 
     case 'swap': {
       const { itemId, row, col, rotation } = candidateAction;
-      if (!canSwapGridItem(grid, itemId, row, col, rotation)) {
+      const plan = getSwapPlan(grid, itemId, row, col, rotation);
+      if (!plan) {
         return null;
       }
-      hypotheticalGrid = swapGridItems(grid, itemId, row, col, rotation).grid;
+      const source = grid.items[itemId];
+      const displaced = grid.items[plan.displacedId];
+      const targetRotation = rotation ?? source.rotation;
+      const withoutBoth = removeItem(removeItem(grid, itemId), plan.displacedId);
+      const withSource = placeItem(withoutBoth, source, row, col, targetRotation);
+      hypotheticalGrid = placeItem(
+        withSource,
+        displaced,
+        plan.displacedPlacement.row,
+        plan.displacedPlacement.col,
+        plan.displacedPlacement.rotation,
+      );
       break;
     }
 
@@ -891,7 +1184,7 @@ export function previewLoadoutDelta(
 
   if (!hypotheticalGrid) return null;
 
-  const before = computePlayerLoadout(grid, heroClassId);
+  const before = cachedBefore ?? computePlayerLoadout(grid, heroClassId);
   const after = computePlayerLoadout(hypotheticalGrid, heroClassId);
 
   return {

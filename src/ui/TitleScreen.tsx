@@ -1,10 +1,12 @@
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../data/classes';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID } from '../data/items';
 import {
+  ENDLESS_START_WAVE,
   MASTERY_FEATS,
+  WAVES_PER_BIOME,
   formatDateKey,
   getDailyChallengeConfig,
   getMaxUnlockedAscension,
@@ -65,13 +67,16 @@ export function TitleScreen() {
   const maxAscForSelected = getMaxUnlockedAscension(meta, selectedBiomeId);
   const currentAscension = Math.min(maxAscForSelected, ascensionByBiome[selectedBiomeId] ?? 0);
 
-  const adjustAscension = (biomeId: BiomeId, delta: number) => {
-    const maxAsc = getMaxUnlockedAscension(meta, biomeId);
-    setAscensionByBiome((prev) => ({
-      ...prev,
-      [biomeId]: Math.max(0, Math.min(maxAsc, (prev[biomeId] ?? 0) + delta)),
-    }));
-  };
+  const adjustAscension = useCallback(
+    (biomeId: BiomeId, delta: number) => {
+      const maxAsc = getMaxUnlockedAscension(meta, biomeId);
+      setAscensionByBiome((prev) => ({
+        ...prev,
+        [biomeId]: Math.max(0, Math.min(maxAsc, (prev[biomeId] ?? 0) + delta)),
+      }));
+    },
+    [meta],
+  );
 
   const savedBiome = savedRun ? BIOMES_BY_ID[savedRun.biomeId] ?? BIOMES[0] : null;
 
@@ -137,7 +142,7 @@ export function TitleScreen() {
 
           <div className="title-crest-stats">
             <span className="title-runs-pill">Clears: {meta.lifetimeStats.runsCompleted}</span>
-            {meta.lifetimeStats.highestEndlessWave >= 6 && (
+            {meta.lifetimeStats.highestEndlessWave >= ENDLESS_START_WAVE && (
               <span className="title-runs-pill">
                 ∞ Best: W{meta.lifetimeStats.highestEndlessWave}
               </span>
@@ -176,7 +181,9 @@ export function TitleScreen() {
                     dailyRecord.cleared ? 'daily-status-pill--cleared' : ''
                   }`}
                 >
-                  {dailyRecord.cleared ? '🏆 Cleared' : `Best W${dailyRecord.wavesCleared}/5`}
+                  {dailyRecord.cleared
+                    ? '🏆 Cleared'
+                    : `Best W${dailyRecord.wavesCleared}/${WAVES_PER_BIOME}`}
                 </span>
               )}
             </div>

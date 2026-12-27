@@ -127,11 +127,37 @@ export function rotationToQuarterTurns(rotation: Rotation): 0 | 1 | 2 | 3 {
   }
 }
 
+const rotatedShapeCache = new WeakMap<
+  ShapeCells,
+  Partial<Record<Rotation, readonly CellOffset[]>>
+>();
+
 /**
  * Rotates a shape by a clockwise `Rotation` angle (`0 | 90 | 180 | 270`).
  */
 export function rotateShapeByDegrees(cells: ShapeCells, rotation: Rotation): CellOffset[] {
   return rotateShape(cells, rotationToQuarterTurns(rotation));
+}
+
+/**
+ * Pure cached readonly variant of `rotateShapeByDegrees` keyed by `(cells, rotation)`
+ * for hot-path internal engine placement and adjacency queries.
+ */
+export function getRotatedShapeCached(
+  cells: ShapeCells,
+  rotation: Rotation,
+): readonly CellOffset[] {
+  let byRot = rotatedShapeCache.get(cells);
+  if (!byRot) {
+    byRot = {};
+    rotatedShapeCache.set(cells, byRot);
+  }
+  let cached = byRot[rotation];
+  if (!cached) {
+    cached = rotateShape(cells, rotationToQuarterTurns(rotation));
+    byRot[rotation] = cached;
+  }
+  return cached;
 }
 
 /**

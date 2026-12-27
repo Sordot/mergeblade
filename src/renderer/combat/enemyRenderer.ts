@@ -306,7 +306,7 @@ export function drawEnemy(
     });
 
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
-    const spriteDrawSize = enemy.isBoss ? 182 : 156;
+    const spriteDrawSize = enemy.isBoss ? 182 : enemy.isMidBoss ? 168 : 156;
     const feintJitterX =
       !reducedMotion && tag === 'telegraph' && enemy.feintRemainingSec > 0
         ? Math.sin(bobClock * 42) * 3.5 * getFeelConfig().feintShudderScale
@@ -426,15 +426,21 @@ export function drawEnemy(
   }
 
   // Overhead enemy nameplate & obsidian-framed HP bar with delayed gold ghost drain
-  const barW = Math.max(enemy.isBoss ? 108 : 66, (enemy.isBoss ? 168 : 124) * scale);
-  const barH = Math.max(5, (enemy.isBoss ? 10 : 8) * scale);
+  const barW = Math.max(
+    enemy.isBoss ? 108 : enemy.isMidBoss ? 86 : 66,
+    (enemy.isBoss ? 168 : enemy.isMidBoss ? 148 : 124) * scale,
+  );
+  const barH = Math.max(5, (enemy.isBoss ? 10 : enemy.isMidBoss ? 9 : 8) * scale);
   const barX = ex - barW * 0.5;
-  const barY = ey - (enemy.isBoss ? 148 : 128) * scale;
+  const barY = ey - (enemy.isBoss ? 148 : enemy.isMidBoss ? 138 : 128) * scale;
 
   ctx.fillStyle = 'rgba(11, 7, 20, 0.9)';
   ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
-  ctx.strokeStyle = enemy.isBoss ? 'rgba(245, 200, 76, 0.72)' : 'rgba(147, 94, 232, 0.45)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle =
+    enemy.isBoss || enemy.isMidBoss
+      ? 'rgba(245, 200, 76, 0.78)'
+      : 'rgba(147, 94, 232, 0.45)';
+  ctx.lineWidth = enemy.isMidBoss ? 1.5 : 1;
   ctx.strokeRect(barX - 2, barY - 2, barW + 4, barH + 4);
 
   const hpRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
@@ -475,15 +481,16 @@ export function drawEnemy(
     ctx.fillRect(barX + barW * 0.5 - 1, barY - 1, 2, barH + 2);
   }
 
-  ctx.font = `700 ${Math.max(9, Math.round((enemy.isBoss ? 13 : 12) * scale))}px system-ui, sans-serif`;
+  ctx.font = `700 ${Math.max(9, Math.round((enemy.isBoss || enemy.isMidBoss ? 13 : 12) * scale))}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = enemy.isBoss ? '#fde047' : '#f8fafc';
+  ctx.fillStyle = enemy.isBoss || enemy.isMidBoss ? '#fde047' : '#f8fafc';
+  const championPrefix = enemy.isMidBoss ? '★ CHAMPION • ' : '';
   const statusSuffix = enemy.isEnraged
     ? ' • ENRAGED'
     : enemy.armorIntact
       ? ' • ARMORED'
       : '';
-  ctx.fillText(`${enemy.name}${statusSuffix}`, ex, barY - 6);
+  ctx.fillText(`${championPrefix}${enemy.name}${statusSuffix}`, ex, barY - 6);
 
   // Compact elemental status pills directly beneath enemy HP bar (zero per-frame array churn)
   const st = enemy.statuses;

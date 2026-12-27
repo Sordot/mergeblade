@@ -1,5 +1,6 @@
 import { sfx } from '../../audio/sfx';
 import { clearPlayerHeldInputs } from '../../engine';
+import { getLiveCombatState, setLiveCombatState } from '../liveCombat';
 import {
   DEFAULT_KEYBINDS,
   normalizeKeybindToken,
@@ -18,6 +19,8 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
   return {
     returnToTitle: () => {
       const state = get();
+      const cleared = clearPlayerHeldInputs(getLiveCombatState(state.combat));
+      setLiveCombatState(cleared, true);
       set({
         screen: 'title',
         showRunSummary: false,
@@ -25,7 +28,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         isRoadForkOpen: false,
         isCombatPaused: true,
         pendingChestReveal: null,
-        combat: clearPlayerHeldInputs(state.combat),
+        combat: cleared,
       });
     },
 
@@ -34,10 +37,13 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
     openSettings: (open) =>
       set((state) => {
         const nextOpen = open !== undefined ? open : !state.isSettingsOpen;
+        const live = getLiveCombatState(state.combat);
+        const nextCombat = nextOpen ? clearPlayerHeldInputs(live) : live;
+        setLiveCombatState(nextCombat, true);
         return {
           isSettingsOpen: nextOpen,
           isCombatPaused: nextOpen || state.isBagOpen || state.isManualPaused,
-          combat: nextOpen ? clearPlayerHeldInputs(state.combat) : state.combat,
+          combat: nextCombat,
         };
       }),
 
@@ -96,19 +102,21 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
     toggleBag: (open) =>
       set((state) => {
         const nextBagOpen = open !== undefined ? open : !state.isBagOpen;
-        const inActiveCombat =
-          state.combat.status === 'fighting' || state.combat.status === 'wave_outro';
+        const live = getLiveCombatState(state.combat);
+        const inActiveCombat = live.status === 'fighting' || live.status === 'wave_outro';
 
         // Between-waves-only backpack rule: reject opening the bag during active combat
         if (nextBagOpen && inActiveCombat) {
           return state;
         }
 
+        const nextCombat = nextBagOpen ? clearPlayerHeldInputs(live) : live;
+        setLiveCombatState(nextCombat, true);
         return {
           isBagOpen: nextBagOpen,
           isRoadForkOpen: nextBagOpen ? false : state.isRoadForkOpen,
           isCombatPaused: nextBagOpen || state.isManualPaused || state.isSettingsOpen,
-          combat: nextBagOpen ? clearPlayerHeldInputs(state.combat) : state.combat,
+          combat: nextCombat,
         };
       }),
 
@@ -146,10 +154,13 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
       set((state) => {
         const nextManualPaused = paused !== undefined ? paused : !state.isManualPaused;
         const nextPaused = state.isBagOpen || nextManualPaused || state.isSettingsOpen;
+        const live = getLiveCombatState(state.combat);
+        const nextCombat = nextPaused ? clearPlayerHeldInputs(live) : live;
+        setLiveCombatState(nextCombat, true);
         return {
           isManualPaused: nextManualPaused,
           isCombatPaused: nextPaused,
-          combat: nextPaused ? clearPlayerHeldInputs(state.combat) : state.combat,
+          combat: nextCombat,
         };
       }),
 

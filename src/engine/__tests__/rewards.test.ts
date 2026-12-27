@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  COMPANION_BOX_WAVE_INTERVAL,
+  COMPANION_BOX_MILESTONE_WAVES,
   generateWaveRewards,
   getWaveRarityOdds,
+  isCompanionBoxMilestoneWave,
   rollWaveRewardRarity,
   type BiomeLootBias,
 } from '../index';
@@ -28,25 +29,34 @@ describe('Headless Wave-Clear Loot Reward Generator', () => {
     expect(bundleA.items.length).toBeLessThanOrEqual(3);
   });
 
-  it('always produces 2-3 items with at least 1 gear piece and 1 relic or additional gear', () => {
-    // Roll >= 0.99 for count triggers 2-item drop; roll 0.0 triggers 3-item drop
-    const twoItemBundle = generateWaveRewards(1, createSequenceRng([0.99, 0.1, 0.2, 0.2, 0.4, 0.1]));
-    expect(twoItemBundle.items).toHaveLength(2);
-    expect(['weapon', 'armor']).toContain(twoItemBundle.items[0].category);
-    expect(twoItemBundle.items[1].category).toBe('relic');
+  it('drops tight 2-item bundles on standard waves and 3-item Rare+ spikes on Wave 5 Mid-Boss & Wave 10 Boss', () => {
+    const standardBundle = generateWaveRewards(1, createSequenceRng([0.1, 0.2, 0.2, 0.4, 0.1]));
+    expect(standardBundle.items).toHaveLength(2);
+    expect(['weapon', 'armor']).toContain(standardBundle.items[0].category);
+    expect(standardBundle.items[1].category).toBe('relic');
+    expect(standardBundle.scrapReward).toBeGreaterThan(0);
 
-    const threeItemBundle = generateWaveRewards(
-      1,
-      createSequenceRng([0.05, 0.5, 0.1, 0.9, 0.3, 0.2, 0.8, 0.6, 0.95]),
-    );
-    expect(threeItemBundle.items).toHaveLength(3);
-    expect(['weapon', 'armor']).toContain(threeItemBundle.items[0].category);
-    expect(['weapon', 'armor', 'relic']).toContain(threeItemBundle.items[1].category);
-    expect(['weapon', 'armor', 'relic']).toContain(threeItemBundle.items[2].category);
+    // Wave 4 guarantees Rare+ on slot 0 even with a low rarity roll
+    const wave4Bundle = generateWaveRewards(4, () => 0.01);
+    expect(wave4Bundle.items).toHaveLength(2);
+    expect(wave4Bundle.items[0].rarity).toBe('rare');
+
+    // Wave 5 Mid-Boss grants 3 items (Rare+ guaranteed) + Companion Box + bonus Scrap
+    const midBossBundle = generateWaveRewards(5, () => 0.01);
+    expect(midBossBundle.items).toHaveLength(3);
+    expect(midBossBundle.items[0].rarity).toBe('rare');
+    expect(midBossBundle.companionBoxCount).toBe(1);
+    expect(midBossBundle.scrapReward).toBeGreaterThan(wave4Bundle.scrapReward);
+
+    // Wave 10 Road Boss grants 3 items + Companion Box + higher Scrap
+    const bossBundle = generateWaveRewards(10, () => 0.5);
+    expect(bossBundle.items).toHaveLength(3);
+    expect(bossBundle.companionBoxCount).toBe(1);
+    expect(bossBundle.scrapReward).toBeGreaterThan(midBossBundle.scrapReward);
   });
 
-  it('scales rarity drop odds gently upward across waves 1-5 and unlocks rare at Wave 3+', () => {
-    for (let wave = 1; wave <= 5; wave++) {
+  it('scales rarity drop odds smoothly across Waves 1-10 and unlocks rare at Wave 3+ & epic at Wave 5+', () => {
+    for (let wave = 1; wave <= 12; wave++) {
       const odds = getWaveRarityOdds(wave);
       const sum = odds.common + odds.uncommon + odds.rare + odds.epic + odds.legendary;
       expect(sum).toBeCloseTo(1.0, 3);
@@ -57,6 +67,7 @@ describe('Headless Wave-Clear Loot Reward Generator', () => {
     const w3 = getWaveRarityOdds(3);
     const w4 = getWaveRarityOdds(4);
     const w5 = getWaveRarityOdds(5);
+    const w9 = getWaveRarityOdds(9);
 
     // Wave 1: mostly common with small uncommon chance, zero rare/epic
     expect(w1.common).toBeGreaterThan(w1.uncommon);
@@ -68,28 +79,37 @@ describe('Headless Wave-Clear Loot Reward Generator', () => {
     expect(w2.uncommon).toBeGreaterThan(w1.uncommon);
     expect(w2.rare).toBe(0);
 
-    // Wave 3+: unlocks rare drops and scales upward
+    // Waves 3-9: rare & epic climb smoothly into endgame merge fuel
     expect(w3.rare).toBeGreaterThan(0);
     expect(w4.rare).toBeGreaterThan(w3.rare);
     expect(w5.rare).toBeGreaterThan(w4.rare);
     expect(w5.epic).toBeGreaterThan(0);
+    expect(w9.epic).toBeGreaterThan(w5.epic);
+    expect(w9.rare + w9.epic + w9.legendary).toBeGreaterThan(0.6);
 
-    // High roll (0.95) yields uncommon on Wave 1, rare on Wave 3, and epic on Wave 5 (0.98)
+    // High roll yields uncommon on W1, rare on W3, epic on W5
     expect(rollWaveRewardRarity(1, () => 0.95)).toBe('uncommon');
     expect(rollWaveRewardRarity(1, () => 0.1)).toBe('common');
-    expect(rollWaveRewardRarity(3, () => 0.95)).toBe('rare');
+    expect(rollWaveRewardRarity(3, () => 0.98)).toBe('rare');
     expect(rollWaveRewardRarity(5, () => 0.98)).toBe('epic');
   });
 
-  it('awards a deterministic milestone Companion Box every 2nd wave', () => {
-    expect(COMPANION_BOX_WAVE_INTERVAL).toBe(2);
+  it('awards deterministic Companion Box milestones at Wave 5 Mid-Boss, Wave 8, Wave 10 Boss & Endless 5-wave Bosses', () => {
+    expect(COMPANION_BOX_MILESTONE_WAVES).toEqual([5, 8]);
+    expect(isCompanionBoxMilestoneWave(5)).toBe(true);
+    expect(isCompanionBoxMilestoneWave(8)).toBe(true);
+    expect(isCompanionBoxMilestoneWave(10)).toBe(true);
+    expect(isCompanionBoxMilestoneWave(15)).toBe(true);
 
     expect(generateWaveRewards(1, () => 0.5).companionBoxCount).toBe(0);
-    expect(generateWaveRewards(2, () => 0.5).companionBoxCount).toBe(1);
-    expect(generateWaveRewards(3, () => 0.5).companionBoxCount).toBe(0);
-    expect(generateWaveRewards(4, () => 0.5).companionBoxCount).toBe(1);
-    expect(generateWaveRewards(5, () => 0.5).companionBoxCount).toBe(0);
-    expect(generateWaveRewards(6, () => 0.5).companionBoxCount).toBe(1);
+    expect(generateWaveRewards(2, () => 0.5).companionBoxCount).toBe(0);
+    expect(generateWaveRewards(4, () => 0.5).companionBoxCount).toBe(0);
+    expect(generateWaveRewards(5, () => 0.5).companionBoxCount).toBe(1);
+    expect(generateWaveRewards(7, () => 0.5).companionBoxCount).toBe(0);
+    expect(generateWaveRewards(8, () => 0.5).companionBoxCount).toBe(1);
+    expect(generateWaveRewards(9, () => 0.5).companionBoxCount).toBe(0);
+    expect(generateWaveRewards(10, () => 0.5).companionBoxCount).toBe(1);
+    expect(generateWaveRewards(15, () => 0.5).companionBoxCount).toBe(1);
   });
 
   it('applies Biome lootBias category weights and Iron Citadel Epic+ upgrade bonus cleanly', () => {

@@ -1,7 +1,9 @@
 import { STARTER_ARMOR, STARTER_RELICS, STARTER_WEAPONS } from '../data/items';
 import { createItemInstance } from './items';
 import {
+  MID_BOSS_WAVE,
   RARITY_ORDER,
+  WAVES_PER_BIOME,
   type ItemDefinition,
   type ItemInstance,
   type Rarity,
@@ -11,7 +13,7 @@ import {
   type WaveRewardRarityOdds,
 } from './types';
 
-export const COMPANION_BOX_WAVE_INTERVAL = 2;
+export const COMPANION_BOX_MILESTONE_WAVES: readonly number[] = [5, 8] as const;
 
 const GEAR_REWARD_POOL: readonly ItemDefinition[] = [...STARTER_WEAPONS, ...STARTER_ARMOR];
 
@@ -32,33 +34,41 @@ function pickFromPool<T>(pool: readonly T[], rng: RngFn): T {
 }
 
 /**
- * Returns wave-scaled rarity drop probabilities summing to `1.0`.
- * - Wave 1: mostly `common` (80%) with a small `uncommon` chance (20%).
- * - Wave 2: higher `uncommon` odds (35%), no `rare` yet.
- * - Wave 3+: unlocks `rare` drops and scales gently upward each wave.
- * - Wave 5+: unlocks a small `epic` drop chance.
+ * Returns 10-wave re-curved rarity drop probabilities summing to `1.0`.
+ * - Waves 1–3: Common & Uncommon focus (duplicate pairs for early merges; tiny Rare tease at W3).
+ * - Waves 4–5: Rare rises sharply (Wave 4 & Wave 5 Mid-Boss also guarantee a Rare+ drop).
+ * - Waves 6–8: Uncommon/Rare/Epic merge fuel; Legendary teases at Wave 8.
+ * - Waves 9–10+: High Rare/Epic odds to finalize endgame merges before the Wave 10 Road Boss.
  */
 export function getWaveRarityOdds(waveNumber: number): WaveRewardRarityOdds {
   const safeWave = Math.max(1, Math.floor(waveNumber));
 
-  if (safeWave === 1) {
-    return { common: 0.8, uncommon: 0.2, rare: 0, epic: 0, legendary: 0 };
-  }
-  if (safeWave === 2) {
-    return { common: 0.65, uncommon: 0.35, rare: 0, epic: 0, legendary: 0 };
-  }
-  if (safeWave === 3) {
-    return { common: 0.5, uncommon: 0.38, rare: 0.12, epic: 0, legendary: 0 };
-  }
-  if (safeWave === 4) {
-    return { common: 0.38, uncommon: 0.42, rare: 0.2, epic: 0, legendary: 0 };
+  switch (safeWave) {
+    case 1:
+      return { common: 0.85, uncommon: 0.15, rare: 0, epic: 0, legendary: 0 };
+    case 2:
+      return { common: 0.72, uncommon: 0.28, rare: 0, epic: 0, legendary: 0 };
+    case 3:
+      return { common: 0.58, uncommon: 0.36, rare: 0.06, epic: 0, legendary: 0 };
+    case 4:
+      return { common: 0.44, uncommon: 0.4, rare: 0.16, epic: 0, legendary: 0 };
+    case 5:
+      return { common: 0.32, uncommon: 0.4, rare: 0.24, epic: 0.04, legendary: 0 };
+    case 6:
+      return { common: 0.24, uncommon: 0.38, rare: 0.3, epic: 0.08, legendary: 0 };
+    case 7:
+      return { common: 0.18, uncommon: 0.34, rare: 0.36, epic: 0.12, legendary: 0 };
+    case 8:
+      return { common: 0.14, uncommon: 0.3, rare: 0.38, epic: 0.16, legendary: 0.02 };
+    case 9:
+      return { common: 0.1, uncommon: 0.24, rare: 0.42, epic: 0.21, legendary: 0.03 };
   }
 
-  const extra = Math.min(safeWave - 5, 6);
-  const common = roundWeight(Math.max(0.1, 0.28 - extra * 0.03));
-  const rare = roundWeight(Math.min(0.35, 0.25 + extra * 0.015));
-  const epic = roundWeight(Math.min(0.18, 0.05 + extra * 0.02));
-  const legendary = safeWave >= 8 ? roundWeight(Math.min(0.05, (safeWave - 7) * 0.015)) : 0;
+  const extra = Math.min(safeWave - WAVES_PER_BIOME, 10);
+  const common = roundWeight(Math.max(0.04, 0.08 - extra * 0.005));
+  const rare = roundWeight(Math.max(0.32, 0.42 - extra * 0.008));
+  const epic = roundWeight(Math.min(0.36, 0.24 + extra * 0.012));
+  const legendary = roundWeight(Math.min(0.14, 0.04 + extra * 0.01));
   const uncommon = roundWeight(Math.max(0, 1 - common - rare - epic - legendary));
 
   return { common, uncommon, rare, epic, legendary };
@@ -143,6 +153,13 @@ function pickBiasedPool(
   return STARTER_RELICS;
 }
 
+export function isCompanionBoxMilestoneWave(waveNumber: number): boolean {
+  const safeWave = Math.max(1, Math.floor(waveNumber));
+  if (COMPANION_BOX_MILESTONE_WAVES.includes(safeWave)) return true;
+  // Also award Companion Boxes on Wave 10 Road Boss and every 5th Endless Boss (15, 20, 25...)
+  return safeWave >= WAVES_PER_BIOME && safeWave % 5 === 0;
+}
+
 export function generateWaveRewards(
   waveNumber: number,
   rng: RngFn = Math.random,
@@ -153,12 +170,18 @@ export function generateWaveRewards(
   const effectiveWaveForRarity = safeWave + Math.round((options.rarityBoost ?? 0) * 10);
   const epicBonus = Math.max(0, options.lootBias?.epicRarityBonus ?? 0);
 
-  // 2–3 items per wave, gently increasing 3-item frequency on deeper waves (+ optional bonus items)
-  const thirdItemChance = Math.min(0.75, 0.4 + (safeWave - 1) * 0.08);
-  const baseCount =
-    (clampUnit(rng()) < thirdItemChance ? 3 : 2) + Math.max(0, options.bonusItemCount ?? 0);
+  const isMidBoss = safeWave === MID_BOSS_WAVE;
+  const isBossMilestone = safeWave >= WAVES_PER_BIOME && safeWave % 5 === 0;
+
+  // Tight 2-item standard wave drops across 9 merge windows (+1 on Mid-Boss/Boss + explicit bonuses)
+  const milestoneBonus = isMidBoss || isBossMilestone ? 1 : 0;
+  const baseCount = 2 + milestoneBonus + Math.max(0, options.bonusItemCount ?? 0);
   const bonusRelicCount = Math.max(0, options.bonusRelicCount ?? 0);
   const itemCount = baseCount + bonusRelicCount;
+
+  // Wave 4 & Wave 5 Mid-Boss guarantee at least a Rare gear drop on slot 0
+  const floorRarity: WaveRewardOptions['guaranteedMinRarity'] =
+    options.guaranteedMinRarity ?? (safeWave === 4 || isMidBoss ? 'rare' : undefined);
 
   const items: ItemInstance[] = [];
 
@@ -171,22 +194,25 @@ export function generateWaveRewards(
       const nextIdx = Math.min(RARITY_ORDER.length - 1, Math.max(3, RARITY_ORDER.indexOf(rarity) + 1));
       rarity = RARITY_ORDER[nextIdx];
     }
-    if (i === 0 && options.guaranteedMinRarity) {
-      const minIdx = RARITY_ORDER.indexOf(options.guaranteedMinRarity);
+    if (i === 0 && floorRarity) {
+      const minIdx = RARITY_ORDER.indexOf(floorRarity);
       const rolledIdx = RARITY_ORDER.indexOf(rarity);
       if (rolledIdx < minIdx) {
-        rarity = options.guaranteedMinRarity;
+        rarity = floorRarity;
       }
     }
     const instanceId = `${idPrefix}_${i + 1}`;
     items.push(createItemInstance(definition, rarity, instanceId));
   }
 
-  const companionBoxCount = safeWave % COMPANION_BOX_WAVE_INTERVAL === 0 ? 1 : 0;
+  const companionBoxCount = isCompanionBoxMilestoneWave(safeWave) ? 1 : 0;
+  const baseScrap = 10 + Math.min(safeWave, 20) * 2 + (isMidBoss ? 20 : 0) + (isBossMilestone ? 35 : 0);
+  const scrapReward = Math.round(baseScrap * (options.lootBias?.scrapMultiplier ?? 1));
 
   return {
     waveNumber: safeWave,
     items,
     companionBoxCount,
+    scrapReward,
   };
 }

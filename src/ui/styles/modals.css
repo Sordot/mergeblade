@@ -1954,3 +1954,13 @@
     gap: 3px;
   }
 }
+
+/* Mobile GPU hygiene: replace full-screen modal/chest backdrop blurs with solid obsidian scrim */
+@media (max-width: 768px) {
+  .modal-backdrop,
+  .chest-overlay {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(8, 5, 14, 0.88);
+  }
+}

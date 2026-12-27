@@ -16,7 +16,7 @@ const THEME_SWATCHES: Readonly<Record<UiThemeId, [string, string, string]>> = {
 };
 
 const KEYBIND_ROWS: readonly { action: KeybindAction; label: string; hint: string }[] = [
-  { action: 'attack', label: 'Attack (Hold)', hint: 'Primary melee strike' },
+  { action: 'attack', label: 'Attack (Tap)', hint: 'Discrete melee strike (65ms buffer)' },
   { action: 'defend', label: 'Defend (Hold / Tap)', hint: 'Hold to Block, late Tap to Dodge' },
   { action: 'special', label: 'Special Skill', hint: 'Heavy weapon strike (100% charge)' },
   { action: 'ultimate', label: 'Ultimate Burst', hint: 'Finisher & armor breaker' },

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   REROLL_AFFIX_BASE_COST,
   getAscensionModifiers,
@@ -67,7 +68,7 @@ export function formatStatChips(item: ItemInstance): string[] {
   return chips;
 }
 
-export function ItemInspector() {
+export const ItemInspector = memo(function ItemInspector() {
   const selectedItem = useGameStore((state) => state.selectedItem);
   const grid = useGameStore((state) => state.grid);
   const loadout = useGameStore((state) => state.loadout);
@@ -208,4 +209,4 @@ export function ItemInspector() {
       </div>
     </section>
   );
-}
+});

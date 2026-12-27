@@ -28,8 +28,9 @@ src/
 ├── data/        # Static catalogs (items.ts, enemies.ts, biomes.ts with 5 Biomes & Endless Wave 6+ scaling, classes.ts)
 ├── assets/      # Typed SpriteAtlas manifest & async preloader (7-tag 12-frame 768x64 enemy strips + env chests/companion boxes + procedural fallbacks)
 ├── audio/       # Mastered Web Audio engine: DynamicsCompressorNode soft limiter + anti-fatigue jitter + pentatonic defenseStreak ladder (sfx.ts), 4-state adaptive procedural Obsidian BGM with -8 dB fanfare ducking (bgm.ts), & mobile haptics (haptics.ts)
-├── store/       # Sliced Zustand bridge + versioned localStorage persistence & Save Export/Import
+├── store/       # Sliced Zustand bridge + decoupled live combat ref + versioned localStorage persistence & Save Export/Import
 │   ├── gameStore.ts           # Store composition + shared deriveAndSyncCombat single source of truth
+│   ├── liveCombat.ts          # Imperative 60fps combat ref, discrete-vs-12Hz commit gating, and commits/sec ring buffer
 │   ├── persistence.ts         # Versioned localStorage (meta, run, settings) & validated Save Export/Import
 │   └── slices/
 │       ├── types.ts           # Shared GameState/GameActions types, combat-event pub/sub, Daily RNG streams & state hydration helpers
@@ -55,6 +56,8 @@ src/
 scripts/
 ├── probe.ts            # Standalone 60fps balance probe (Wave 1 4-policy + `--full` 5-Biome Bosses, 3-Class Wave 1 & Endless Wave 10/15 Boss suite)
 ├── run-probe.cjs       # Esbuild runner wired to `npm run probe`
+├── bench-perf.ts       # Repeatable micro-benchmark suite (combat hot loop, packed grid loadout/preview, Zustand commit rate)
+├── run-bench.cjs       # Esbuild runner wired to `npm run bench`
 ├── probe-assets.cjs    # Dev server + 65-URL HTTP 200 + Service Worker precache parity verifier wired to `npm run probe:assets`
 └── check-boundaries.mjs # Automated `src/engine/` purity & zero-`ctx.shadowBlur` guard wired into `npm run verify`
 ```
@@ -78,22 +81,23 @@ scripts/
 
 | Mechanic / Parameter | Value | Rule Summary |
 | :--- | :--- | :--- |
-| Wave Duration | `25.0s` (non-boss) | Enters Finish-the-Fight overtime if an enemy is alive at `25.0s`. |
-| Spawn Cutoff | `23.0s` (`-2.0s`) | Halts all new enemy spawns (including on-kill respawns) once `>= 23.0s`. |
-| Wave-End Outro Beat | `1.2s` | Emits `wave_outro_start` (hitstop + banner) before transitioning to `wave_clear` (or `run_victory` on Wave 5 Boss kill). |
-| Primary Attack Commit | `0.10s–0.25s` (`0.24s+` Spec) | Scales by weapon weight (`dagger` 0.10s, `sword` 0.15s, `axe` 0.19s, `warhammer` 0.22s, `arcane_staff` 0.23s, `greatsword` 0.25s). Tight **`45ms` Defend micro-buffer** catches tail-end presses while rejecting early mid-swing commits (`> 45ms`). |
-| Heavy Weapon Stagger | `0.08s–0.22s` (Boss 50%) | Heavy hits extend enemy `recover`/`idle` cleanly without stunlocking (strict per-cycle cap: **`0.45s` standard / `0.22s` boss**; never cancels Boss telegraphs or feints/combos; 1× `0.06s` Punish pushback on standard foes). |
+| Wave Duration | `20.0s` (W1–4) / `22.0s` (W6+) | Enters Finish-the-Fight overtime if an enemy is alive at timer expiry. Wave 5 Mid-Boss & Wave 10/Endless Bosses have no timer cutoff. |
+| Spawn Cutoff | `-2.0s` (`18s` / `20s`) | Halts all new enemy spawns (including on-kill respawns) inside the final `2.0s` of a timed wave. |
+| Wave-End Outro Beat | `1.2s` | Emits `wave_outro_start` (hitstop + banner) before transitioning to `wave_clear` (or `run_victory` on Wave 10 Road Boss kill). |
+| Tap-Only Attack & Commit | `0.15s–0.32s` (`0.24s+` Spec) | Holding Attack never auto-swings (`triggerPlayerAttack` fires strictly on discrete press/tap). Tight **`65ms` Attack tap buffer** queues tail-end rhythmic taps while ignoring frantic mashing (`> 65ms`). Tight **`45ms` Defend micro-buffer** catches tail-end guard presses while rejecting early mid-swing commits (`> 45ms`). |
+| Heavy Weapon Stagger | `0.10s–0.25s` (Mid 75%, Boss 50%) | Heavy hits extend enemy `recover`/`idle` cleanly without stunlocking (per-cycle cap: **`0.45s` standard / `0.30s` Mid-Boss / `0.22s` Boss**; never cancels Boss/Mid-Boss telegraphs or feints/combos; 1× `0.06s` Punish pushback on standard foes). |
 | `block_only` — Perfect Parry | `<= 0.18s + bonus` (cap `0.33s`) | `100%` mitigation, `+0.45s` enemy recovery stagger, cracks Armor Poise, triggers Defend companion shield bonus, `1.5s` Punish Window (`1.5x+` dmg). |
-| `block_only` — Normal Block | `> parry window` | `85%` mitigation (`15%` chip to shield then HP), `0.12s` post-block cooldown. |
+| `block_only` — Normal Block | `> parry window` | `65%` mitigation (`35%` base chip leak further reduced by player Armor, applied to shield then HP), `0.12s` post-block cooldown. |
 | `dodge_only` — Tight Dodge | `<= 0.20s + bonus` (cap `0.25s`) | `100%` evasion (`<= 0.10s` Perfect Dodge accelerates Heal companion cooldown by `0.75s` and sets `0s` cd), clears `defendHeld`. |
-| `dodge_only` — Guard Crush | `> dodge window` | Holding Guard early shatters stance: `100%` damage, `defendHeld = false`, `0.35s` stagger lockout (`guard_crushed`). |
-| Armor Poise (`isArmored`) | `0.6x` normal ATK | Shieldbearers & Obsidian Warden take 40% less basic attack damage until cracked by Perfect Parry, Special, Ultimate, or **2 Warhammer hits** (`armor_cracked`). |
+| `dodge_only` — Guard Crush | `> dodge window` | Holding Guard early shatters stance: **`1.25×` enemy damage** (bypassing block mitigation), `defendHeld = false`, `0.35s` stagger lockout (`guard_crushed`). |
+| Armor Poise (`isArmored`) | `0.6x` normal ATK | Shieldbearers, Mid-Boss Champions & Armored Bosses take 40% less basic attack damage until cracked by Perfect Parry, Special, Ultimate, or **2 Warhammer hits** (`armor_cracked`). |
 | Shield Cap | `50%` Max HP | Caps `player.shield` across Ultimates and Defend companions to prevent infinite turtle-shield farming. |
-| Road Boss Durability | No 25s cutoff | 5 Biome Road Bosses (`Iron Warlord` 9,400 HP, `Mire Hydra` 11,800 HP, `Cinder Behemoth` 11,800 HP, `Glacier Sovereign` 10,600 HP Armored, `Obsidian Warden` 13,800 HP Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` 50% Enrage Guard roar, refreshed Armored Poise, `0.88x` telegraph speed, signature move). |
+| Wave 5 Mid-Boss Champion | No timer cutoff | Spawns a reinforced armored biome Champion (`isMidBoss: true`, `7.5%` single-hit cap) halfway through every 10-wave biome. Clearing triggers `wave_clear` with guaranteed **Rare+** loot + **Companion Box** milestone. |
+| Wave 10 Road Boss Durability | No timer cutoff | 5 Biome Road Bosses (`Iron Warlord` 24,500 HP, `Mire Hydra` 23,000 HP, `Cinder Behemoth` 25,500 HP, `Glacier Sovereign` 25,500 HP Armored, `Obsidian Warden` 30,500 HP Armored). Single hits capped at `4.5%` Boss max HP; at `<= 50% HP` triggers **Phase 2 Enrage** (`0.5s` 50% Enrage Guard roar, refreshed Armored Poise, `0.88x` telegraph speed, signature move). Clearing Wave 10 awards `run_victory` + 1 Ascension Key and unlocks Endless Road (Wave 11+). |
 | 2-Hit Combo Chains | `followUpDelaySec` `0.40–0.44s` | Chained moves skip idle into `COMBO 2/2`. Defending both hits grants **Combo Mastery** (`+15` Special, `+10` Ultimate, `+0.5s` Punish Window, `combo_defended`). Special/Ultimate stagger cancels pending follow-ups. |
 | Mid-Approach Ranged Shots | `triggerDistance: 0.55` | Enemies with `approachShot` (e.g., *Bone Slinger*) pause mid-road to fire a telegraphed `INCOMING SHOT` before closing to melee. |
 | Counter-Stance | `counterStanceSec: 1.0–1.1s` | Basic Attacks into an active Counter-Stance (*Magma Sentinel*, *Glacier Sovereign*) deal `25%` damage, reflect `35%` enemy base ATK (`counter_reflected`), and reset `defenseStreak = 0`. Special/Ultimate shatters Counter-Stance (`counter_shattered`) + `0.5s` stagger. |
-| Endless Ascension Mode | Wave `6+` | Scales standard foes by `1.12^(wave - 5)` and Bosses by `1.24^(wave - 5)`. Endless Bosses (`Wave 10+`) gain stacking Enrage Haste (strictly floored at `>= 0.78x` telegraph duration), shorter recovery gaps, and dual Armored Poise refreshes at `66%` and `33%` HP. |
+| Endless Road Mode | Wave `11+` | Scales standard foes by `1.12^(wave - 10)` and Bosses every 5 waves (`15`, `20`, `25`...) by `1.21^(wave - 10)`. Endless Bosses (`Wave 15+`) gain stacking Enrage Haste (strictly floored at `>= 0.78x` telegraph duration), shorter recovery gaps, and dual Armored Poise refreshes at `66%` and `33%` HP. |
 
 ### Elemental Status Effects (`src/engine/combat.ts`)
 - **Burn (`flame_relic` / `burnChance`):** Stacks up to `5`, ticks every `0.50s` (`0.40s` with `2× Flame`), decays after `3.5s`.
@@ -108,12 +112,12 @@ scripts/
 ### Polyomino Synergies, Weapon Tempo & 2-Piece Set Bonuses (`src/engine/loadout.ts`)
 - **Polyomino Shapes (`src/engine/shapes.ts`):** `1x1`, `1x2`, `1x3` (heavy two-handed weapons), `L`, `T`, `hook`, `Z` (`chrono_prism`), and `2x2` (`titan_core`).
 - **Weapon Tempo, Weight & Specialties (`src/data/items.ts`):**
-  - **Rogue Dagger (`1x2`):** `0.24s` swing / `0.10s` commit / `10` base ATK / `0s` stagger — nimble rapid strikes for weaving hits & status procs.
-  - **Iron Sword (`1x2`):** `0.35s` swing / `0.15s` commit / `14` base ATK / `0s` stagger — balanced baseline.
-  - **Woodcutter Axe / War Cleaver (`1x2`):** `0.44s` swing / `0.19s` commit / `18–19` base ATK / `+0.08s` stagger.
-  - **Iron Warhammer (`1x2`):** `0.54s` swing / `0.22s` commit / `23` base ATK / `+0.16s` stagger; shatters Armored Poise in 2 hits without needing a Parry.
-  - **Runic Staff (`1x3`):** `0.58s` swing / `0.23s` commit / `24` base ATK / `+0.18s` stagger; **`1.30x` Special/Ult charge gain** and `+5%` elemental trigger chance per adjacent elemental Relic.
-  - **Obsidian Greatsword (`1x3`):** `0.62s` swing / `0.25s` commit / `28` base ATK / `+0.22s` stagger — massive single-hit Punish cleave.
+  - **Rogue Dagger (`1x2`):** `0.42s` swing / `0.15s` commit / `16` base ATK / `0s` stagger — nimble deliberate strikes for weaving hits & status procs.
+  - **Iron Sword / Knight Broadsword (`1x2`):** `0.56s` swing / `0.20s` commit / `21–22` base ATK / `0s` stagger — balanced baseline (Unarmed also uses `0.56s` / `0.20s`).
+  - **Woodcutter Axe / War Cleaver (`1x2`):** `0.68s` swing / `0.24s` commit / `27–28` base ATK / `+0.10s` stagger.
+  - **Iron Warhammer (`1x2`):** `0.80s` swing / `0.28s` commit / `34` base ATK / `+0.18s` stagger; shatters Armored Poise in 2 hits without needing a Parry.
+  - **Runic Staff (`1x3`):** `0.85s` swing / `0.29s` commit / `35` base ATK / `+0.20s` stagger; **`1.30x` Special/Ult charge gain** and `+5%` elemental trigger chance per adjacent elemental Relic.
+  - **Obsidian Greatsword (`1x3`):** `0.92s` swing / `0.32s` commit / `41` base ATK / `+0.25s` stagger — massive single-hit Punish cleave.
   - **Duelist Buckler (`1x2`):** `+60ms` Parry window (capped at `150ms`) + `+15%` Punish damage.
 - **Orthogonal Adjacency Synergies** (capped at `+80%` Weapon DMG / `+75%` Armor & HP):
   - `flame_relic` (`1x1`): `+10%` weapon DMG adj. Weapon (diminishing returns past 2 copies).
@@ -129,10 +133,10 @@ scripts/
 - Dedicated per-wave RNG streams (`combat`, `rewards`, `roads`, `forge`, `companion`, `merge`) guarantee identical Daily runs across players without any backend server.
 - `formatDailyShareText` builds a spoiler-free share block persisted in `MetaProfile.dailyHistory`.
 
-### Companion Fusion, Road Forks & Scrap Forge
-- **Companion Fusion (`Lv.1 -> Lv.3`):** Duplicate pulls fuse (`+35%` power/level) with active Parry/Dodge/Punish combat triggers.
-- **Road Forks (`src/engine/roadEvents.ts`):** Offered before Waves 2, 3, 4 and Endless non-boss waves (`Standard Road`, `Elite Ambush`, `Blood Shrine`, `Wandering Tinker`).
-- **Scrap Forge (`src/engine/forge.ts`):** Salvage (`10/25/60/140/320` Scrap scaled by Ascension), Forge Weapon/Armor/Relic (`35`), Reroll Epic+ Affix (`45`), Buy Companion Box (`80`).
+### Companion Fusion, Road Forks & 10-Wave Re-Curved Economy
+- **Companion Fusion (`Lv.1 -> Lv.3`):** Duplicate pulls fuse (`+35%` power/level) with active Parry/Dodge/Punish combat triggers. Milestone Companion Boxes drop on **Wave 5 Mid-Boss**, **Wave 8**, **Wave 10 Road Boss**, and every 5th Endless Boss (`15`, `20`, `25`...).
+- **Road Forks (`src/engine/roadEvents.ts`):** Offered before Waves **`2, 3, 4, 6, 7, 8, 9`** and Endless non-multiple-of-5 waves (`Standard Road`, `Elite Ambush`, `Blood Shrine`, `Wandering Tinker`).
+- **10-Wave Loot & Scrap Forge (`src/engine/rewards.ts`, `src/engine/forge.ts`):** Standard waves drop `2` tight items + moderate wave-scaled Scrap (`12–30` Scrap base, plus `+20` Mid-Boss / `+35` Boss bonus), Wave 4 & Wave 5 Mid-Boss guarantee **Rare+** gear, and Wave 5/10 milestones drop `3` base items. Salvage (`10/25/60/140/320` Scrap scaled by Ascension), Forge Weapon/Armor/Relic (`35`), Reroll Epic+ Affix (`45`), Buy Companion Box (`80`).
 
 ### Hero Classes (`src/data/classes.ts`), Backpack UX, Codex & Mastery Feats
 - **Playable Hero Classes:**
@@ -157,7 +161,19 @@ scripts/
 
 ---
 
-## 4. Verification Gates & Balance Probe Suite
+## 4. Performance Architecture (Slices 4.3a – 4.3c)
+
+Mergeblade prioritizes steady 60fps frame pacing and minimal GC/compositor overhead across desktop and mobile browsers without compromising determinism or visual clarity:
+
+- **Decoupled 60fps Combat Loop (`src/store/liveCombat.ts`, `src/store/slices/combatSlice.ts`):** `tickCombat` runs imperatively at 60fps inside `liveCombat.ts` and feeds `CombatCanvasRenderer` directly via `getLiveCombatState(...)`. Zustand `set(...)` commits fire immediately (`0ms`) on discrete HUD-visible state transitions (HP/shield/charge/phase/telegraph/status/companion triggers/streak/wave status) and throttle continuous countdowns to ~`12Hz` (`80ms`), reducing React store fan-out from ~`60 commits/s` to ~`12–15 commits/s`.
+- **Single-Mount `rAF` Invariant (`src/ui/CombatViewport.tsx`):** The combat animation loop mounts once (`useEffect(..., [])`), reads live state imperatively through store getters/refs, skips sim/draw while `document.hidden` is true, and clamps resume `dt <= 0.05s`. `TitleBackdropCanvas.tsx` throttles ambient menu sparkles to `30fps` and pauses when hidden. The read-only `?dev=1` Perf HUD (`perfStats.ts` + `SandboxToolbar.tsx`) reports live FPS, p95 frame ms, Canvas draw ms, `Store Commits/s`, and `rAF Mounts` (always `1`).
+- **Safe Direct 2D Canvas & DPR Cap (`<= 2`):** Both `CombatCanvasRenderer` and `TitleBackdropCanvas` cap backing-store DPR at `Math.min(window.devicePixelRatio || 1, 2)`, cache their 2D contexts once, reuse zero-GC fixed particle/floating-text pools and a persistent hit-flash scratch canvas, and enforce **zero** `ctx.shadowBlur` calls. **`OffscreenCanvas` backdrop caching and `createImageBitmap` sprite decoding are intentionally avoided** so 2D `source-atop` hit-flash compositing and high-DPR blits never trigger Chromium GPU-to-CPU sync stalls or software rasterization fallbacks.
+- **Pure Engine & Grid Speedups (`src/engine/`):** `shapes.ts` memoizes normalized rotated offsets via a `WeakMap`; `loadout.ts` uses zero-allocation inter-item boundary edge scans + binary search with reusable module-scoped scratch buffers and accepts `cachedBefore` in `previewLoadoutDelta`; `combat.ts` and `companion.ts` share immutable definitions/rosters across `cloneCombatState`.
+- **Zero-Reflow Backpack Dragging & UI Hygiene (`src/ui/BackpackDrawer.tsx`, `BackpackGrid.tsx`, `src/ui/styles/`):** Drag ghost positioning and velocity tilt run through a single coalesced `rAF` writing direct GPU `translate3d(...)` transforms on `ghostElRef`, while the 7×7 grid `DOMRect` is cached once on `pointerdown` (invalidated on `resize`/`scroll`). Drop, synergy, and stat-delta previews quantize strictly to grid cell-boundary crossings and pass `loadout` as `cachedBefore`. `BackpackGrid` precomputes its 49-cell occupancy & join table once per `grid` mutation, major UI subtrees are wrapped in `React.memo`, `will-change: transform` is restricted exclusively to the active `.floating-drag-ghost`, and mobile viewports (`<= 768px`) replace full-screen `backdrop-filter: blur(...)` overlays with solid obsidian scrims (`rgba(8, 5, 14, 0.88)`).
+
+---
+
+## 5. Verification Gates, Benchmarks & Balance Probe Suite
 
 ```powershell
 # Unified quality gate (unit tests + TypeScript/Vite build + engine purity & zero-shadowBlur audit)
@@ -168,4 +184,7 @@ npm run probe
 
 # Dev server HTTP 200 + Service Worker precache parity probe (65 URLs)
 npm run probe:assets
+
+# Repeatable micro-benchmark suite (10k combat ticks, 5k packed grid loadout/preview calls, 600-frame commit rate)
+npm run bench
 ```

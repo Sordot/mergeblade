@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { ENEMY_SPRITE_MANIFEST } from '../assets/sprites';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
 import { ENEMIES_BY_ID } from '../data/enemies';
@@ -33,14 +34,14 @@ const NODE_POSITIONS: readonly { x: number; y: number }[] = [
   { x: 725, y: 78 },
 ];
 
-export function WorldMap({
+export const WorldMap = memo(function WorldMap({
   meta,
   selectedBiomeId,
   ascensionByBiome,
   onSelectBiome,
   onAdjustAscension,
 }: WorldMapProps) {
-  const unlockedSet = new Set(meta.unlockedBiomeIds);
+  const unlockedSet = useMemo(() => new Set(meta.unlockedBiomeIds), [meta.unlockedBiomeIds]);
   const activeBiome = BIOMES_BY_ID[selectedBiomeId] ?? BIOMES[0];
   const maxAsc = getMaxUnlockedAscension(meta, activeBiome.id);
   const chosenAsc = Math.min(maxAsc, ascensionByBiome[activeBiome.id] ?? 0);
@@ -176,9 +177,9 @@ export function WorldMap({
           <div
             className="biome-brief-boss-sprite"
             style={bossSheetUrl ? { backgroundImage: `url(${bossSheetUrl})` } : undefined}
-            aria-label={bossDef ? `Wave 5 Boss: ${bossDef.name}` : 'Wave 5 Boss'}
+            aria-label={bossDef ? `Wave 10 Boss: ${bossDef.name}` : 'Wave 10 Boss'}
           />
-          <span className="biome-brief-boss-tag">W5 BOSS</span>
+          <span className="biome-brief-boss-tag">W10 BOSS</span>
           <span className="biome-brief-boss-name">{bossDef?.name ?? 'Road Boss'}</span>
         </div>
 
@@ -250,4 +251,4 @@ export function WorldMap({
       </div>
     </div>
   );
-}
+});

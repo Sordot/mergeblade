@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES_BY_ID } from '../data/classes';
-import { formatDailyShareText, getRarityIndex, rotateShapeByDegrees } from '../engine';
+import {
+  ENDLESS_START_WAVE,
+  formatDailyShareText,
+  getRarityIndex,
+  rotateShapeByDegrees,
+} from '../engine';
 import { useGameStore } from '../store/gameStore';
 
 function useRollingProgress(active: boolean, reducedMotion: boolean, durationMs: number = 550): number {
@@ -187,7 +192,7 @@ export function RunSummaryModal() {
             <span className="summary-stat-label">Ascension Keys Earned</span>
             <span className="summary-stat-val">🗝 +{roll(runStats.ascensionKeysEarned)}</span>
           </div>
-          {highestEndlessWave >= 6 && (
+          {highestEndlessWave >= ENDLESS_START_WAVE && (
             <div className="summary-stat-box summary-stat-box--accent">
               <span className="summary-stat-label">Best Endless Wave</span>
               <span className="summary-stat-val">∞ Wave {highestEndlessWave}</span>
@@ -281,7 +286,7 @@ export function RunSummaryModal() {
               className="wave-result-btn wave-result-btn--accent"
               onClick={() => enterEndlessMode()}
             >
-              ∞ Enter Endless Road (Wave 6+) ▸
+              ∞ Enter Endless Road (Wave {ENDLESS_START_WAVE}+) ▸
             </button>
           )}
           <button

@@ -31,11 +31,12 @@ function createSequenceRng(values: number[]): () => number {
 }
 
 describe('Pure Road Fork & Shrine Engine (roadEvents.ts)', () => {
-  it('generates 2 distinct choices before Waves 2, 3, and 4 and returns empty for Waves 1 and 5', () => {
-    expect(generateRoadChoices(1, 'twilight_road', () => 0.2)).toEqual([]);
-    expect(generateRoadChoices(5, 'twilight_road', () => 0.2)).toEqual([]);
+  it('generates 2 distinct choices before Waves 2, 3, 4, 6, 7, 8, 9 & Endless non-boss waves, and returns empty for 1, 5, 10, 15', () => {
+    for (const skipWave of [1, 5, 10, 15]) {
+      expect(generateRoadChoices(skipWave, 'twilight_road', () => 0.2)).toEqual([]);
+    }
 
-    for (const nextWave of [2, 3, 4]) {
+    for (const nextWave of [2, 3, 4, 6, 7, 8, 9, 11, 14]) {
       const a = generateRoadChoices(nextWave, 'twilight_road', createSequenceRng([0.8, 0.2]));
       const b = generateRoadChoices(nextWave, 'twilight_road', createSequenceRng([0.8, 0.2]));
       expect(a).toEqual(b);
@@ -66,7 +67,7 @@ describe('Pure Road Fork & Shrine Engine (roadEvents.ts)', () => {
 
   it('scales Elite Ambush enemies by +20% HP and +10% ATK without mutating definitions', () => {
     const base = [ENEMIES_BY_ID.road_bandit, ENEMIES_BY_ID.iron_brute];
-    const elite = createEliteAmbushChoice(3);
+    const elite = createEliteAmbushChoice(4);
     expect(elite.bonusClearItems).toBe(1);
     expect(elite.bonusClearMinRarity).toBe('rare');
 

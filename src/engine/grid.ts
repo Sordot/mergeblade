@@ -1,4 +1,4 @@
-import { getOccupiedCells, rotateShapeByDegrees } from './shapes';
+import { getRotatedShapeCached } from './shapes';
 import {
   GRID_SIZE,
   type GridState,
@@ -86,7 +86,7 @@ export function placeItem(
     throw new Error(`Item "${item.instanceId}" is already placed on the grid.`);
   }
 
-  const orientedShape = rotateShapeByDegrees(item.shape, rotation);
+  const orientedShape = getRotatedShapeCached(item.shape, rotation);
   if (!canPlaceItem(grid, orientedShape, row, col)) {
     throw new Error(
       `Cannot place item "${item.instanceId}" at (${row}, ${col}) with rotation ${rotation}°.`,
@@ -160,7 +160,7 @@ export function canMoveItem(
   }
 
   const targetRotation = newRotation ?? existing.rotation;
-  const orientedShape = rotateShapeByDegrees(existing.shape, targetRotation);
+  const orientedShape = getRotatedShapeCached(existing.shape, targetRotation);
   return canPlaceItem(grid, orientedShape, toRow, toCol, instanceId);
 }
 
@@ -181,7 +181,7 @@ export function moveItem(
   }
 
   const targetRotation = newRotation ?? existing.rotation;
-  const orientedShape = rotateShapeByDegrees(existing.shape, targetRotation);
+  const orientedShape = getRotatedShapeCached(existing.shape, targetRotation);
 
   if (!canPlaceItem(grid, orientedShape, toRow, toCol, instanceId)) {
     throw new Error(
@@ -238,7 +238,7 @@ export function findFirstFit(
   const orientedCandidates: Array<{ rotation: Rotation; cells: ShapeCells }> = [];
 
   for (const rotation of rotations) {
-    const cells = rotateShapeByDegrees(shape, rotation);
+    const cells = getRotatedShapeCached(shape, rotation);
     const fingerprint = cells.map(([r, c]) => `${r},${c}`).join(';');
     if (seenFingerprints.has(fingerprint)) {
       continue;
@@ -285,32 +285,66 @@ export function getOrthogonallyAdjacentItems(
     return [];
   }
 
-  const occupied = getOccupiedCells(source.shape, source.row, source.col, source.rotation);
+  const oriented = getRotatedShapeCached(source.shape, source.rotation);
   const seenIds = new Set<string>();
   const neighbors: PlacedItem[] = [];
-  const deltas: readonly [number, number][] = [
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
-  ];
+  const size = grid.size;
+  const cells = grid.cells;
+  const items = grid.items;
+  const baseRow = source.row;
+  const baseCol = source.col;
 
-  for (const [r, c] of occupied) {
-    for (const [dr, dc] of deltas) {
-      const nr = r + dr;
-      const nc = c + dc;
-      if (nr < 0 || nr >= grid.size || nc < 0 || nc >= grid.size) continue;
-      const occupantId = grid.cells[nr][nc];
-      if (!occupantId || occupantId === instanceId || seenIds.has(occupantId)) continue;
-      const neighbor = grid.items[occupantId];
-      if (neighbor) {
-        seenIds.add(occupantId);
-        neighbors.push(neighbor);
+  for (let i = 0; i < oriented.length; i++) {
+    const r = baseRow + oriented[i][0];
+    const c = baseCol + oriented[i][1];
+
+    if (r > 0) {
+      const id = cells[r - 1][c];
+      if (id && id !== instanceId && !seenIds.has(id)) {
+        const n = items[id];
+        if (n) {
+          seenIds.add(id);
+          neighbors.push(n);
+        }
+      }
+    }
+    if (r + 1 < size) {
+      const id = cells[r + 1][c];
+      if (id && id !== instanceId && !seenIds.has(id)) {
+        const n = items[id];
+        if (n) {
+          seenIds.add(id);
+          neighbors.push(n);
+        }
+      }
+    }
+    if (c > 0) {
+      const id = cells[r][c - 1];
+      if (id && id !== instanceId && !seenIds.has(id)) {
+        const n = items[id];
+        if (n) {
+          seenIds.add(id);
+          neighbors.push(n);
+        }
+      }
+    }
+    if (c + 1 < size) {
+      const id = cells[r][c + 1];
+      if (id && id !== instanceId && !seenIds.has(id)) {
+        const n = items[id];
+        if (n) {
+          seenIds.add(id);
+          neighbors.push(n);
+        }
       }
     }
   }
 
-  neighbors.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  if (neighbors.length > 1) {
+    neighbors.sort((a, b) =>
+      a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0,
+    );
+  }
   return neighbors;
 }
 
@@ -342,27 +376,30 @@ export function getSwapPlan(
   if (!Number.isInteger(toRow) || !Number.isInteger(toCol)) return null;
 
   const targetRotation = newRotation ?? source.rotation;
-  const oriented = rotateShapeByDegrees(source.shape, targetRotation);
+  const oriented = getRotatedShapeCached(source.shape, targetRotation);
   if (oriented.length === 0) return null;
 
-  const overlappingIds = new Set<string>();
-  for (const [dr, dc] of oriented) {
-    const r = toRow + dr;
-    const c = toCol + dc;
+  let displacedId: string | null = null;
+  for (let i = 0; i < oriented.length; i++) {
+    const r = toRow + oriented[i][0];
+    const c = toCol + oriented[i][1];
     if (r < 0 || r >= grid.size || c < 0 || c >= grid.size) {
       return null;
     }
     const occ = grid.cells[r][c];
     if (occ !== null && occ !== sourceId) {
-      overlappingIds.add(occ);
+      if (displacedId === null) {
+        displacedId = occ;
+      } else if (displacedId !== occ) {
+        return null;
+      }
     }
   }
 
-  if (overlappingIds.size !== 1) {
+  if (displacedId === null) {
     return null;
   }
 
-  const [displacedId] = Array.from(overlappingIds);
   const displaced = grid.items[displacedId];
   if (!displaced) return null;
 
@@ -378,7 +415,7 @@ export function getSwapPlan(
     ...([0, 90, 180, 270] as Rotation[]).filter((rot) => rot !== displaced.rotation),
   ];
   for (const rot of rotationOrder) {
-    const dispOriented = rotateShapeByDegrees(displaced.shape, rot);
+    const dispOriented = getRotatedShapeCached(displaced.shape, rot);
     if (canPlaceItem(withSourcePlaced, dispOriented, source.row, source.col)) {
       return {
         displacedId,

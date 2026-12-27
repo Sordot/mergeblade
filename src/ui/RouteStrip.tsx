@@ -1,69 +1,64 @@
+import { memo } from 'react';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { ENEMIES_BY_ID } from '../data/enemies';
+import { ENDLESS_START_WAVE, MID_BOSS_WAVE, WAVES_PER_BIOME } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
 interface RouteNode {
   key: string;
   label: string;
-  kind: 'wave' | 'fork' | 'boss';
+  kind: 'wave' | 'midboss' | 'boss';
   state: 'done' | 'current' | 'upcoming';
   title?: string;
 }
 
 /**
- * Compact horizontal in-run progression bar displayed at the top of BackpackDrawer:
- * - Standard/Daily: W1 — Fork — W2 — Fork — W3 — Fork — W4 — BOSS
- * - Endless (Wave 6+): rolling 5-wave segment ending at next Boss milestone (W6..W10, W11..W15, ...)
+ * Compact single-row horizontal in-run progression bar inside BackpackDrawer:
+ * - Standard/Daily (10 waves): 1 · 2 · 3 · 4 · ★5 · 6 · 7 · 8 · 9 · 💀10
+ * - Endless (Wave 11+): rolling 5-wave segment ending at next Boss milestone (11..15, 16..20, ...)
  */
-export function RouteStrip() {
+export const RouteStrip = memo(function RouteStrip() {
   const waveNumber = useGameStore((state) => state.combat.waveNumber);
   const status = useGameStore((state) => state.combat.status);
   const biomeId = useGameStore((state) => state.biomeId);
   const isEndlessMode = useGameStore((state) => state.isEndlessMode);
 
   const biome = BIOMES_BY_ID[biomeId] ?? BIOMES_BY_ID.twilight_road;
+  const midBossName = ENEMIES_BY_ID[biome.midBossEnemyId]?.name ?? 'Champion';
   const bossName = ENEMIES_BY_ID[biome.bossId]?.name ?? 'Road Boss';
   const nextWave = status === 'wave_clear' ? waveNumber + 1 : waveNumber;
-  const isEndlessSegment = isEndlessMode || nextWave >= 6;
+  const isEndlessSegment = isEndlessMode || nextWave >= ENDLESS_START_WAVE;
 
   const nodes: RouteNode[] = [];
 
   if (!isEndlessSegment) {
-    for (let w = 1; w <= 5; w++) {
-      const isBoss = w === 5;
-      const done = w <= waveNumber && status === 'wave_clear';
+    for (let w = 1; w <= WAVES_PER_BIOME; w++) {
+      const isMidBoss = w === MID_BOSS_WAVE;
+      const isBoss = w === WAVES_PER_BIOME;
+      const done = w <= waveNumber && (status === 'wave_clear' || w < waveNumber);
       const current = w === nextWave;
       nodes.push({
         key: `w_${w}`,
-        label: isBoss ? '💀 BOSS' : `W${w}`,
-        kind: isBoss ? 'boss' : 'wave',
+        label: isBoss ? `💀${w}` : isMidBoss ? `★${w}` : `${w}`,
+        kind: isBoss ? 'boss' : isMidBoss ? 'midboss' : 'wave',
         state: done ? 'done' : current ? 'current' : 'upcoming',
-        title: isBoss ? `Wave 5 Boss: ${bossName}` : `Wave ${w}`,
+        title: isBoss
+          ? `Wave ${WAVES_PER_BIOME} Road Boss: ${bossName}`
+          : isMidBoss
+            ? `Wave ${MID_BOSS_WAVE} Mid-Boss: ${midBossName} Champion`
+            : `Wave ${w}`,
       });
-
-      if (w >= 1 && w <= 3) {
-        const forkWave = w + 1;
-        const forkDone = forkWave <= waveNumber && status === 'wave_clear';
-        const forkCurrent = status === 'wave_clear' && nextWave === forkWave;
-        nodes.push({
-          key: `fork_${forkWave}`,
-          label: 'Fork',
-          kind: 'fork',
-          state: forkDone ? 'done' : forkCurrent ? 'current' : 'upcoming',
-          title: `Road Fork before Wave ${forkWave}`,
-        });
-      }
     }
   } else {
     const segmentStart = Math.floor((nextWave - 1) / 5) * 5 + 1;
     const segmentEnd = segmentStart + 4;
     for (let w = segmentStart; w <= segmentEnd; w++) {
       const isBoss = w % 5 === 0;
-      const done = w <= waveNumber && status === 'wave_clear';
+      const done = w <= waveNumber && (status === 'wave_clear' || w < waveNumber);
       const current = w === nextWave;
       nodes.push({
         key: `ew_${w}`,
-        label: isBoss ? `💀 W${w}` : `W${w}`,
+        label: isBoss ? `💀${w}` : `W${w}`,
         kind: isBoss ? 'boss' : 'wave',
         state: done ? 'done' : current ? 'current' : 'upcoming',
         title: isBoss ? `Endless Boss Wave ${w}` : `Endless Wave ${w}`,
@@ -79,7 +74,7 @@ export function RouteStrip() {
             className={`route-node route-node--${node.kind} route-node--${node.state}`}
             title={node.title}
           >
-            {node.state === 'done' && node.kind !== 'fork' ? `✓ ${node.label}` : node.label}
+            {node.label}
           </span>
           {idx < nodes.length - 1 && (
             <span
@@ -93,4 +88,4 @@ export function RouteStrip() {
       ))}
     </div>
   );
-}
+});

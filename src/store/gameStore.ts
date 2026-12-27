@@ -10,11 +10,14 @@ import {
   type GridState,
   type HeroClassId,
 } from '../engine';
+import { getLiveCombatState, setLiveCombatState } from './liveCombat';
 import { createBackpackSlice } from './slices/backpackSlice';
 import { createCombatSlice } from './slices/combatSlice';
 import { createMetaSlice } from './slices/metaSlice';
 import { createInitialGameState, type GameState, type GameStore } from './slices/types';
 import { createUiSlice } from './slices/uiSlice';
+
+export { getLiveCombatState, getStoreCommitsPerSec } from './liveCombat';
 
 export {
   MAX_LOOT_TRAY_SIZE,
@@ -43,11 +46,13 @@ export function deriveAndSyncCombat(
   dailyMutator?: DailyMutator | null,
   classId?: HeroClassId,
 ): Pick<GameState, 'grid' | 'loadout' | 'companions' | 'combat'> {
-  const resolvedClassId = classId ?? combat.loadout.heroClassId;
+  const liveCombat = getLiveCombatState(combat);
+  const resolvedClassId = classId ?? liveCombat.loadout.heroClassId;
   const baseLoadout = computePlayerLoadout(grid, resolvedClassId);
   const nextLoadout = applyDailyMutatorToLoadout(baseLoadout, dailyMutator);
-  const syncedLoadoutCombat = syncCombatLoadout(combat, nextLoadout);
+  const syncedLoadoutCombat = syncCombatLoadout(liveCombat, nextLoadout);
   const nextCombat = syncCombatCompanions(syncedLoadoutCombat, companions);
+  setLiveCombatState(nextCombat, true);
   return {
     grid,
     loadout: nextLoadout,

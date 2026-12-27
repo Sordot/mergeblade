@@ -1,4 +1,4 @@
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import { memo, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { MAX_CHARGE } from '../engine';
 import { useGameStore } from '../store/gameStore';
@@ -14,7 +14,7 @@ const WEAPON_LABELS = {
   unarmed: 'Fist',
 } as const;
 
-export function CombatHUD() {
+export const CombatHUD = memo(function CombatHUD() {
   // Primitive discrete selectors (0ms immediate) + quantized continuous cooldown sweep (~15Hz)
   const {
     status,
@@ -29,7 +29,6 @@ export function CombatHUD() {
     defendOnCooldown,
     defenseStreak,
     isAttackCommitted,
-    attackHeld,
     telegraphType,
     specialCharge,
     ultimateCharge,
@@ -62,7 +61,6 @@ export function CombatHUD() {
         defendOnCooldown: player.defendCooldownRemainingSec > 0 && !player.defendHeld,
         defenseStreak: player.defenseStreak,
         isAttackCommitted: player.attackCommitRemainingSec > 0,
-        attackHeld: player.attackHeld,
         telegraphType: enemy?.phase === 'telegraph' ? enemy.currentDefenseType : null,
         specialCharge: player.specialCharge,
         ultimateCharge: player.ultimateCharge,
@@ -78,7 +76,7 @@ export function CombatHUD() {
   const toggleBag = useGameStore((state) => state.toggleBag);
   const pressDefend = useGameStore((state) => state.pressDefend);
   const releaseDefend = useGameStore((state) => state.releaseDefend);
-  const setAttackHeld = useGameStore((state) => state.setAttackHeld);
+  const combatAttack = useGameStore((state) => state.combatAttack);
   const combatSpecial = useGameStore((state) => state.combatSpecial);
   const combatUltimate = useGameStore((state) => state.combatUltimate);
 
@@ -268,17 +266,13 @@ export function CombatHUD() {
               'thumb-btn',
               'thumb-btn--primary',
               'thumb-btn--attack',
-              attackHeld ? 'thumb-btn--attack-held' : '',
               isPunishActive && !attackDisabled ? 'thumb-btn--punish-ready' : '',
               attackCdRatio > 0 ? 'thumb-btn--cooling' : '',
             ]
               .filter(Boolean)
               .join(' ')}
             disabled={attackDisabled}
-            onPointerDown={(e) => handleActionPointerDown(e, () => setAttackHeld(true))}
-            onPointerUp={() => setAttackHeld(false)}
-            onPointerCancel={() => setAttackHeld(false)}
-            onPointerLeave={() => setAttackHeld(false)}
+            onPointerDown={(e) => handleActionPointerDown(e, () => combatAttack())}
           >
             {attackCdRatio > 0 && (
               <span
@@ -292,11 +286,13 @@ export function CombatHUD() {
             <kbd className="keycap-badge">{formatKeybindLabel(keybinds.attack)}</kbd>
             <span className="thumb-btn-title">ATTACK</span>
             <span className="thumb-btn-sub">
-              {isPunishActive ? `PUNISH x${punishMultiplier.toFixed(2)}` : WEAPON_LABELS[weaponArchetype]}
+              {isPunishActive
+                ? `PUNISH x${punishMultiplier.toFixed(2)}`
+                : `TAP • ${WEAPON_LABELS[weaponArchetype]}`}
             </span>
           </button>
         </div>
       </div>
     </footer>
   );
-}
+});

@@ -1,21 +1,23 @@
 import { tickCompanions, triggerCompanionTelegraph } from './companion';
-import type {
-  ActiveEnemy,
-  CombatEvent,
-  CombatState,
-  CombatStepResult,
-  CompanionAction,
-  CompanionSystemState,
-  EnemyDefinition,
-  EnemyMove,
-  EnemyStatusState,
-  PlayerCombatRuntime,
-  PlayerCombatStats,
-  RngFn,
-  StatusEffectType,
+import {
+  WAVES_PER_BIOME,
+  type ActiveEnemy,
+  type CombatEvent,
+  type CombatState,
+  type CombatStepResult,
+  type CompanionAction,
+  type CompanionSystemState,
+  type EnemyDefinition,
+  type EnemyMove,
+  type EnemyStatusState,
+  type PlayerCombatRuntime,
+  type PlayerCombatStats,
+  type RngFn,
+  type StatusEffectType,
 } from './types';
 
-export const WAVE_DURATION_SEC = 25;
+export const WAVE_DURATION_SEC = 20;
+export const LATE_WAVE_DURATION_SEC = 22;
 export const WAVE_SPAWN_CUTOFF_LEAD_SEC = 2.0;
 export const WAVE_OUTRO_DURATION_SEC = 1.2;
 export const INTER_SPAWN_DELAY_SEC = 0.25;
@@ -27,8 +29,13 @@ export const BOSS_ENRAGE_TELEGRAPH_MULTIPLIER = 0.88;
 export const BOSS_ENRAGE_GUARD_DURATION_SEC = 0.5;
 export const BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER = 0.5;
 export const BOSS_MAX_SINGLE_HIT_HP_RATIO = 0.045;
+export const MID_BOSS_MAX_SINGLE_HIT_HP_RATIO = 0.075;
 export const ENDLESS_BOSS_MIN_TELEGRAPH_MULT = 0.78;
 export const ENDLESS_BOSS_POISE_THRESHOLDS: readonly number[] = [0.66, 0.33];
+
+export function getWaveDurationSec(waveNumber: number): number {
+  return waveNumber >= 6 ? LATE_WAVE_DURATION_SEC : WAVE_DURATION_SEC;
+}
 
 export const COMBO_MASTERY_SPECIAL_CHARGE = 15;
 export const COMBO_MASTERY_ULTIMATE_CHARGE = 10;
@@ -60,7 +67,7 @@ export const PERFECT_PARRY_MAX_WINDOW_SEC = 0.33;
 export const PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC = 0.45;
 export const PUNISH_WINDOW_DURATION_SEC = 1.5;
 export const PUNISH_DAMAGE_MULTIPLIER = 1.5;
-export const NORMAL_BLOCK_MITIGATION_RATIO = 0.85;
+export const NORMAL_BLOCK_MITIGATION_RATIO = 0.65;
 export const NORMAL_BLOCK_POST_COOLDOWN_SEC = 0.12;
 
 export const DODGE_WINDOW_SEC = 0.2;
@@ -68,10 +75,12 @@ export const MAX_DODGE_WINDOW_SEC = 0.25;
 export const PERFECT_DODGE_WINDOW_SEC = 0.1;
 export const CLEAN_DODGE_POST_COOLDOWN_SEC = 0.15;
 export const GUARD_CRUSH_STAGGER_SEC = 0.35;
+export const GUARD_CRUSH_DAMAGE_MULTIPLIER = 1.25;
 export const DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC = 0.18;
 export const DEFEND_INPUT_BUFFER_SEC = 0.045;
+export const ATTACK_INPUT_BUFFER_SEC = 0.065;
 
-export const PRIMARY_ATTACK_COMMIT_SEC = 0.15;
+export const PRIMARY_ATTACK_COMMIT_SEC = 0.2;
 export const SPECIAL_ATTACK_COMMIT_SEC = 0.24;
 
 export const MAX_STD_WEAPON_STAGGER_SEC = 0.45;
@@ -120,7 +129,7 @@ function cloneMove(move: EnemyMove): EnemyMove {
 
 /**
  * Computes effective telegraph speed multiplier for Bosses (including Endless Boss
- * haste scaling at Wave 10+, strictly floored at `ENDLESS_BOSS_MIN_TELEGRAPH_MULT = 0.78`).
+ * haste scaling at Wave 15+, strictly floored at `ENDLESS_BOSS_MIN_TELEGRAPH_MULT = 0.78`).
  */
 export function computeBossTelegraphMultiplier(
   waveNumber: number,
@@ -128,20 +137,22 @@ export function computeBossTelegraphMultiplier(
   isEnraged: boolean,
 ): number {
   if (!isBoss) return 1.0;
-  const endlessTier = waveNumber >= 10 ? Math.floor((waveNumber - 5) / 5) : 0;
+  const endlessTier =
+    waveNumber > WAVES_PER_BIOME ? Math.floor((waveNumber - WAVES_PER_BIOME) / 5) : 0;
   const base = isEnraged ? BOSS_ENRAGE_TELEGRAPH_MULTIPLIER : 1.0;
   const scaled = roundTime(base - endlessTier * 0.04);
   return Math.max(ENDLESS_BOSS_MIN_TELEGRAPH_MULT, scaled);
 }
 
 function computeBossRecoveryMultiplier(waveNumber: number, isBoss: boolean): number {
-  if (!isBoss || waveNumber < 10) return 1.0;
-  const endlessTier = Math.floor((waveNumber - 5) / 5);
+  if (!isBoss || waveNumber <= WAVES_PER_BIOME) return 1.0;
+  const endlessTier = Math.floor((waveNumber - WAVES_PER_BIOME) / 5);
   return Math.max(0.72, roundTime(1 - endlessTier * 0.08));
 }
 
 function clearHeldInputsInPlace(player: PlayerCombatRuntime): void {
   player.attackHeld = false;
+  player.attackBufferRemainingSec = 0;
   player.defendHeld = false;
   player.defendHoldElapsedSec = 0;
   player.defendDefendedThisHold = false;
@@ -206,6 +217,7 @@ function instantiateEnemy(
       : undefined,
     approachShotFired: inMelee,
     isFiringApproachShot: false,
+    isMidBoss: Boolean(definition.isMidBoss),
     isBoss: Boolean(definition.isBoss),
     isEnraged: false,
     startsArmored: Boolean(definition.isArmored),
@@ -285,32 +297,18 @@ function selectNextEnemyMove(enemy: ActiveEnemy, rng: RngFn): EnemyMove {
 }
 
 function cloneCombatState(state: CombatState): CombatState {
+  // Share immutable descriptors (`loadout`, `enemy.moves`, `enemy.approachShot`,
+  // `enemy.activeMove`, `enemyQueue`, `companions`) by reference; helpers that
+  // update `loadout` or `companions` assign freshly built containers.
   return {
     ...state,
-    loadout: { ...state.loadout },
     player: { ...state.player },
     enemy: state.enemy
       ? {
           ...state.enemy,
-          approachShot: state.enemy.approachShot
-            ? {
-                triggerDistance: state.enemy.approachShot.triggerDistance,
-                move: cloneMove(state.enemy.approachShot.move),
-              }
-            : undefined,
-          moves: state.enemy.moves.map(cloneMove),
-          activeMove: state.enemy.activeMove ? cloneMove(state.enemy.activeMove) : null,
           statuses: { ...state.enemy.statuses },
         }
       : null,
-    enemyQueue: state.enemyQueue,
-    companions: {
-      elapsedSec: state.companions.elapsedSec,
-      companions: state.companions.companions.map((entry) => ({
-        ...entry,
-        companion: { ...entry.companion },
-      })),
-    },
   };
 }
 
@@ -344,7 +342,11 @@ function applyWeaponStaggerInPlace(
     return 0;
   }
 
-  const cap = enemy.isBoss ? MAX_BOSS_WEAPON_STAGGER_SEC : MAX_STD_WEAPON_STAGGER_SEC;
+  const cap = enemy.isBoss
+    ? MAX_BOSS_WEAPON_STAGGER_SEC
+    : enemy.isMidBoss
+      ? 0.3
+      : MAX_STD_WEAPON_STAGGER_SEC;
   const remainingBudget = Math.max(0, roundTime(cap - enemy.cycleWeaponStaggerAppliedSec));
   if (remainingBudget <= TIME_EPSILON) {
     return 0;
@@ -356,7 +358,9 @@ function applyWeaponStaggerInPlace(
   }
 
   if (enemy.phase === 'recover' || enemy.phase === 'idle') {
-    const scaledStagger = roundTime(enemy.isBoss ? rawStagger * 0.5 : rawStagger);
+    const scaledStagger = roundTime(
+      enemy.isBoss ? rawStagger * 0.5 : enemy.isMidBoss ? rawStagger * 0.75 : rawStagger,
+    );
     const delta = Math.min(remainingBudget, scaledStagger);
     if (delta <= TIME_EPSILON) return 0;
     enemy.phaseDurationSec = roundTime(enemy.phaseDurationSec + delta);
@@ -367,6 +371,7 @@ function applyWeaponStaggerInPlace(
   // On non-boss standard enemies during an active Punish Window, heavy hits apply one tiny 0.06s pushback per cycle
   if (
     !enemy.isBoss &&
+    !enemy.isMidBoss &&
     isPunish &&
     !enemy.cyclePunishPushbackDone &&
     enemy.phase === 'telegraph' &&
@@ -428,11 +433,14 @@ function damageEnemyInPlace(
     effectiveDamage = Math.max(1, Math.round(effectiveDamage * BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER));
   }
 
-  // Boss single-hit burst cap prevents lucky Punish+Crit Ultimates from skipping Boss phases
-  if (target.isBoss && target.hp > 1) {
-    const bossHitCap = Math.max(1, Math.round(target.maxHp * BOSS_MAX_SINGLE_HIT_HP_RATIO));
-    if (effectiveDamage > bossHitCap) {
-      effectiveDamage = bossHitCap;
+  // Boss / Mid-Boss single-hit burst cap prevents lucky Punish+Crit Ultimates from skipping phases
+  if ((target.isBoss || target.isMidBoss) && target.hp > 1) {
+    const capRatio = target.isBoss
+      ? BOSS_MAX_SINGLE_HIT_HP_RATIO
+      : MID_BOSS_MAX_SINGLE_HIT_HP_RATIO;
+    const hitCap = Math.max(1, Math.round(target.maxHp * capRatio));
+    if (effectiveDamage > hitCap) {
+      effectiveDamage = hitCap;
     }
   }
 
@@ -474,10 +482,10 @@ function damageEnemyInPlace(
     });
   }
 
-  // Endless Boss escalation (Wave 10+): two Armored Poise refresh thresholds at 66% and 33% HP
+  // Endless Boss escalation (Wave 15+): two Armored Poise refresh thresholds at 66% and 33% HP
   if (
     target.isBoss &&
-    state.waveNumber >= 10 &&
+    state.waveNumber >= WAVES_PER_BIOME + 5 &&
     target.hp > 0 &&
     target.endlessPoiseRefreshesDone < ENDLESS_BOSS_POISE_THRESHOLDS.length
   ) {
@@ -504,9 +512,11 @@ function damageEnemyInPlace(
 
     state.enemiesDefeated += 1;
 
-    // Boss wave OR Finish-the-Fight overtime rule: killing the final enemy triggers the 1.2s outro beat
+    // Boss wave, Mid-Boss Champion wave, OR Finish-the-Fight overtime rule:
+    // killing the final enemy triggers the 1.2s outro beat
     if (
       state.isBossWave ||
+      state.isMidBossWave ||
       state.isOvertime ||
       state.waveElapsedSec + TIME_EPSILON >= state.waveDurationSec
     ) {
@@ -909,7 +919,7 @@ function applyDamageToPlayerInPlace(
 
 /**
  * Phase Helper 1: Advances player cooldowns, swing commitment, guard crush stagger,
- * punish window, defend hold age, companion buff timers, and unified hold-to-attack.
+ * punish window, defend hold age, companion buff timers, and discrete buffered tap attacks.
  */
 function advancePlayerTimers(
   state: CombatState,
@@ -924,6 +934,8 @@ function advancePlayerTimers(
 
   const prevCommitSec = state.player.attackCommitRemainingSec;
   const prevBufferSec = state.player.defendBufferRemainingSec;
+  const prevAttackCooldownSec = state.player.attackCooldownRemainingSec;
+  const prevAttackBufferSec = state.player.attackBufferRemainingSec;
 
   state.player.attackCommitRemainingSec = Math.max(
     0,
@@ -932,6 +944,10 @@ function advancePlayerTimers(
   state.player.defendBufferRemainingSec = Math.max(
     0,
     roundTime(state.player.defendBufferRemainingSec - dt),
+  );
+  state.player.attackBufferRemainingSec = Math.max(
+    0,
+    roundTime(state.player.attackBufferRemainingSec - dt),
   );
   state.player.attackCooldownRemainingSec = Math.max(
     0,
@@ -965,6 +981,7 @@ function advancePlayerTimers(
     state.player.defendCooldownRemainingSec <= TIME_EPSILON
   ) {
     state.player.defendBufferRemainingSec = 0;
+    state.player.attackBufferRemainingSec = 0;
     state.player.defendHeld = true;
     state.player.defendHoldElapsedSec = Math.max(0, roundTime(dt - prevCommitSec));
     state.player.defendDefendedThisHold = false;
@@ -984,17 +1001,18 @@ function advancePlayerTimers(
     }
   }
 
-  // Unified Hold-to-Attack: identical cadence on mobile touch and desktop keyboard
+  // Discrete 65ms Attack tap buffer: executes a single queued tap cleanly once cooldown ends
+  // (holding Attack never auto-swings).
   if (
-    state.player.attackHeld &&
+    prevAttackBufferSec > TIME_EPSILON &&
     state.status === 'fighting' &&
-    state.enemy !== null &&
-    state.enemy.distance <= TIME_EPSILON &&
     state.player.attackCooldownRemainingSec <= TIME_EPSILON &&
+    prevAttackCooldownSec <= prevAttackBufferSec + TIME_EPSILON &&
     state.player.guardCrushRemainingSec <= TIME_EPSILON &&
     state.player.defendBufferRemainingSec <= TIME_EPSILON &&
     !state.player.defendHeld
   ) {
+    state.player.attackBufferRemainingSec = 0;
     executePrimaryAttackInPlace(state, rng, events);
   }
 
@@ -1108,18 +1126,25 @@ function resolveEnemyStrike(
           });
         }
       } else {
-        // Normal Block: 85% mitigation (15% chip to shield -> HP), moderate charge, 0.12s post-block cooldown
-        const chipDamage = Math.max(
+        // Normal Block: 65% mitigation (35% base chip leak, further reduced by player Armor),
+        // moderate charge, 0.12s post-block cooldown.
+        const rawChipDamage = Math.max(
           0,
           Math.round(scaledRawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)),
         );
-        const mitigatedDamage = scaledRawDamage - chipDamage;
 
         let damageTaken = 0;
-        if (chipDamage > 0) {
-          const chipRes = applyDamageToPlayerInPlace(state.player, chipDamage, 0);
+        let effectiveChip = 0;
+        if (rawChipDamage > 0) {
+          const chipRes = applyDamageToPlayerInPlace(
+            state.player,
+            rawChipDamage,
+            state.loadout.armorMitigation,
+          );
+          effectiveChip = chipRes.mitigatedDamage;
           damageTaken = chipRes.hpDamage;
         }
+        const mitigatedDamage = Math.max(0, scaledRawDamage - effectiveChip);
 
         state.player.defendCooldownRemainingSec = Math.max(
           state.player.defendCooldownRemainingSec,
@@ -1215,10 +1240,14 @@ function resolveEnemyStrike(
         }
       }
     } else if (defendActiveAtImpact) {
-      // Guard Crush: early/held guard shattered by unblockable attack
+      // Guard Crush: early/held guard shattered by unblockable attack for 1.25x damage
+      const guardCrushRawDamage = Math.max(
+        1,
+        Math.round(scaledRawDamage * GUARD_CRUSH_DAMAGE_MULTIPLIER),
+      );
       const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
         state.player,
-        scaledRawDamage,
+        guardCrushRawDamage,
         state.loadout.armorMitigation,
       );
 
@@ -1629,9 +1658,9 @@ function advanceWaveFlow(
     state.outroRemainingSec = Math.max(0, roundTime(state.outroRemainingSec - dt));
     if (state.outroRemainingSec <= TIME_EPSILON) {
       state.outroRemainingSec = 0;
-      // Wave 5 Road Boss triggers Run Victory (offering Claim Victory or Endless Wave 6+);
-      // Endless Bosses (Wave 10, 15, 20...) flow smoothly into between-waves wave_clear!
-      if (state.isBossWave && state.waveNumber === 5) {
+      // Wave 10 Road Boss triggers Run Victory (offering Claim Victory or Endless Wave 11+);
+      // Wave 5 Mid-Boss Champions and Endless Bosses (Wave 15, 20, 25...) flow smoothly into wave_clear!
+      if (state.isBossWave && state.waveNumber === WAVES_PER_BIOME) {
         state.status = 'run_victory';
         events.push({
           type: 'run_victory',
@@ -1654,8 +1683,8 @@ function advanceWaveFlow(
     return;
   }
 
-  // Boss fights have no 25s timer cutoff; battle continues until Boss dies or player falls
-  if (state.isBossWave) {
+  // Boss & Mid-Boss Champion fights have no wave timer cutoff; battle continues until defeated
+  if (state.isBossWave || state.isMidBossWave) {
     state.waveElapsedSec = roundTime(state.waveElapsedSec + dt);
     return;
   }
@@ -1719,7 +1748,8 @@ export function createCombatState(
   return {
     waveNumber: safeWave,
     waveElapsedSec: 0,
-    waveDurationSec: WAVE_DURATION_SEC,
+    waveDurationSec: getWaveDurationSec(safeWave),
+    isMidBossWave: Boolean(firstDef.isMidBoss),
     isBossWave: Boolean(firstDef.isBoss),
     outroRemainingSec: 0,
     respawnDelayRemainingSec: 0,
@@ -1735,6 +1765,7 @@ export function createCombatState(
       shield: 0,
       attackCooldownRemainingSec: 0,
       attackCommitRemainingSec: 0,
+      attackBufferRemainingSec: 0,
       defendBufferRemainingSec: 0,
       attackHeld: false,
       defendHeld: false,
@@ -1956,6 +1987,7 @@ export function pressPlayerDefend(state: CombatState): CombatStepResult {
     if (state.player.attackCommitRemainingSec <= DEFEND_INPUT_BUFFER_SEC + TIME_EPSILON) {
       const next = cloneCombatState(state);
       next.player.defendBufferRemainingSec = DEFEND_INPUT_BUFFER_SEC;
+      next.player.attackBufferRemainingSec = 0;
       return { state: next, events: [] };
     }
     return { state, events: [] };
@@ -1966,6 +1998,7 @@ export function pressPlayerDefend(state: CombatState): CombatStepResult {
   next.player.defendHoldElapsedSec = 0;
   next.player.defendDefendedThisHold = false;
   next.player.defendBufferRemainingSec = 0;
+  next.player.attackBufferRemainingSec = 0;
 
   return {
     state: next,
@@ -2004,9 +2037,8 @@ export function releasePlayerDefend(state: CombatState): CombatStepResult {
 }
 
 /**
- * Sets unified hold-to-attack state (`true` on press, `false` on release).
- * When transitioning `false -> true`, attempts an immediate primary Attack so
- * single taps remain zero-latency on both mobile touch and desktop keyboard.
+ * Deprecated legacy wrapper retained for compatibility: executes at most ONE
+ * discrete attack (or 65ms tail-end buffer) on press and never auto-swings while held.
  */
 export function setPlayerAttackHeld(
   state: CombatState,
@@ -2017,26 +2049,28 @@ export function setPlayerAttackHeld(
     return { state, events: [] };
   }
 
-  const next = cloneCombatState(state);
-  const events: CombatEvent[] = [];
-  next.player.attackHeld = held;
-
-  if (held) {
-    executePrimaryAttackInPlace(next, rng, events);
+  if (!held) {
+    const next = cloneCombatState(state);
+    next.player.attackHeld = false;
+    return { state: next, events: [] };
   }
 
-  return { state: next, events };
+  const attackRes = triggerPlayerAttack(state, rng);
+  const next = attackRes.state === state ? cloneCombatState(state) : attackRes.state;
+  next.player.attackHeld = true;
+  return { state: next, events: attackRes.events };
 }
 
 /**
- * Safely releases both held combat inputs (`attackHeld` and `defendHeld`) without
- * penalty on window blur, pause, bag open, or wave transitions.
+ * Safely releases held combat inputs and pending micro-buffers without penalty
+ * on window blur, pause, bag open, or wave transitions.
  */
 export function clearPlayerHeldInputs(state: CombatState): CombatState {
   if (
     !state.player.attackHeld &&
     !state.player.defendHeld &&
-    state.player.defendBufferRemainingSec <= TIME_EPSILON
+    state.player.defendBufferRemainingSec <= TIME_EPSILON &&
+    state.player.attackBufferRemainingSec <= TIME_EPSILON
   ) {
     return state;
   }
@@ -2046,7 +2080,9 @@ export function clearPlayerHeldInputs(state: CombatState): CombatState {
 }
 
 /**
- * Triggers the player's primary weapon Attack (0.16s active swing commitment).
+ * Triggers a discrete primary weapon Attack (with weapon-scaled active swing commitment).
+ * Tapping within the final `ATTACK_INPUT_BUFFER_SEC` (65ms) of attack cooldown queues
+ * the next swing cleanly; earlier frantic mashing (> 65ms remaining) is ignored.
  * Rejected while holding Guard or staggered by Guard Crush.
  */
 export function triggerPlayerAttack(
@@ -2055,14 +2091,23 @@ export function triggerPlayerAttack(
 ): CombatStepResult {
   if (
     state.status !== 'fighting' ||
-    state.player.attackCooldownRemainingSec > TIME_EPSILON ||
     state.player.defendHeld ||
     state.player.guardCrushRemainingSec > TIME_EPSILON
   ) {
     return { state, events: [] };
   }
 
+  if (state.player.attackCooldownRemainingSec > TIME_EPSILON) {
+    if (state.player.attackCooldownRemainingSec <= ATTACK_INPUT_BUFFER_SEC + TIME_EPSILON) {
+      const next = cloneCombatState(state);
+      next.player.attackBufferRemainingSec = ATTACK_INPUT_BUFFER_SEC;
+      return { state: next, events: [] };
+    }
+    return { state, events: [] };
+  }
+
   const next = cloneCombatState(state);
+  next.player.attackBufferRemainingSec = 0;
   const events: CombatEvent[] = [];
   executePrimaryAttackInPlace(next, rng, events);
   return { state: next, events };

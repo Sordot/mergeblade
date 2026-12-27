@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ITEMS_BY_ID } from '../../data/items';
 import {
   GRID_SIZE,
+  WAVE_DURATION_SEC,
   computePlayerLoadout,
   createEmptyGrid,
   createItemInstance,
@@ -303,17 +304,18 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(wave2.combat.player.attackCooldownRemainingSec).toBe(0);
     expect(wave2.lastWaveReward).toBeNull();
 
-    // Clearing Wave 2 awards a milestone Companion Box that can be claimed via claimRewardCompanionBox
-    wave2.instantClearWave();
+    // Clearing Wave 5 Mid-Boss awards a milestone Companion Box that can be claimed via claimRewardCompanionBox
+    useGameStore.getState().restartWave(5);
+    useGameStore.getState().instantClearWave();
     for (let i = 0; i < 12; i++) {
       useGameStore.getState().stepCombat(0.1, rng);
     }
-    const wave2Cleared = useGameStore.getState();
-    expect(wave2Cleared.combat.status).toBe('wave_clear');
-    expect(wave2Cleared.pendingCompanionBoxes).toBe(1);
+    const wave5Cleared = useGameStore.getState();
+    expect(wave5Cleared.combat.status).toBe('wave_clear');
+    expect(wave5Cleared.pendingCompanionBoxes).toBe(1);
 
-    const petsBefore = wave2Cleared.companions.companions.length;
-    const claimed = wave2Cleared.claimRewardCompanionBox(createSequenceRng([0.5, 0.2]));
+    const petsBefore = wave5Cleared.companions.companions.length;
+    const claimed = wave5Cleared.claimRewardCompanionBox(createSequenceRng([0.5, 0.2]));
     expect(claimed).not.toBeNull();
     expect(useGameStore.getState().pendingCompanionBoxes).toBe(0);
     expect(useGameStore.getState().companions.companions).toHaveLength(petsBefore + 1);
@@ -406,10 +408,10 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().combat.player.defendHeld).toBe(false);
   });
 
-  it('stays in overtime fighting at 60fps when the 25s timer ends mid-fight, enters wave_outro on final kill, then opens bag with rewards', () => {
+  it('stays in overtime fighting at 60fps when the wave timer ends mid-fight, enters wave_outro on final kill, then opens bag with rewards', () => {
     const dt = 1 / 60;
-    // Step through 25+ seconds at 60fps while defending incoming telegraphs cleanly so player survives
-    for (let frame = 0; frame < 60 * 26; frame++) {
+    // Step past WAVE_DURATION_SEC at 60fps while defending incoming telegraphs cleanly so player survives
+    for (let frame = 0; frame < 60 * (WAVE_DURATION_SEC + 1); frame++) {
       const state = useGameStore.getState();
       const enemy = state.combat.enemy;
       if (
@@ -427,7 +429,7 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     }
 
     const atOvertime = useGameStore.getState().combat;
-    expect(atOvertime.waveElapsedSec).toBe(25);
+    expect(atOvertime.waveElapsedSec).toBe(WAVE_DURATION_SEC);
     expect(atOvertime.isOvertime).toBe(true);
     expect(atOvertime.enemy).not.toBeNull();
     expect(atOvertime.enemy!.hp).toBeGreaterThan(0);

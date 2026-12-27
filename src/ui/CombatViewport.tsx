@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BIOMES_BY_ID } from '../data/biomes';
+import { ENDLESS_START_WAVE } from '../engine';
 import { CombatCanvasRenderer } from '../renderer/combatCanvas';
-import { subscribeCombatEvents, useGameStore } from '../store/gameStore';
+import { recordRafMount, recordRafUnmount } from '../renderer/combat/perfStats';
+import { getLiveCombatState, subscribeCombatEvents, useGameStore } from '../store/gameStore';
 import { matchesKeybind, type KeybindMap } from '../store/persistence';
 import { AudioToggleButton } from './AudioToggleButton';
 import { CombatHUD } from './CombatHUD';
@@ -17,6 +19,7 @@ export function CombatViewport() {
     biomeId,
     ascensionLevel,
     waveNumber,
+    isMidBossWave,
     isBossWave,
     bossName,
     bossHp,
@@ -47,16 +50,17 @@ export function CombatViewport() {
       const { combat } = state;
       const remaining = Math.max(0, combat.waveDurationSec - combat.waveElapsedSec);
       const rawPct = Math.min(100, (combat.waveElapsedSec / Math.max(1, combat.waveDurationSec)) * 100);
-      const boss = combat.isBossWave ? combat.enemy : null;
+      const featuredBoss = combat.isBossWave || combat.isMidBossWave ? combat.enemy : null;
       return {
         biomeId: state.biomeId,
         ascensionLevel: state.ascensionLevel,
         waveNumber: combat.waveNumber,
+        isMidBossWave: combat.isMidBossWave,
         isBossWave: combat.isBossWave,
-        bossName: boss?.name ?? 'Road Boss',
-        bossHp: boss?.hp ?? 0,
-        bossMaxHp: boss?.maxHp ?? 1,
-        bossEnraged: Boolean(boss?.isEnraged),
+        bossName: featuredBoss?.name ?? (combat.isMidBossWave ? 'Mid-Boss Champion' : 'Road Boss'),
+        bossHp: featuredBoss?.hp ?? 0,
+        bossMaxHp: featuredBoss?.maxHp ?? 1,
+        bossEnraged: Boolean(featuredBoss?.isEnraged),
         // ~10Hz display tenths for countdown label, ~15Hz quantized progress bar
         remainingTenthSec: Math.round(remaining * 10) / 10,
         waveProgressBucket: Math.round(rawPct * 3) / 3,
@@ -116,12 +120,13 @@ export function CombatViewport() {
     return () => window.clearTimeout(timer);
   }, [onboardingCue]);
 
-  // Drive pure combat ticks + DPI-responsive Canvas rendering via rAF + ResizeObserver
+  // Single-mount imperative rAF loop (`[]` deps — zero reactive teardown/restart churn)
   useEffect(() => {
     if (!rendererRef.current) {
       rendererRef.current = new CombatCanvasRenderer();
     }
     const renderer = rendererRef.current;
+    recordRafMount();
 
     const unsubscribe = subscribeCombatEvents((events) => {
       renderer.ingestEvents(events);
@@ -131,10 +136,11 @@ export function CombatViewport() {
     const canvasEl = canvasRef.current;
     if (canvasEl && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
+        if (document.hidden) return;
         const latest = useGameStore.getState();
         renderer.render(
           canvasEl,
-          latest.combat,
+          getLiveCombatState(latest.combat),
           latest.isCombatPaused,
           BIOMES_BY_ID[latest.biomeId]?.palette,
           {
@@ -151,40 +157,50 @@ export function CombatViewport() {
     let lastTimeMs = performance.now();
 
     const frame = (nowMs: number) => {
-      const dt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.1);
+      // Skip all simulation & canvas drawing while tab is hidden; clamp dt <= 0.05s on resume
+      if (document.hidden) {
+        lastTimeMs = nowMs;
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
+      const dt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.05);
       lastTimeMs = nowMs;
 
       const storeState = useGameStore.getState();
-      const isLivePhase =
-        storeState.combat.status === 'fighting' || storeState.combat.status === 'wave_outro';
-      if (!storeState.isCombatPaused && isLivePhase) {
-        if (!renderer.isInHitstop()) {
-          storeState.stepCombat(dt);
+      if (storeState.screen === 'playing') {
+        const liveBefore = getLiveCombatState(storeState.combat);
+        const isLivePhase =
+          liveBefore.status === 'fighting' || liveBefore.status === 'wave_outro';
+        if (!storeState.isCombatPaused && isLivePhase) {
+          if (!renderer.isInHitstop()) {
+            storeState.stepCombat(dt);
+          }
+          const liveAfter = getLiveCombatState(useGameStore.getState().combat);
+          renderer.updateVfx(
+            dt,
+            liveAfter.status === 'fighting' &&
+              (liveAfter.enemy?.phase === 'approaching' || !liveAfter.enemy),
+          );
+        } else {
+          renderer.updateVfx(dt, false);
         }
-        const afterStep = useGameStore.getState();
-        renderer.updateVfx(
-          dt,
-          afterStep.combat.status === 'fighting' &&
-            (afterStep.combat.enemy?.phase === 'approaching' || !afterStep.combat.enemy),
-        );
-      } else {
-        renderer.updateVfx(dt, false);
-      }
 
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const latest = useGameStore.getState();
-        renderer.render(
-          canvas,
-          latest.combat,
-          latest.isCombatPaused,
-          BIOMES_BY_ID[latest.biomeId]?.palette,
-          {
-            biomeId: latest.biomeId,
-            reducedMotion: latest.settings.reducedMotion,
-            highContrastTelegraphs: latest.settings.highContrastTelegraphs,
-          },
-        );
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const latest = useGameStore.getState();
+          renderer.render(
+            canvas,
+            getLiveCombatState(latest.combat),
+            latest.isCombatPaused,
+            BIOMES_BY_ID[latest.biomeId]?.palette,
+            {
+              biomeId: latest.biomeId,
+              reducedMotion: latest.settings.reducedMotion,
+              highContrastTelegraphs: latest.settings.highContrastTelegraphs,
+            },
+          );
+        }
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -194,6 +210,7 @@ export function CombatViewport() {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      recordRafUnmount();
       resizeObserver?.disconnect();
       unsubscribe();
     };
@@ -289,11 +306,11 @@ export function CombatViewport() {
         return;
       }
 
-      // Attack (Hold-to-Attack parity)
+      // Attack (strictly discrete tap — ignores key repeat; holding does not auto-swing)
       if (isAttackKey(event, kb)) {
         event.preventDefault();
         if (!event.repeat) {
-          state.setAttackHeld(true);
+          state.combatAttack();
         }
         return;
       }
@@ -328,10 +345,6 @@ export function CombatViewport() {
     const handleKeyUp = (event: KeyboardEvent) => {
       const state = useGameStore.getState();
       const kb = state.settings.keybinds;
-      if (isAttackKey(event, kb)) {
-        state.setAttackHeld(false);
-        return;
-      }
       if (isDefendKey(event, kb)) {
         state.releaseDefend();
       }
@@ -380,13 +393,13 @@ export function CombatViewport() {
   }, [hpPct, playerGhostPct, reducedMotion]);
 
   useEffect(() => {
-    if (reducedMotion || !isBossWave || bossHpPct >= bossGhostPct) {
+    if (reducedMotion || (!isBossWave && !isMidBossWave) || bossHpPct >= bossGhostPct) {
       setBossGhostPct(bossHpPct);
       return;
     }
     const timer = window.setTimeout(() => setBossGhostPct(bossHpPct), 150);
     return () => window.clearTimeout(timer);
-  }, [bossHpPct, bossGhostPct, isBossWave, reducedMotion]);
+  }, [bossHpPct, bossGhostPct, isBossWave, isMidBossWave, reducedMotion]);
 
   const showResultOverlay =
     !isBagOpen &&
@@ -408,10 +421,20 @@ export function CombatViewport() {
         {/* Top Live Combat HUD Overlay */}
         <div className="combat-top-overlay">
           <div className="combat-top-inner">
-            {isBossWave ? (
-              <div className="boss-bar-row" role="status" aria-label="Boss fight status">
-                <span className="boss-fight-badge">
-                  BOSS FIGHT{bossEnraged ? ' • ENRAGED' : ''}
+            {isBossWave || isMidBossWave ? (
+              <div
+                className="boss-bar-row"
+                role="status"
+                aria-label={isMidBossWave ? 'Mid-Boss Champion status' : 'Boss fight status'}
+              >
+                <span
+                  className={`boss-fight-badge ${
+                    isMidBossWave ? 'boss-fight-badge--champion' : ''
+                  }`}
+                >
+                  {isMidBossWave
+                    ? `★ CHAMPION • W${waveNumber}/${biome.wavesPerRun}`
+                    : `BOSS FIGHT${bossEnraged ? ' • ENRAGED' : ''}`}
                 </span>
                 <div className="boss-hp-track">
                   <div
@@ -449,7 +472,7 @@ export function CombatViewport() {
             ) : (
               <div className="wave-bar-row">
                 <span className="wave-badge">
-                  {waveNumber >= 6
+                  {waveNumber >= ENDLESS_START_WAVE
                     ? `ENDLESS • W${waveNumber}`
                     : `${biome.name.toUpperCase()} • W${waveNumber}/${biome.wavesPerRun}`}
                   {ascensionLevel > 0 ? ` • A${ascensionLevel}` : ''}

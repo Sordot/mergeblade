@@ -68,7 +68,7 @@ describe('Seeded Daily Road Engine (daily.ts)', () => {
     const cfg = getDailyChallengeConfig('2026-12-25');
     const winText = formatDailyShareText(
       {
-        wavesCleared: 5,
+        wavesCleared: 10,
         enemiesDefeated: 42,
         perfectParries: 14,
         perfectDodges: 11,
@@ -84,10 +84,10 @@ describe('Seeded Daily Road Engine (daily.ts)', () => {
     );
 
     expect(winText).toContain('Mergeblade Daily 2026-12-25');
-    expect(winText).toContain('Wave 5/5 🏆');
+    expect(winText).toContain('Wave 10/10 🏆');
     expect(winText).toContain('14 Parries');
     expect(winText).toContain('11 Dodges');
-    expect(winText).toContain('🟩🟩🟩🟩👑');
+    expect(winText).toContain('🟩🟩🟩🟩⭐🟩🟩🟩🟩👑');
     expect(winText).toContain('🟨🟪🟦');
   });
 });

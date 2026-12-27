@@ -11,7 +11,7 @@ import {
   getRendererPerfSnapshot,
   type RendererPerfSnapshot,
 } from '../renderer/combat/perfStats';
-import { useGameStore } from '../store/gameStore';
+import { getStoreCommitsPerSec, useGameStore } from '../store/gameStore';
 
 const DEV_WEAPON_OPTIONS = [
   { id: 'rogue_dagger', archetype: 'dagger', label: 'Dagger' },
@@ -88,10 +88,10 @@ interface PerfHudSnapshot extends RendererPerfSnapshot {
   maxAudioVoices: number;
 }
 
-function readPerfHudSnapshot(storeCommitsPerSec: number): PerfHudSnapshot {
+function readPerfHudSnapshot(): PerfHudSnapshot {
   return {
     ...getRendererPerfSnapshot(),
-    storeCommitsPerSec,
+    storeCommitsPerSec: getStoreCommitsPerSec(),
     audioVoices: sfx.getActiveVoiceCount(),
     maxAudioVoices: sfx.getMaxConcurrentVoices(),
   };
@@ -101,27 +101,18 @@ export function SandboxToolbar() {
   const [collapsed, setCollapsed] = useState(false);
   const [tunerOpen, setTunerOpen] = useState(false);
   const [perfHudOpen, setPerfHudOpen] = useState(false);
-  const [perfSnap, setPerfSnap] = useState<PerfHudSnapshot>(() => readPerfHudSnapshot(0));
+  const [perfSnap, setPerfSnap] = useState<PerfHudSnapshot>(() => readPerfHudSnapshot());
   const [feelConfig, setFeelConfig] = useState<FeelRuntimeConfig>(() => ({ ...getFeelConfig() }));
 
   // Zero-overhead read-only telemetry polled at 2Hz strictly while Perf HUD is open
   useEffect(() => {
     if (!perfHudOpen) return;
-    let commitsInWindow = 0;
-    const unsubStore = useGameStore.subscribe(() => {
-      commitsInWindow += 1;
-    });
-
-    setPerfSnap(readPerfHudSnapshot(0));
+    setPerfSnap(readPerfHudSnapshot());
     const id = window.setInterval(() => {
-      // 500ms interval -> multiply by 2 for commits/sec
-      const rate = commitsInWindow * 2;
-      commitsInWindow = 0;
-      setPerfSnap(readPerfHudSnapshot(rate));
+      setPerfSnap(readPerfHudSnapshot());
     }, 500);
 
     return () => {
-      unsubStore();
       window.clearInterval(id);
     };
   }, [perfHudOpen]);
@@ -222,6 +213,9 @@ export function SandboxToolbar() {
             Store: <strong>{perfSnap.storeCommitsPerSec}</strong>/s
           </span>
           <span className="sandbox-btn" style={{ cursor: 'default' }}>
+            rAF Mounts: <strong>{perfSnap.rafMountCount}</strong>
+          </span>
+          <span className="sandbox-btn" style={{ cursor: 'default' }}>
             Hitstop(1s): <strong>{perfSnap.hitstopMsLastSec}</strong>ms
           </span>
           <span className="sandbox-btn" style={{ cursor: 'default' }}>
@@ -268,7 +262,14 @@ export function SandboxToolbar() {
               className="sandbox-btn sandbox-btn--combat"
               onClick={() => restartWave(5)}
             >
-              Boss W5
+              Mid W5
+            </button>
+            <button
+              type="button"
+              className="sandbox-btn sandbox-btn--combat"
+              onClick={() => restartWave(10)}
+            >
+              Boss W10
             </button>
             <button
               type="button"

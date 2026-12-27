@@ -93,8 +93,8 @@ describe('Shapes & Rotation', () => {
     const merged = mergeItems(grid, 'gs_1', 'gs_2', { newInstanceId: 'gs_unc' });
     expect(merged.mergedItem.rarity).toBe('uncommon');
     expect(merged.mergedItem.shape).toEqual(SHAPES['1x3']);
-    expect(merged.mergedItem.attackCooldownSec).toBe(0.62);
-    expect(merged.mergedItem.staggerSec).toBe(0.22);
+    expect(merged.mergedItem.attackCooldownSec).toBe(0.92);
+    expect(merged.mergedItem.staggerSec).toBe(0.25);
   });
 
   it('normalizes 90°, 180°, 270°, and 360° clockwise rotations back to (0, 0) origin', () => {

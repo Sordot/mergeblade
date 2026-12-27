@@ -56,15 +56,24 @@ export interface DragSession {
   rotation: Rotation;
   grabOffsetRow: number;
   grabOffsetCol: number;
+  spinNonce: number;
+  isDragging: boolean;
+  cellSizePx: number;
+}
+
+interface DragMotionState {
   startX: number;
   startY: number;
   currentX: number;
   currentY: number;
   lastMoveTimeMs: number;
   tiltDeg: number;
-  spinNonce: number;
-  isDragging: boolean;
-  cellSizePx: number;
+  rafId: number | null;
+}
+
+interface HoverCell {
+  row: number;
+  col: number;
 }
 
 export type GridDropPreview =
@@ -143,28 +152,14 @@ export function getRarityPips(rarity: ItemInstance['rarity']): string {
 function computeGridDropPreview(
   grid: GridState,
   session: DragSession | null,
-  gridEl: HTMLDivElement | null,
+  hoverCell: HoverCell | null,
 ): GridDropPreview | null {
-  if (!session || !session.isDragging || !gridEl) {
+  if (!session || !session.isDragging || !hoverCell) {
     return null;
   }
 
-  const rect = gridEl.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) {
-    return null;
-  }
-
-  const relX = session.currentX - rect.left;
-  const relY = session.currentY - rect.top;
-
-  if (relX < 0 || relX >= rect.width || relY < 0 || relY >= rect.height) {
-    return null;
-  }
-
-  const cellW = rect.width / grid.size;
-  const cellH = rect.height / grid.size;
-  const hoverRow = Math.min(grid.size - 1, Math.max(0, Math.floor(relY / cellH)));
-  const hoverCol = Math.min(grid.size - 1, Math.max(0, Math.floor(relX / cellW)));
+  const hoverRow = hoverCell.row;
+  const hoverCol = hoverCell.col;
 
   // Merge Priority Rule: check hovered grid item before placement collision
   const hoveredItem = getItemAtCell(grid, hoverRow, hoverCol);
@@ -310,6 +305,11 @@ export function BackpackDrawer() {
   }, []);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const cachedGridRectRef = useRef<DOMRect | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
   const tooltipRef = useRef<HTMLElement | null>(null);
   const [tooltipSize, setTooltipSize] = useState<{ width: number; height: number }>({
     width: 248,
@@ -317,6 +317,150 @@ export function BackpackDrawer() {
   });
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const [hoverCell, setHoverCell] = useState<HoverCell | null>(null);
+  const hoverCellRef = useRef<HoverCell | null>(null);
+  const dragMotionRef = useRef<DragMotionState>({
+    startX: 0,
+    startY: 0,
+    currentX: 0,
+    currentY: 0,
+    lastMoveTimeMs: 0,
+    tiltDeg: 0,
+    rafId: null,
+  });
+
+  const handleHoverItem = useCallback((info: HoveredItemInfo | null) => {
+    setHoveredItem((prev) => {
+      if (prev === null && info === null) return prev;
+      if (
+        prev !== null &&
+        info !== null &&
+        prev.source === info.source &&
+        prev.item.instanceId === info.item.instanceId
+      ) {
+        return prev;
+      }
+      return info;
+    });
+  }, []);
+
+  const updateHoverCell = useCallback((next: HoverCell | null) => {
+    const prev = hoverCellRef.current;
+    if (
+      (prev === null && next === null) ||
+      (prev !== null && next !== null && prev.row === next.row && prev.col === next.col)
+    ) {
+      return;
+    }
+    hoverCellRef.current = next;
+    setHoverCell(next);
+  }, []);
+
+  const cancelGhostRaf = useCallback(() => {
+    const rafId = dragMotionRef.current.rafId;
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      dragMotionRef.current.rafId = null;
+    }
+  }, []);
+
+  const applyGhostTransform = useCallback(
+    (el: HTMLDivElement, motion: DragMotionState, isReducedMotion: boolean) => {
+      el.style.transform = isReducedMotion
+        ? `translate3d(${motion.currentX}px, ${motion.currentY}px, 0)`
+        : `translate3d(${motion.currentX}px, ${motion.currentY}px, 0) scale(1.04) rotate(${motion.tiltDeg}deg)`;
+    },
+    [],
+  );
+
+  const scheduleGhostRaf = useCallback(() => {
+    const motion = dragMotionRef.current;
+    if (motion.rafId !== null) return;
+
+    motion.rafId = window.requestAnimationFrame(() => {
+      motion.rafId = null;
+      const active = dragRef.current;
+      if (!active || !active.isDragging) return;
+
+      const isReduced = reducedMotionRef.current;
+      if (!isReduced && Math.abs(motion.tiltDeg) >= 0.05) {
+        const idleMs = performance.now() - motion.lastMoveTimeMs;
+        if (idleMs >= 24) {
+          motion.tiltDeg =
+            Math.abs(motion.tiltDeg) < 0.14
+              ? 0
+              : Math.round(motion.tiltDeg * 0.72 * 100) / 100;
+        }
+      } else if (isReduced) {
+        motion.tiltDeg = 0;
+      }
+
+      if (ghostElRef.current) {
+        applyGhostTransform(ghostElRef.current, motion, isReduced);
+      }
+
+      if (!isReduced && Math.abs(motion.tiltDeg) >= 0.05) {
+        scheduleGhostRaf();
+      }
+    });
+  }, [applyGhostTransform]);
+
+  const getCachedGridRect = useCallback((): DOMRect | null => {
+    if (!cachedGridRectRef.current && gridRef.current) {
+      cachedGridRectRef.current = gridRef.current.getBoundingClientRect();
+    }
+    return cachedGridRectRef.current;
+  }, []);
+
+  const resolveHoverCell = useCallback(
+    (clientX: number, clientY: number, gridSize: number): HoverCell | null => {
+      const rect = getCachedGridRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      if (relX < 0 || relX >= rect.width || relY < 0 || relY >= rect.height) {
+        return null;
+      }
+
+      const cellW = rect.width / gridSize;
+      const cellH = rect.height / gridSize;
+      return {
+        row: Math.min(gridSize - 1, Math.max(0, Math.floor(relY / cellH))),
+        col: Math.min(gridSize - 1, Math.max(0, Math.floor(relX / cellW))),
+      };
+    },
+    [getCachedGridRect],
+  );
+
+  // Cancel any in-flight drag rAF cleanly on unmount
+  useEffect(() => {
+    return () => {
+      cancelGhostRaf();
+    };
+  }, [cancelGhostRaf]);
+
+  // Invalidate cached 7x7 grid DOMRect on resize/scroll only while a drag is active
+  const hasDragSession = dragSession !== null;
+  useEffect(() => {
+    if (!hasDragSession) return;
+    const invalidate = () => {
+      cachedGridRectRef.current = null;
+    };
+    window.addEventListener('resize', invalidate, { passive: true });
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('resize', invalidate);
+      window.removeEventListener('scroll', invalidate, true);
+    };
+  }, [hasDragSession]);
+
+  // Apply initial direct-DOM transform synchronously before first paint when ghost mounts
+  useLayoutEffect(() => {
+    if (dragSession?.isDragging && ghostElRef.current) {
+      applyGhostTransform(ghostElRef.current, dragMotionRef.current, reducedMotion);
+    }
+  }, [dragSession?.isDragging, reducedMotion, applyGhostTransform]);
 
   // Clear hover tooltip whenever bag closes or drag begins
   useEffect(() => {
@@ -377,26 +521,9 @@ export function BackpackDrawer() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isBagOpen, rotateSelectedItem, updateDragSession]);
 
-  // Smoothly damp velocity-driven drag tilt back to 0deg when cursor holds steady
-  useEffect(() => {
-    if (!dragSession?.isDragging || reducedMotion) return;
-    if (Math.abs(dragSession.tiltDeg) < 0.05) return;
-
-    const timer = window.setTimeout(() => {
-      updateDragSession((prev) => {
-        if (!prev || !prev.isDragging) return prev;
-        const idleMs = performance.now() - prev.lastMoveTimeMs;
-        if (idleMs < 24) return prev;
-        const decayed = Math.abs(prev.tiltDeg) < 0.14 ? 0 : prev.tiltDeg * 0.68;
-        return { ...prev, tiltDeg: decayed };
-      });
-    }, 32);
-
-    return () => window.clearTimeout(timer);
-  }, [dragSession?.isDragging, dragSession?.tiltDeg, dragSession?.lastMoveTimeMs, reducedMotion, updateDragSession]);
-
-  const measureCellSize = useCallback(() => {
-    const rect = gridRef.current?.getBoundingClientRect();
+  const captureGridRectAndCellSize = useCallback(() => {
+    const rect = gridRef.current?.getBoundingClientRect() ?? null;
+    cachedGridRectRef.current = rect;
     if (!rect || rect.width <= 0) return 42;
     return rect.width / grid.size;
   }, [grid.size]);
@@ -408,6 +535,17 @@ export function BackpackDrawer() {
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
 
+      cancelGhostRaf();
+      const cellSizePx = captureGridRectAndCellSize();
+      const motion = dragMotionRef.current;
+      motion.startX = event.clientX;
+      motion.startY = event.clientY;
+      motion.currentX = event.clientX;
+      motion.currentY = event.clientY;
+      motion.lastMoveTimeMs = performance.now();
+      motion.tiltDeg = 0;
+
+      updateHoverCell(null);
       updateDragSession({
         pointerId: event.pointerId,
         source: 'grid',
@@ -415,18 +553,12 @@ export function BackpackDrawer() {
         rotation: item.rotation,
         grabOffsetRow: clickedRow - item.row,
         grabOffsetCol: clickedCol - item.col,
-        startX: event.clientX,
-        startY: event.clientY,
-        currentX: event.clientX,
-        currentY: event.clientY,
-        lastMoveTimeMs: performance.now(),
-        tiltDeg: 0,
         spinNonce: 0,
         isDragging: false,
-        cellSizePx: measureCellSize(),
+        cellSizePx,
       });
     },
-    [measureCellSize, updateDragSession],
+    [cancelGhostRaf, captureGridRectAndCellSize, updateHoverCell, updateDragSession],
   );
 
   const startTrayDrag = useCallback(
@@ -436,9 +568,20 @@ export function BackpackDrawer() {
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
 
+      cancelGhostRaf();
+      const cellSizePx = captureGridRectAndCellSize();
+      const motion = dragMotionRef.current;
+      motion.startX = event.clientX;
+      motion.startY = event.clientY;
+      motion.currentX = event.clientX;
+      motion.currentY = event.clientY;
+      motion.lastMoveTimeMs = performance.now();
+      motion.tiltDeg = 0;
+
       const oriented = rotateShapeByDegrees(item.shape, rotation);
       const { rows, cols } = getShapeDimensions(oriented);
 
+      updateHoverCell(null);
       updateDragSession({
         pointerId: event.pointerId,
         source: 'tray',
@@ -446,18 +589,12 @@ export function BackpackDrawer() {
         rotation,
         grabOffsetRow: Math.floor((rows - 1) / 2),
         grabOffsetCol: Math.floor((cols - 1) / 2),
-        startX: event.clientX,
-        startY: event.clientY,
-        currentX: event.clientX,
-        currentY: event.clientY,
-        lastMoveTimeMs: performance.now(),
-        tiltDeg: 0,
         spinNonce: 0,
         isDragging: false,
-        cellSizePx: measureCellSize(),
+        cellSizePx,
       });
     },
-    [measureCellSize, updateDragSession],
+    [cancelGhostRaf, captureGridRectAndCellSize, updateHoverCell, updateDragSession],
   );
 
   const handlePointerMove = useCallback(
@@ -465,35 +602,44 @@ export function BackpackDrawer() {
       const active = dragRef.current;
       if (!active || active.pointerId !== event.pointerId) return;
 
+      const motion = dragMotionRef.current;
       const nowMs = performance.now();
-      const dtMs = Math.max(8, nowMs - active.lastMoveTimeMs);
-      const vx = (event.clientX - active.currentX) / dtMs;
-      const targetTilt = reducedMotion
+      const dtMs = Math.max(8, nowMs - motion.lastMoveTimeMs);
+      const vx = (event.clientX - motion.currentX) / dtMs;
+      const isReduced = reducedMotionRef.current;
+      const targetTilt = isReduced ? 0 : Math.max(-4.5, Math.min(4.5, vx * 2.35));
+      const smoothedTilt = isReduced
         ? 0
-        : Math.max(-4.5, Math.min(4.5, vx * 2.35));
-      const smoothedTilt = reducedMotion
-        ? 0
-        : Math.round((active.tiltDeg * 0.52 + targetTilt * 0.48) * 100) / 100;
+        : Math.round((motion.tiltDeg * 0.52 + targetTilt * 0.48) * 100) / 100;
 
-      const dist = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
-      const isDragging = active.isDragging || dist >= DRAG_THRESHOLD_PX;
+      motion.currentX = event.clientX;
+      motion.currentY = event.clientY;
+      motion.lastMoveTimeMs = nowMs;
 
-      updateDragSession({
-        ...active,
-        currentX: event.clientX,
-        currentY: event.clientY,
-        lastMoveTimeMs: nowMs,
-        tiltDeg: isDragging ? smoothedTilt : 0,
-        isDragging,
-      });
+      if (!active.isDragging) {
+        const dist = Math.hypot(event.clientX - motion.startX, event.clientY - motion.startY);
+        if (dist < DRAG_THRESHOLD_PX) return;
+
+        motion.tiltDeg = smoothedTilt;
+        updateDragSession((prev) => (prev ? { ...prev, isDragging: true } : null));
+        updateHoverCell(resolveHoverCell(event.clientX, event.clientY, grid.size));
+        scheduleGhostRaf();
+        return;
+      }
+
+      motion.tiltDeg = smoothedTilt;
+      updateHoverCell(resolveHoverCell(event.clientX, event.clientY, grid.size));
+      scheduleGhostRaf();
     },
-    [reducedMotion, updateDragSession],
+    [grid.size, resolveHoverCell, scheduleGhostRaf, updateDragSession, updateHoverCell],
   );
 
   const handlePointerUp = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       const active = dragRef.current;
       if (!active || active.pointerId !== event.pointerId) return;
+
+      cancelGhostRaf();
 
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -502,60 +648,61 @@ export function BackpackDrawer() {
       if (!active.isDragging) {
         // Movement under 6px counts as a tap -> select item to open in ItemInspector
         selectItem({ source: active.source, instanceId: active.item.instanceId });
+        cachedGridRectRef.current = null;
+        updateHoverCell(null);
         updateDragSession(null);
         return;
       }
 
-      const finalSession: DragSession = {
-        ...active,
-        currentX: event.clientX,
-        currentY: event.clientY,
-      };
-      const preview = computeGridDropPreview(grid, finalSession, gridRef.current);
+      const finalCell = resolveHoverCell(event.clientX, event.clientY, grid.size);
+      const dropPreview = computeGridDropPreview(grid, active, finalCell);
 
-      if (preview) {
+      if (dropPreview) {
         let dropOk = false;
-        if (preview.kind === 'merge') {
+        if (dropPreview.kind === 'merge') {
           dropOk =
-            finalSession.source === 'grid'
-              ? mergeGridItems(finalSession.item.instanceId, preview.targetId)
-              : mergeFromTray(finalSession.item.instanceId, preview.targetId);
+            active.source === 'grid'
+              ? mergeGridItems(active.item.instanceId, dropPreview.targetId)
+              : mergeFromTray(active.item.instanceId, dropPreview.targetId);
           if (dropOk && !meta.hasSeenTutorial) {
             markTutorialSeen();
           }
-        } else if (preview.kind === 'swap' && finalSession.source === 'grid') {
+        } else if (dropPreview.kind === 'swap' && active.source === 'grid') {
           dropOk = swapGridItem(
-            finalSession.item.instanceId,
-            preview.row,
-            preview.col,
-            finalSession.rotation,
+            active.item.instanceId,
+            dropPreview.row,
+            dropPreview.col,
+            active.rotation,
           );
-        } else if (preview.kind === 'valid') {
-          if (finalSession.source === 'grid') {
+        } else if (dropPreview.kind === 'valid') {
+          if (active.source === 'grid') {
             dropOk = moveGridItem(
-              finalSession.item.instanceId,
-              preview.row,
-              preview.col,
-              finalSession.rotation,
+              active.item.instanceId,
+              dropPreview.row,
+              dropPreview.col,
+              active.rotation,
             );
           } else {
             dropOk = placeFromTray(
-              finalSession.item.instanceId,
-              preview.row,
-              preview.col,
-              finalSession.rotation,
+              active.item.instanceId,
+              dropPreview.row,
+              dropPreview.col,
+              active.rotation,
             );
           }
         }
 
-        if (preview.kind === 'invalid' || !dropOk) {
-          triggerInvalidShake(finalSession.source, finalSession.item.instanceId);
+        if (dropPreview.kind === 'invalid' || !dropOk) {
+          triggerInvalidShake(active.source, active.item.instanceId);
         }
       }
 
+      cachedGridRectRef.current = null;
+      updateHoverCell(null);
       updateDragSession(null);
     },
     [
+      cancelGhostRaf,
       grid,
       markTutorialSeen,
       mergeFromTray,
@@ -563,10 +710,12 @@ export function BackpackDrawer() {
       meta.hasSeenTutorial,
       moveGridItem,
       placeFromTray,
+      resolveHoverCell,
       selectItem,
       swapGridItem,
       triggerInvalidShake,
       updateDragSession,
+      updateHoverCell,
     ],
   );
 
@@ -574,17 +723,20 @@ export function BackpackDrawer() {
     (event: ReactPointerEvent<HTMLElement>) => {
       const active = dragRef.current;
       if (!active || active.pointerId !== event.pointerId) return;
+      cancelGhostRaf();
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
+      cachedGridRectRef.current = null;
+      updateHoverCell(null);
       updateDragSession(null);
     },
-    [updateDragSession],
+    [cancelGhostRaf, updateDragSession, updateHoverCell],
   );
 
   const preview = useMemo(
-    () => computeGridDropPreview(grid, dragSession, gridRef.current),
-    [grid, dragSession],
+    () => computeGridDropPreview(grid, dragSession, hoverCell),
+    [grid, dragSession, hoverCell],
   );
 
   const loadoutDelta: LoadoutStatDelta | null = useMemo(() => {
@@ -613,8 +765,8 @@ export function BackpackDrawer() {
         targetId: preview.targetId,
       };
     }
-    return action ? previewLoadoutDelta(grid, action, selectedClassId) : null;
-  }, [grid, preview, dragSession, selectedClassId]);
+    return action ? previewLoadoutDelta(grid, action, selectedClassId, loadout) : null;
+  }, [grid, preview, dragSession, selectedClassId, loadout]);
 
   const renderStatPill = (
     label: string,
@@ -721,18 +873,23 @@ export function BackpackDrawer() {
     };
   }, [hoveredItem, dragSession?.isDragging, isBagOpen, grid, loadout, tooltipSize]);
 
+  const hoveredIdentity = hoveredItem
+    ? `${hoveredItem.source}:${hoveredItem.item.instanceId}:${hoveredItem.item.rarity}:${hoveredItem.item.bonusAffixes.length}`
+    : null;
+
   useLayoutEffect(() => {
-    if (!hoveredItem || !tooltipRef.current) return;
+    if (!hoveredIdentity || !tooltipRef.current) return;
     const rect = tooltipRef.current.getBoundingClientRect();
-    if (
-      rect.width > 0 &&
-      rect.height > 0 &&
-      (Math.abs(rect.width - tooltipSize.width) > 1 ||
-        Math.abs(rect.height - tooltipSize.height) > 1)
-    ) {
-      setTooltipSize({ width: Math.ceil(rect.width), height: Math.ceil(rect.height) });
+    if (rect.width > 0 && rect.height > 0) {
+      const nextW = Math.ceil(rect.width);
+      const nextH = Math.ceil(rect.height);
+      setTooltipSize((prev) =>
+        Math.abs(nextW - prev.width) > 1 || Math.abs(nextH - prev.height) > 1
+          ? { width: nextW, height: nextH }
+          : prev,
+      );
     }
-  }, [hoveredItem, tooltipSize.width, tooltipSize.height]);
+  }, [hoveredIdentity]);
 
   return (
     <>
@@ -954,7 +1111,7 @@ export function BackpackDrawer() {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
-                onHoverItem={setHoveredItem}
+                onHoverItem={handleHoverItem}
               />
             </section>
           ) : (
@@ -997,7 +1154,7 @@ export function BackpackDrawer() {
                 dragSession={dragSession}
                 preview={preview}
                 hoveredItem={hoveredItem}
-                onHoverItem={setHoveredItem}
+                onHoverItem={handleHoverItem}
                 onStartGridDrag={startGridDrag}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -1011,7 +1168,7 @@ export function BackpackDrawer() {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
-                onHoverItem={setHoveredItem}
+                onHoverItem={handleHoverItem}
               />
 
               <ItemInspector />
@@ -1110,14 +1267,8 @@ export function BackpackDrawer() {
 
       {dragSession && dragSession.isDragging && floatingGhostCells && (
         <div
+          ref={ghostElRef}
           className="floating-drag-ghost"
-          style={{
-            left: `${dragSession.currentX}px`,
-            top: `${dragSession.currentY}px`,
-            transform: reducedMotion
-              ? 'none'
-              : `scale(1.04) rotate(${dragSession.tiltDeg}deg)`,
-          }}
           aria-hidden="true"
         >
           <div

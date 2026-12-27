@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
@@ -53,7 +53,7 @@ interface BackpackGridProps {
   onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void;
 }
 
-export function BackpackGrid({
+export const BackpackGrid = memo(function BackpackGrid({
   gridRef,
   dragSession,
   preview,
@@ -337,6 +337,41 @@ export function BackpackGrid({
     return { activeBeams: active, previewBeams: prospective };
   }, [activeSynergies, draggingGridId, itemCentroids, preview, dragSession, focusedItem, grid.items]);
 
+  // Precompute 49-cell occupancy & seamless polyomino join flags once per grid mutation
+  const gridCellModels = useMemo(() => {
+    const models: {
+      row: number;
+      col: number;
+      cellKey: string;
+      occupantId: string | null;
+      placedItem: PlacedItem | undefined;
+      joinTop: boolean;
+      joinBottom: boolean;
+      joinLeft: boolean;
+      joinRight: boolean;
+    }[] = [];
+    for (let row = 0; row < grid.size; row++) {
+      const rowCells = grid.cells[row];
+      for (let col = 0; col < grid.size; col++) {
+        const occupantId = rowCells[col];
+        const placedItem = occupantId ? grid.items[occupantId] : undefined;
+        models.push({
+          row,
+          col,
+          cellKey: `${row},${col}`,
+          occupantId,
+          placedItem,
+          joinTop: occupantId !== null && row > 0 && grid.cells[row - 1][col] === occupantId,
+          joinBottom:
+            occupantId !== null && row < grid.size - 1 && grid.cells[row + 1][col] === occupantId,
+          joinLeft: occupantId !== null && col > 0 && rowCells[col - 1] === occupantId,
+          joinRight: occupantId !== null && col < grid.size - 1 && rowCells[col + 1] === occupantId,
+        });
+      }
+    }
+    return models;
+  }, [grid]);
+
   return (
     <div className="grid-section">
       <div className="backpack-grid-frame">
@@ -346,178 +381,184 @@ export function BackpackGrid({
           role="grid"
           aria-label="7 by 7 backpack grid"
         >
-          {grid.cells.map((rowCells, row) =>
-            rowCells.map((occupantId, col) => {
-              const cellKey = `${row},${col}`;
-              const placedItem = occupantId ? grid.items[occupantId] : undefined;
-              const isSelected =
-                selectedItem?.source === 'grid' &&
-                occupantId !== null &&
-                selectedItem.instanceId === occupantId;
-              const synergyCount = occupantId !== null ? (synergyCountById.get(occupantId) ?? 0) : 0;
-              const isSynergyActive = synergyCount > 0;
-              const isSynergyPartner = occupantId !== null && focusedPartnerIds.has(occupantId);
-              const isMergeTwin = occupantId !== null && mergeTwinIds.has(occupantId);
-              const isCompatibleHint =
-                !dragSession?.isDragging &&
-                !isMergeTwin &&
-                occupantId !== null &&
-                compatibleHintIds.has(occupantId);
-              const isPreviewSynergyPartner =
-                occupantId !== null && previewPartnerIds.has(occupantId);
-              const isSwapTarget = occupantId !== null && swapDisplacedId === occupantId;
-              const isDragSource = occupantId !== null && draggingGridId === occupantId;
-              const isSettling =
-                !reducedMotion && occupantId !== null && settlingIds.has(occupantId);
-              const isSpinning90 =
-                !reducedMotion && occupantId !== null && spinningGridId === occupantId;
-              const isInvalidShaking =
-                !reducedMotion && occupantId !== null && shakingGridId === occupantId;
-              const isMergePopping =
-                !reducedMotion &&
-                occupantId !== null &&
-                activeMergeFx?.itemInstanceId === occupantId;
-              const isAnchor = placedItem ? anchorCellByItem[placedItem.instanceId] === cellKey : false;
+          {gridCellModels.map((cell) => {
+            const {
+              row,
+              col,
+              cellKey,
+              occupantId,
+              placedItem,
+              joinTop,
+              joinBottom,
+              joinLeft,
+              joinRight,
+            } = cell;
+            const isSelected =
+              selectedItem?.source === 'grid' &&
+              occupantId !== null &&
+              selectedItem.instanceId === occupantId;
+            const synergyCount = occupantId !== null ? (synergyCountById.get(occupantId) ?? 0) : 0;
+            const isSynergyActive = synergyCount > 0;
+            const isSynergyPartner = occupantId !== null && focusedPartnerIds.has(occupantId);
+            const isMergeTwin = occupantId !== null && mergeTwinIds.has(occupantId);
+            const isCompatibleHint =
+              !dragSession?.isDragging &&
+              !isMergeTwin &&
+              occupantId !== null &&
+              compatibleHintIds.has(occupantId);
+            const isPreviewSynergyPartner =
+              occupantId !== null && previewPartnerIds.has(occupantId);
+            const isSwapTarget = occupantId !== null && swapDisplacedId === occupantId;
+            const isDragSource = occupantId !== null && draggingGridId === occupantId;
+            const isSettling =
+              !reducedMotion && occupantId !== null && settlingIds.has(occupantId);
+            const isSpinning90 =
+              !reducedMotion && occupantId !== null && spinningGridId === occupantId;
+            const isInvalidShaking =
+              !reducedMotion && occupantId !== null && shakingGridId === occupantId;
+            const isMergePopping =
+              !reducedMotion &&
+              occupantId !== null &&
+              activeMergeFx?.itemInstanceId === occupantId;
+            const isAnchor = placedItem ? anchorCellByItem[placedItem.instanceId] === cellKey : false;
 
-              const joinTop = occupantId !== null && row > 0 && grid.cells[row - 1][col] === occupantId;
-              const joinBottom =
-                occupantId !== null && row < grid.size - 1 && grid.cells[row + 1][col] === occupantId;
-              const joinLeft = occupantId !== null && col > 0 && grid.cells[row][col - 1] === occupantId;
-              const joinRight =
-                occupantId !== null && col < grid.size - 1 && grid.cells[row][col + 1] === occupantId;
+            const hasPreview = preview !== null && previewCellSet.has(cellKey);
+            const isPreviewAnchor = hasPreview && previewAnchorKey === cellKey;
 
-              const hasPreview = preview !== null && previewCellSet.has(cellKey);
-              const isPreviewAnchor = hasPreview && previewAnchorKey === cellKey;
+            return (
+              <div
+                key={cellKey}
+                className="grid-cell"
+                role="gridcell"
+                onClick={() => {
+                  if (!placedItem) {
+                    selectItem(null);
+                  }
+                }}
+              >
+                <div className="grid-cell-slot" aria-hidden="true" />
 
-              return (
-                <div
-                  key={cellKey}
-                  className="grid-cell"
-                  role="gridcell"
-                  onClick={() => {
-                    if (!placedItem) {
-                      selectItem(null);
-                    }
-                  }}
-                >
-                  <div className="grid-cell-slot" aria-hidden="true" />
-
-                  {placedItem && (
-                    <div
-                      className={[
-                        'grid-item-cell',
-                        `rarity--${placedItem.rarity}`,
-                        joinTop ? 'grid-item-cell--join-top' : '',
-                        joinBottom ? 'grid-item-cell--join-bottom' : '',
-                        joinLeft ? 'grid-item-cell--join-left' : '',
-                        joinRight ? 'grid-item-cell--join-right' : '',
-                        isSelected ? 'grid-item-cell--selected' : '',
-                        isSynergyActive ? 'grid-item-cell--synergy-active' : '',
-                        isSynergyPartner ? 'grid-item-cell--synergy-partner' : '',
-                        isMergeTwin ? 'grid-item-cell--merge-twin' : '',
-                        isCompatibleHint ? 'grid-item-cell--compatible-hint' : '',
-                        isPreviewSynergyPartner ? 'grid-item-cell--synergy-preview' : '',
-                        isSwapTarget ? 'grid-item-cell--swap-target' : '',
-                        isDragSource ? 'grid-item-cell--dragging-source' : '',
-                        isSettling ? 'grid-item-cell--settle-thump' : '',
-                        isSpinning90 ? 'grid-item-cell--spin-90' : '',
-                        isInvalidShaking ? 'grid-item-cell--invalid-shake' : '',
-                        isMergePopping ? 'grid-item-cell--merge-pop' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      onPointerDown={(event) => onStartGridDrag(event, placedItem, row, col)}
-                      onPointerMove={onPointerMove}
-                      onPointerUp={onPointerUp}
-                      onPointerCancel={onPointerCancel}
-                      onPointerEnter={(event) => {
-                        if (event.pointerType === 'mouse') {
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          onHoverItem({
-                            source: 'grid',
-                            item: placedItem,
-                            x: event.clientX,
-                            y: event.clientY,
-                            anchorRect: {
-                              left: rect.left,
-                              right: rect.right,
-                              top: rect.top,
-                              bottom: rect.bottom,
-                            },
-                          });
+                {placedItem && (
+                  <div
+                    className={[
+                      'grid-item-cell',
+                      `rarity--${placedItem.rarity}`,
+                      joinTop ? 'grid-item-cell--join-top' : '',
+                      joinBottom ? 'grid-item-cell--join-bottom' : '',
+                      joinLeft ? 'grid-item-cell--join-left' : '',
+                      joinRight ? 'grid-item-cell--join-right' : '',
+                      isSelected ? 'grid-item-cell--selected' : '',
+                      isSynergyActive ? 'grid-item-cell--synergy-active' : '',
+                      isSynergyPartner ? 'grid-item-cell--synergy-partner' : '',
+                      isMergeTwin ? 'grid-item-cell--merge-twin' : '',
+                      isCompatibleHint ? 'grid-item-cell--compatible-hint' : '',
+                      isPreviewSynergyPartner ? 'grid-item-cell--synergy-preview' : '',
+                      isSwapTarget ? 'grid-item-cell--swap-target' : '',
+                      isDragSource ? 'grid-item-cell--dragging-source' : '',
+                      isSettling ? 'grid-item-cell--settle-thump' : '',
+                      isSpinning90 ? 'grid-item-cell--spin-90' : '',
+                      isInvalidShaking ? 'grid-item-cell--invalid-shake' : '',
+                      isMergePopping ? 'grid-item-cell--merge-pop' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onPointerDown={(event) => onStartGridDrag(event, placedItem, row, col)}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onPointerCancel={onPointerCancel}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType === 'mouse') {
+                        if (
+                          hoveredItem?.source === 'grid' &&
+                          hoveredItem.item.instanceId === placedItem.instanceId
+                        ) {
+                          return;
                         }
-                      }}
-                      onPointerLeave={() => onHoverItem(null)}
-                      aria-label={`${placedItem.rarity} ${placedItem.name}`}
-                    >
-                      {isAnchor ? (
-                        <>
-                          {placedItem.bonusAffixes.length > 0 && (
-                            <span className="item-affix-star" aria-label="Has bonus affix">
-                              ✦
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        onHoverItem({
+                          source: 'grid',
+                          item: placedItem,
+                          x: event.clientX,
+                          y: event.clientY,
+                          anchorRect: {
+                            left: rect.left,
+                            right: rect.right,
+                            top: rect.top,
+                            bottom: rect.bottom,
+                          },
+                        });
+                      }
+                    }}
+                    onPointerLeave={() => onHoverItem(null)}
+                    aria-label={`${placedItem.rarity} ${placedItem.name}`}
+                  >
+                    {isAnchor ? (
+                      <>
+                        {placedItem.bonusAffixes.length > 0 && (
+                          <span className="item-affix-star" aria-label="Has bonus affix">
+                            ✦
+                          </span>
+                        )}
+                        {isSynergyActive && (
+                          <span
+                            className="item-synergy-pip"
+                            aria-label={`${synergyCount} active adjacency ${synergyCount === 1 ? 'synergy' : 'synergies'}`}
+                          >
+                            {synergyCount > 1 ? `⚡${synergyCount}` : '⚡'}
+                          </span>
+                        )}
+                        {isMergeTwin && (
+                          <span className="item-merge-twin-badge" aria-label="Mergeable twin">
+                            ✦ MERGE
+                          </span>
+                        )}
+                        {isSwapTarget && (
+                          <span className="item-swap-badge" aria-label="Will swap positions">
+                            ⇄
+                          </span>
+                        )}
+                        <div className="item-anchor-badge">
+                          {spriteAtlas.getItemIconUrl(placedItem.archetype) ? (
+                            <img
+                              src={spriteAtlas.getItemIconUrl(placedItem.archetype)!}
+                              alt=""
+                              className="item-anchor-icon"
+                              draggable={false}
+                            />
+                          ) : (
+                            <span className="item-anchor-code">
+                              {getArchetypeShortCode(placedItem.archetype)}
                             </span>
                           )}
-                          {isSynergyActive && (
-                            <span
-                              className="item-synergy-pip"
-                              aria-label={`${synergyCount} active adjacency ${synergyCount === 1 ? 'synergy' : 'synergies'}`}
-                            >
-                              {synergyCount > 1 ? `⚡${synergyCount}` : '⚡'}
-                            </span>
-                          )}
-                          {isMergeTwin && (
-                            <span className="item-merge-twin-badge" aria-label="Mergeable twin">
-                              ✦ MERGE
-                            </span>
-                          )}
-                          {isSwapTarget && (
-                            <span className="item-swap-badge" aria-label="Will swap positions">
-                              ⇄
-                            </span>
-                          )}
-                          <div className="item-anchor-badge">
-                            {spriteAtlas.getItemIconUrl(placedItem.archetype) ? (
-                              <img
-                                src={spriteAtlas.getItemIconUrl(placedItem.archetype)!}
-                                alt=""
-                                className="item-anchor-icon"
-                                draggable={false}
-                              />
-                            ) : (
-                              <span className="item-anchor-code">
-                                {getArchetypeShortCode(placedItem.archetype)}
-                              </span>
-                            )}
-                            <span className="item-anchor-pips">
-                              {getRarityPips(placedItem.rarity)}
-                            </span>
-                          </div>
-                        </>
-                      ) : (
-                        <span className="item-subcell-dot" aria-hidden="true" />
-                      )}
-                    </div>
-                  )}
+                          <span className="item-anchor-pips">
+                            {getRarityPips(placedItem.rarity)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <span className="item-subcell-dot" aria-hidden="true" />
+                    )}
+                  </div>
+                )}
 
-                  {hasPreview && preview && (
-                    <div
-                      className={`grid-ghost-cell grid-ghost-cell--${preview.kind}`}
-                      aria-hidden="true"
-                    >
-                      {isPreviewAnchor && previewSynergyCount > 0 && (
-                        <span className="ghost-synergy-badge">
-                          +{previewSynergyCount} SYN
-                        </span>
-                      )}
-                      {isPreviewAnchor && preview.kind === 'swap' && previewSynergyCount === 0 && (
-                        <span className="ghost-swap-badge">⇄ SWAP</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            }),
-          )}
+                {hasPreview && preview && (
+                  <div
+                    className={`grid-ghost-cell grid-ghost-cell--${preview.kind}`}
+                    aria-hidden="true"
+                  >
+                    {isPreviewAnchor && previewSynergyCount > 0 && (
+                      <span className="ghost-synergy-badge">
+                        +{previewSynergyCount} SYN
+                      </span>
+                    )}
+                    {isPreviewAnchor && preview.kind === 'swap' && previewSynergyCount === 0 && (
+                      <span className="ghost-swap-badge">⇄ SWAP</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           {/* Non-interactive Molten-Gold SVG Synergy Beams & Node Pips */}
           {(activeBeams.length > 0 || previewBeams.length > 0) && (
@@ -650,4 +691,4 @@ export function BackpackGrid({
       </div>
     </div>
   );
-}
+});

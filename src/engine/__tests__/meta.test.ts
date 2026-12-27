@@ -101,7 +101,7 @@ describe('Pure Meta-Progression Engine (meta.ts)', () => {
     expect(getMaxUnlockedAscension(profile, 'twilight_road')).toBe(0);
 
     const runSummary = {
-      wavesCleared: 5,
+      wavesCleared: 10,
       enemiesDefeated: 28,
       perfectParries: 11,
       perfectDodges: 9,

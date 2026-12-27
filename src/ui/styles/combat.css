@@ -169,6 +169,13 @@
   white-space: nowrap;
 }
 
+.boss-fight-badge--champion {
+  background: linear-gradient(180deg, #b45309 0%, #451a03 100%);
+  border-color: var(--gold-gleam);
+  color: #fef3c7;
+  box-shadow: 0 0 14px rgba(245, 200, 76, 0.45);
+}
+
 .boss-hp-track {
   position: relative;
   flex: 1 1 auto;
@@ -1150,5 +1157,14 @@
     background: linear-gradient(180deg, #dc2626 0%, #881337 100%);
     color: #fff5f5;
     box-shadow: 0 6px 18px rgba(220, 38, 38, 0.38);
+  }
+}
+
+/* Mobile GPU hygiene: replace full-screen wave-result backdrop blur with solid obsidian scrim */
+@media (max-width: 768px) {
+  .wave-result-overlay {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(8, 5, 14, 0.88);
   }
 }

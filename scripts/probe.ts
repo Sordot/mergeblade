@@ -4,6 +4,8 @@ import { getWaveEnemyDefinitions } from '../src/data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID, STARTER_COMPANIONS } from '../src/data/items';
 import {
   DEFEND_INPUT_BUFFER_SEC,
+  MID_BOSS_WAVE,
+  WAVES_PER_BIOME,
   addOrFuseCompanion,
   applyRoadChoiceToCombatState,
   applyRoadChoiceToEnemies,
@@ -26,7 +28,6 @@ import {
   pressPlayerDefend,
   releasePlayerDefend,
   rollGachaCompanion,
-  setPlayerAttackHeld,
   tickCombat,
   triggerPlayerAttack,
   triggerPlayerSpecial,
@@ -43,11 +44,13 @@ export type ProbePolicyId =
   | 'greedy_mash'
   | 'early_guard_turtle'
   | 'greedy_late_swinger'
-  | 'read_and_react';
+  | 'read_and_react'
+  | 'imperfect_human';
 
 export interface PolicyProbeResult {
   policy: ProbePolicyId;
   label: string;
+  durationSec: number;
   kills: number;
   normalBlocks: number;
   perfectParries: number;
@@ -75,6 +78,9 @@ export interface BiomeRunProbeResult {
   setBonuses: number;
   finalAtk: number;
   finalMaxHp: number;
+  midBossName: string;
+  midBossCleared: boolean;
+  midBossDurationSec: number;
   bossDurationSec: number;
   bossEnraged: boolean;
   bossEndHp: number;
@@ -89,6 +95,7 @@ const POLICY_LABELS: Record<ProbePolicyId, string> = {
   early_guard_turtle: 'B — Early Guard Turtle',
   greedy_late_swinger: 'C — Greedy Late Swinger',
   read_and_react: 'D — Read & React',
+  imperfect_human: 'E — Imperfect Human (~72%)',
 };
 
 function createDeterministicRng(seed: number = 42069): () => number {
@@ -121,6 +128,7 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   ]);
 
   const rng = createDeterministicRng(seed);
+  const humanRng = createDeterministicRng(seed ^ 0x51a7);
   const dt = 1 / 60;
   let state = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
 
@@ -135,10 +143,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   let unblockedHits = 0;
 
   let sinceLastSwingSec = 999;
-
-  if (policy === 'greedy_mash') {
-    state = setPlayerAttackHeld(state, true, rng).state;
-  }
+  let decidedTelegraphKey = '';
+  let humanDecision: 'perfect' | 'early_block' | 'miss' = 'perfect';
 
   for (let frame = 0; frame < 60 * 45; frame++) {
     if (state.status === 'wave_clear' || state.status === 'defeated') {
@@ -154,11 +160,22 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
         walkingTicks += 1;
       }
 
-      if (policy === 'early_guard_turtle') {
-        if (enemy && enemy.phase === 'telegraph') {
-          if (state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, false, rng).state;
+      if (policy === 'greedy_mash') {
+        if (
+          enemy &&
+          enemy.distance <= 0 &&
+          state.player.attackCooldownRemainingSec <= 0 &&
+          !state.player.defendHeld &&
+          state.player.guardCrushRemainingSec <= 0
+        ) {
+          const swingRes = triggerPlayerAttack(state, rng);
+          state = swingRes.state;
+          for (const ev of swingRes.events) {
+            if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
           }
+        }
+      } else if (policy === 'early_guard_turtle') {
+        if (enemy && enemy.phase === 'telegraph') {
           if (!state.player.defendHeld) {
             state = pressPlayerDefend(state).state;
           }
@@ -166,8 +183,18 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
-          if (!state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, true, rng).state;
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const swingRes = triggerPlayerAttack(state, rng);
+            state = swingRes.state;
+            for (const ev of swingRes.events) {
+              if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
+            }
           }
         }
       } else if (policy === 'greedy_late_swinger') {
@@ -176,7 +203,7 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
           ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
           : 999;
 
-        if (inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.24) {
+        if (inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.28) {
           if (
             state.player.attackCooldownRemainingSec <= 0 &&
             !state.player.defendHeld &&
@@ -224,20 +251,46 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
             }
           }
         }
-      } else if (policy === 'read_and_react') {
+      } else if (policy === 'read_and_react' || policy === 'imperfect_human') {
         const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
         const remainingSec = inTelegraph
           ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
           : 999;
-        const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.34;
 
-        if (imminentStrike) {
-          if (state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, false, rng).state;
+        if (policy === 'imperfect_human' && inTelegraph) {
+          const key = `${enemy.instanceId}_${enemy.attackIndex}`;
+          if (key !== decidedTelegraphKey) {
+            decidedTelegraphKey = key;
+            const roll = humanRng();
+            if (roll < 0.22) {
+              // Flat missed reaction (~22% of telegraphs)
+              humanDecision = 'miss';
+            } else if (roll < 0.34 && enemy.currentDefenseType === 'dodge_only') {
+              // Panicked early guard on crimson unblockable (~12% -> Guard Crush!)
+              humanDecision = 'early_block';
+            } else if (roll < 0.52 && enemy.currentDefenseType === 'block_only') {
+              // Early Hold-Block on cyan (~30% -> takes 35% chip leak)
+              humanDecision = 'early_block';
+            } else {
+              humanDecision = 'perfect';
+            }
           }
+        } else if (policy === 'read_and_react') {
+          humanDecision = 'perfect';
+        }
 
+        const imminentStrike =
+          inTelegraph &&
+          enemy.feintRemainingSec <= 0 &&
+          remainingSec <= (humanDecision === 'early_block' ? 0.44 : 0.36);
+
+        if (imminentStrike && humanDecision !== 'miss') {
           const triggerThreshold =
-            enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
+            humanDecision === 'early_block'
+              ? 0.4
+              : enemy.currentDefenseType === 'block_only'
+                ? 0.14
+                : 0.12;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             state = pressPlayerDefend(state).state;
           }
@@ -245,10 +298,16 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
-          if (!state.player.attackHeld) {
-            const holdRes = setPlayerAttackHeld(state, true, rng);
-            state = holdRes.state;
-            for (const ev of holdRes.events) {
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const tapRes = triggerPlayerAttack(state, rng);
+            state = tapRes.state;
+            for (const ev of tapRes.events) {
               if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
             }
           }
@@ -283,6 +342,7 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   return {
     policy,
     label: POLICY_LABELS[policy],
+    durationSec: Number((activeFightingTicks / 60).toFixed(1)),
     kills: state.enemiesDefeated,
     normalBlocks,
     perfectParries,
@@ -301,12 +361,13 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   };
 }
 
-export function runAllFourPolicies(seed: number = 42069): PolicyProbeResult[] {
+export function runAllFivePolicies(seed: number = 42069): PolicyProbeResult[] {
   return [
     runWave1PolicyProbe('greedy_mash', seed),
     runWave1PolicyProbe('early_guard_turtle', seed),
     runWave1PolicyProbe('greedy_late_swinger', seed),
     runWave1PolicyProbe('read_and_react', seed),
+    runWave1PolicyProbe('imperfect_human', seed),
   ];
 }
 
@@ -381,9 +442,8 @@ function optimizeGridBetweenWaves(
 }
 
 /**
- * Simulates a full 5-wave + Wave 5 Road Boss expedition at 60fps.
- * Uses a realistic Read-and-React player model (85% clean reads on regular moves,
- * slightly tighter 78% clean reads on Enraged Boss Phase 2 moves; uses Specials & Ultimates).
+ * Simulates a full 10-wave (Wave 5 Mid-Boss Champion + Wave 10 Road Boss) expedition at 60fps
+ * using discrete tap-to-attack and realistic skilled Read-and-React timing.
  */
 export function runFullBiomeProbe(
   biomeId: BiomeId,
@@ -421,6 +481,9 @@ export function runFullBiomeProbe(
   let perfectParries = 0;
   let dodges = 0;
   let statusTicks = 0;
+  let midBossName = '';
+  let midBossCleared = false;
+  let midBossDurationSec = 0;
   let bossDurationSec = 0;
   let bossEnraged = false;
   let bossEndHp = 0;
@@ -429,25 +492,31 @@ export function runFullBiomeProbe(
   const dt = 1 / 60;
   let finalResult: 'run_victory' | 'defeated' | 'timeout' = 'timeout';
 
-  for (let wave = 1; wave <= 5; wave++) {
+  for (let wave = 1; wave <= WAVES_PER_BIOME; wave++) {
     const loadout = computePlayerLoadout(grid);
-    const roadChoices = wave >= 2 && wave <= 4 ? generateRoadChoices(wave, biomeId, rng) : [];
+    const isMidBoss = wave === MID_BOSS_WAVE;
+    const isBoss = wave === WAVES_PER_BIOME;
+    const roadChoices =
+      wave >= 2 && !isMidBoss && !isBoss ? generateRoadChoices(wave, biomeId, rng) : [];
     const chosenRoad =
       mode === 'merge_and_react'
         ? (roadChoices.find((c) => c.kind === 'elite_ambush') ?? roadChoices[0] ?? null)
         : (roadChoices.find((c) => c.kind === 'standard') ?? null);
 
     const baseEnemies = getBiomeWaveEnemies(biomeId, wave, ascension);
+    if (isMidBoss && baseEnemies[0]) {
+      midBossName = baseEnemies[0].name;
+    }
     const scaledEnemies = applyRoadChoiceToEnemies(baseEnemies, chosenRoad);
     let state = applyRoadChoiceToCombatState(
       createCombatState(loadout, companions, wave, scaledEnemies),
       chosenRoad,
     );
 
-    const maxFrames = wave === 5 ? 60 * 120 : 60 * 50;
+    const maxFrames = isBoss ? 60 * 90 : isMidBoss ? 60 * 60 : 60 * 45;
     let decidedTelegraphKey = '';
     let readWillSucceed = true;
-    let bossActiveFrames = 0;
+    let milestoneActiveFrames = 0;
 
     const recordRunEvents = (events: readonly import('../src/engine').CombatEvent[]) => {
       for (const ev of events) {
@@ -468,7 +537,7 @@ export function runFullBiomeProbe(
       }
 
       if (state.status === 'fighting') {
-        if (wave === 5) bossActiveFrames += 1;
+        if (isBoss || isMidBoss) milestoneActiveFrames += 1;
         const enemy = state.enemy;
         if (enemy?.isEnraged) bossEnraged = true;
         const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
@@ -480,25 +549,20 @@ export function runFullBiomeProbe(
           const key = `${enemy.instanceId}_${enemy.attackIndex}`;
           if (key !== decidedTelegraphKey) {
             decidedTelegraphKey = key;
-            // Realistic skilled human read rate: 84% standard, 76% on feints, 70% on Enraged Boss moves
+            // Skilled Read-and-React player: 88% standard, 82% feint, 78% enraged Boss
             const hasFeint = Boolean(enemy.activeMove?.feintPauseSec);
-            const readRate = enemy.isEnraged ? 0.7 : hasFeint ? 0.76 : 0.84;
+            const readRate = enemy.isEnraged ? 0.78 : hasFeint ? 0.82 : 0.88;
             readWillSucceed = rng() < readRate;
           }
         }
 
+        const stopLeadSec = Math.max(0.36, loadout.attackCommitSec + 0.14);
         const imminentStrike =
-          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
         const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
 
         if (imminentStrike && readWillSucceed) {
-          if (state.player.attackHeld) {
-            const r = setPlayerAttackHeld(state, false, rng);
-            state = r.state;
-            recordRunEvents(r.events);
-          }
-          const triggerThreshold =
-            enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
+          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             const r = pressPlayerDefend(state);
             state = r.state;
@@ -527,15 +591,16 @@ export function runFullBiomeProbe(
               recordRunEvents(r.events);
             }
           }
-          // Hold basic attack fire while enemy holds reflective Counter-Stance
-          if (enemyCountering) {
-            if (state.player.attackHeld) {
-              const r = setPlayerAttackHeld(state, false, rng);
-              state = r.state;
-              recordRunEvents(r.events);
-            }
-          } else if (!state.player.attackHeld) {
-            const r = setPlayerAttackHeld(state, true, rng);
+          // Discrete tap attack (hold fire while enemy is braced in reflective Counter-Stance)
+          if (
+            !enemyCountering &&
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const r = triggerPlayerAttack(state, rng);
             state = r.state;
             recordRunEvents(r.events);
           }
@@ -550,8 +615,12 @@ export function runFullBiomeProbe(
     totalKills += state.enemiesDefeated;
     playerEndHp = state.player.hp;
 
-    if (wave === 5) {
-      bossDurationSec = Number((bossActiveFrames / 60).toFixed(1));
+    if (isMidBoss) {
+      midBossDurationSec = Number((milestoneActiveFrames / 60).toFixed(1));
+      midBossCleared = state.status === 'wave_clear';
+    }
+    if (isBoss) {
+      bossDurationSec = Number((milestoneActiveFrames / 60).toFixed(1));
       bossEndHp = state.enemy ? state.enemy.hp : 0;
     }
 
@@ -573,7 +642,7 @@ export function runFullBiomeProbe(
 
     wavesCleared += 1;
 
-    // Collect wave drops, companion boxes, and merge/forge between waves
+    // Collect wave drops, wave Scrap, companion boxes, and merge/forge between waves
     const ascMods = getAscensionModifiers(ascension);
     const rewardBundle = generateWaveRewards(wave, rng, {
       idPrefix: `p_w${wave}`,
@@ -582,7 +651,9 @@ export function runFullBiomeProbe(
       rarityBoost: ascMods.rarityBoost,
       lootBias: biome.lootBias,
     });
-    scrap += Math.round((chosenRoad?.bonusClearScrap ?? 0) * (biome.lootBias.scrapMultiplier ?? 1));
+    scrap +=
+      Math.round(rewardBundle.scrapReward * ascMods.scrapRewardMultiplier) +
+      Math.round((chosenRoad?.bonusClearScrap ?? 0) * (biome.lootBias.scrapMultiplier ?? 1));
 
     if (mode === 'merge_and_react') {
       const opt = optimizeGridBetweenWaves(grid, rewardBundle.items, scrap, wave, rng, seqRef);
@@ -616,6 +687,9 @@ export function runFullBiomeProbe(
     setBonuses: finalLoadout.activeSetBonuses.length,
     finalAtk: finalLoadout.totalAttackDamage,
     finalMaxHp: finalLoadout.maxHp,
+    midBossName,
+    midBossCleared,
+    midBossDurationSec,
     bossDurationSec,
     bossEnraged,
     bossEndHp,
@@ -689,6 +763,7 @@ export function runClassWave1Probe(
   ]);
 
   const rng = createDeterministicRng(seed);
+  const humanRng = createDeterministicRng(seed ^ 0x51a7);
   const dt = 1 / 60;
   let state = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
 
@@ -697,42 +772,59 @@ export function runClassWave1Probe(
   let punishHits = 0;
   let specialsUsed = 0;
 
-  if (policy === 'greedy_mash') {
-    state = setPlayerAttackHeld(state, true, rng).state;
-  }
-
   for (let frame = 0; frame < 60 * 45; frame++) {
     if (state.status === 'wave_clear' || state.status === 'defeated') break;
 
-    if (state.status === 'fighting' && policy === 'read_and_react') {
+    if (state.status === 'fighting') {
       const enemy = state.enemy;
-      const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
-      const remainingSec = inTelegraph
-        ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
-        : 999;
-      const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+      if (policy === 'greedy_mash') {
+        if (
+          enemy &&
+          enemy.distance <= 0 &&
+          state.player.attackCooldownRemainingSec <= 0 &&
+          !state.player.defendHeld &&
+          state.player.guardCrushRemainingSec <= 0
+        ) {
+          const tap = triggerPlayerAttack(state, rng);
+          state = tap.state;
+        }
+      } else if (policy === 'read_and_react') {
+        const inTelegraph = enemy !== null && enemy.phase === 'telegraph';
+        const remainingSec = inTelegraph
+          ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
+          : 999;
+        const stopLeadSec = Math.max(0.36, loadout.attackCommitSec + 0.14);
+        const imminentStrike =
+          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
 
-      if (imminentStrike) {
-        if (state.player.attackHeld) {
-          state = setPlayerAttackHeld(state, false, rng).state;
-        }
-        const triggerAt = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.08;
-        if (!state.player.defendHeld && remainingSec <= triggerAt) {
-          state = pressPlayerDefend(state).state;
-        }
-      } else {
-        if (state.player.defendHeld) {
-          state = releasePlayerDefend(state).state;
-        }
-        if (enemy && enemy.distance <= 0 && state.player.specialCharge >= 100) {
-          const sp = triggerPlayerSpecial(state, rng);
-          state = sp.state;
-          if (sp.events.some((e) => e.type === 'player_attack' && e.kind === 'special' && e.hit)) {
-            specialsUsed += 1;
+        if (imminentStrike) {
+          const triggerAt = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.08;
+          if (!state.player.defendHeld && remainingSec <= triggerAt) {
+            state = pressPlayerDefend(state).state;
           }
-        }
-        if (!state.player.attackHeld) {
-          state = setPlayerAttackHeld(state, true, rng).state;
+        } else {
+          if (state.player.defendHeld) {
+            state = releasePlayerDefend(state).state;
+          }
+          if (enemy && enemy.distance <= 0 && state.player.specialCharge >= 100) {
+            const sp = triggerPlayerSpecial(state, rng);
+            state = sp.state;
+            if (sp.events.some((e) => e.type === 'player_attack' && e.kind === 'special' && e.hit)) {
+              specialsUsed += 1;
+            }
+          } else if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const tap = triggerPlayerAttack(state, rng);
+            state = tap.state;
+            for (const ev of tap.events) {
+              if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
+            }
+          }
         }
       }
     }
@@ -771,7 +863,7 @@ export function runThreeClassWave1Suite(): ClassWave1ProbeResult[] {
   return results;
 }
 
-export function runEndlessWave15Probe(
+export function runEndlessWave20Probe(
   classId: HeroClassId = 'vanguard',
   seed: number = 77701,
 ): { highestWaveCleared: number; milestones: EndlessMilestoneResult[] } {
@@ -808,11 +900,12 @@ export function runEndlessWave15Probe(
   const milestones: EndlessMilestoneResult[] = [];
   const dt = 1 / 60;
 
-  for (let wave = 1; wave <= 15; wave++) {
+  for (let wave = 1; wave <= 20; wave++) {
     const loadout = computePlayerLoadout(grid, classId);
-    const isBoss = wave % 5 === 0;
+    const isMidBoss = wave === MID_BOSS_WAVE;
+    const isBoss = wave >= WAVES_PER_BIOME && wave % 5 === 0;
     const roadChoices =
-      !isBoss && wave >= 2 ? generateRoadChoices(wave, 'twilight_road', rng) : [];
+      !isMidBoss && !isBoss && wave >= 2 ? generateRoadChoices(wave, 'twilight_road', rng) : [];
     const chosenRoad =
       roadChoices.find((c) => c.kind === 'elite_ambush') ?? roadChoices[0] ?? null;
 
@@ -825,7 +918,7 @@ export function runEndlessWave15Probe(
 
     const bossMaxHp = isBoss ? (scaledEnemies[0]?.maxHp ?? 0) : 0;
     const bossName = isBoss ? (scaledEnemies[0]?.name ?? 'Boss') : '';
-    const maxFrames = isBoss ? 60 * 120 : 60 * 50;
+    const maxFrames = isBoss ? 60 * 120 : isMidBoss ? 60 * 60 : 60 * 45;
     let activeFrames = 0;
     let bossEnraged = false;
     let decidedKey = '';
@@ -853,20 +946,18 @@ export function runEndlessWave15Probe(
           const key = `${enemy.instanceId}_${enemy.attackIndex}`;
           if (key !== decidedKey) {
             decidedKey = key;
-            // Skilled Endless player read rate (90% standard, 84% enraged/feint)
-            const readRate = enemy.isEnraged || enemy.activeMove?.feintPauseSec ? 0.84 : 0.9;
+            // Skilled Endless player read rate (92% standard, 86% enraged/feint)
+            const readRate = enemy.isEnraged || enemy.activeMove?.feintPauseSec ? 0.86 : 0.92;
             readSucceeds = rng() < readRate;
           }
         }
 
+        const stopLeadSec = Math.max(0.36, loadout.attackCommitSec + 0.14);
         const imminentStrike =
-          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
+          inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
         const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
 
         if (imminentStrike && readSucceeds) {
-          if (state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, false, rng).state;
-          }
           const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             state = pressPlayerDefend(state).state;
@@ -887,12 +978,15 @@ export function runEndlessWave15Probe(
               state = triggerPlayerSpecial(state, rng).state;
             }
           }
-          if (enemyCountering) {
-            if (state.player.attackHeld) {
-              state = setPlayerAttackHeld(state, false, rng).state;
-            }
-          } else if (!state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, true, rng).state;
+          if (
+            !enemyCountering &&
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            state = triggerPlayerAttack(state, rng).state;
           }
         }
       }
@@ -935,10 +1029,13 @@ export function runEndlessWave15Probe(
 
     const rewardBundle = generateWaveRewards(wave, rng, {
       idPrefix: `endless_w${wave}`,
-      bonusItemCount: (chosenRoad?.bonusClearItems ?? 0) + (isBoss ? 1 : 0),
+      bonusItemCount: chosenRoad?.bonusClearItems ?? 0,
       guaranteedMinRarity: isBoss ? 'epic' : chosenRoad?.bonusClearMinRarity,
     });
-    scrap += (chosenRoad?.bonusClearScrap ?? 0) + (wave >= 10 && isBoss ? 40 : 0);
+    scrap +=
+      rewardBundle.scrapReward +
+      (chosenRoad?.bonusClearScrap ?? 0) +
+      (wave > WAVES_PER_BIOME && isBoss ? 40 : 0);
 
     const opt = optimizeGridBetweenWaves(grid, rewardBundle.items, scrap, wave, rng, seqRef);
     grid = opt.grid;
@@ -1048,11 +1145,6 @@ export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1Ben
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
 
         if (imminentStrike) {
-          if (state.player.attackHeld) {
-            const r = setPlayerAttackHeld(state, false, rng);
-            state = r.state;
-            record(r.events);
-          }
           const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             const r = pressPlayerDefend(state);
@@ -1074,8 +1166,14 @@ export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1Ben
             const r = triggerPlayerSpecial(state, rng);
             state = r.state;
             record(r.events);
-          } else if (!state.player.attackHeld) {
-            const r = setPlayerAttackHeld(state, true, rng);
+          } else if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const r = triggerPlayerAttack(state, rng);
             state = r.state;
             record(r.events);
           }
@@ -1106,12 +1204,12 @@ export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1Ben
 }
 
 const isFullMode = typeof process !== 'undefined' && process.argv.includes('--full');
-const wave1Results = runAllFourPolicies();
+const wave1Results = runAllFivePolicies();
 
 if (isFullMode) {
   const biomeResults = runFullBiomeBossSuite();
   const classResults = runThreeClassWave1Suite();
-  const endlessResult = runEndlessWave15Probe();
+  const endlessResult = runEndlessWave20Probe();
   const weaponBenchmarks = runSixWeaponWave1Benchmark();
   console.log(
     JSON.stringify(

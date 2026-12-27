@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
@@ -25,7 +25,13 @@ interface LootTrayProps {
   onHoverItem?: (info: HoveredItemInfo | null) => void;
 }
 
-function MiniPolyomino({ item, rotation }: { item: ItemInstance; rotation: Rotation }) {
+const MiniPolyomino = memo(function MiniPolyomino({
+  item,
+  rotation,
+}: {
+  item: ItemInstance;
+  rotation: Rotation;
+}) {
   const oriented = rotateShapeByDegrees(item.shape, rotation);
   const { rows, cols } = getShapeDimensions(oriented);
   const occupied = new Set(oriented.map(([r, c]) => `${r},${c}`));
@@ -54,9 +60,9 @@ function MiniPolyomino({ item, rotation }: { item: ItemInstance; rotation: Rotat
       ))}
     </div>
   );
-}
+});
 
-export function LootTray({
+export const LootTray = memo(function LootTray({
   dragSession,
   hoveredItem,
   onStartTrayDrag,
@@ -208,4 +214,4 @@ export function LootTray({
       </div>
     </section>
   );
-}
+});

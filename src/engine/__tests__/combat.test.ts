@@ -4,6 +4,7 @@ import { ENEMIES_BY_ID, getWaveEnemyDefinitions } from '../../data/enemies';
 import { COMPANIONS_BY_ID, ITEMS_BY_ID } from '../../data/items';
 import {
   ARMORED_NORMAL_ATTACK_MULTIPLIER,
+  ATTACK_INPUT_BUFFER_SEC,
   BOSS_ENRAGE_GUARD_DAMAGE_MULTIPLIER,
   BOSS_ENRAGE_GUARD_DURATION_SEC,
   BOSS_ENRAGE_TELEGRAPH_MULTIPLIER,
@@ -22,6 +23,7 @@ import {
   DEFEND_INPUT_BUFFER_SEC,
   DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
   ENDLESS_BOSS_MIN_TELEGRAPH_MULT,
+  GUARD_CRUSH_DAMAGE_MULTIPLIER,
   GUARD_CRUSH_STAGGER_SEC,
   HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
   INTER_SPAWN_DELAY_SEC,
@@ -151,10 +153,6 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
   let unblockedHits = 0;
   let sinceLastSwingSec = 999;
 
-  if (policy === 'greedy_mash') {
-    state = setPlayerAttackHeld(state, true, rng).state;
-  }
-
   for (let frame = 0; frame < 60 * 45; frame++) {
     if (state.status === 'wave_clear' || state.status === 'defeated') {
       break;
@@ -168,11 +166,22 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
         walkingTicks += 1;
       }
 
-      if (policy === 'early_guard_turtle') {
-        if (enemy && enemy.phase === 'telegraph') {
-          if (state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, false, rng).state;
+      if (policy === 'greedy_mash') {
+        if (
+          enemy &&
+          enemy.distance <= 0 &&
+          state.player.attackCooldownRemainingSec <= 0 &&
+          !state.player.defendHeld &&
+          state.player.guardCrushRemainingSec <= 0
+        ) {
+          const swingRes = triggerPlayerAttack(state, rng);
+          state = swingRes.state;
+          for (const ev of swingRes.events) {
+            if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
           }
+        }
+      } else if (policy === 'early_guard_turtle') {
+        if (enemy && enemy.phase === 'telegraph') {
           if (!state.player.defendHeld) {
             state = pressPlayerDefend(state).state;
           }
@@ -180,8 +189,18 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
-          if (!state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, true, rng).state;
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const swingRes = triggerPlayerAttack(state, rng);
+            state = swingRes.state;
+            for (const ev of swingRes.events) {
+              if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
+            }
           }
         }
       } else if (policy === 'greedy_late_swinger') {
@@ -190,7 +209,7 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
           ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
           : 999;
 
-        if (inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.24) {
+        if (inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.28) {
           if (
             state.player.attackCooldownRemainingSec <= 0 &&
             !state.player.defendHeld &&
@@ -243,12 +262,9 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
         const remainingSec = inTelegraph
           ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
           : 999;
-        const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.34;
+        const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
 
         if (imminentStrike) {
-          if (state.player.attackHeld) {
-            state = setPlayerAttackHeld(state, false, rng).state;
-          }
           const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             state = pressPlayerDefend(state).state;
@@ -257,10 +273,16 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
-          if (!state.player.attackHeld) {
-            const holdRes = setPlayerAttackHeld(state, true, rng);
-            state = holdRes.state;
-            for (const ev of holdRes.events) {
+          if (
+            enemy &&
+            enemy.distance <= 0 &&
+            state.player.attackCooldownRemainingSec <= 0 &&
+            !state.player.defendHeld &&
+            state.player.guardCrushRemainingSec <= 0
+          ) {
+            const tapRes = triggerPlayerAttack(state, rng);
+            state = tapRes.state;
+            for (const ev of tapRes.events) {
               if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
             }
           }
@@ -450,7 +472,7 @@ describe('Pure Combat Simulation Engine', () => {
     const loadout = computePlayerLoadout(grid);
     const brute = ENEMIES_BY_ID.iron_brute; // opener shield_bash: block_only, 0.80s telegraph, 1.0x dmg
 
-    // 1. Holding Guard 0.40s before impact -> Normal Block (85% mitigation, 15% chip)
+    // 1. Holding Guard 0.40s before impact -> Normal Block (65% mitigation, 35% base chip further reduced by Armor)
     let normalState = createCombatState(loadout, createCompanionSystem([]), 1, [brute]);
     normalState = advanceUntilPhase(normalState, 'telegraph').state;
     const shieldBash = normalState.enemy!.activeMove!;
@@ -462,14 +484,46 @@ describe('Pure Combat Simulation Engine', () => {
     expect(normalBlockEvent).toBeDefined();
     if (normalBlockEvent?.type === 'player_blocked') {
       expect(normalBlockEvent.perfect).toBe(false);
-      const expectedChip = Math.max(
+      expect(NORMAL_BLOCK_MITIGATION_RATIO).toBe(0.65);
+      const rawChip = Math.max(
         0,
         Math.round(normalBlockEvent.rawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)),
       );
+      const expectedChip = Math.max(1, Math.round(rawChip * (1 - loadout.armorMitigation)));
       expect(normalBlockEvent.damageTaken).toBe(expectedChip);
       expect(normalBlockEvent.mitigatedDamage).toBe(normalBlockEvent.rawDamage - expectedChip);
     }
     expect(normalRes.state.player.punishWindowRemainingSec).toBe(0);
+
+    // 1b. Verify player Armor further reduces Normal Block 35% chip damage
+    let armoredGrid = createEmptyGrid();
+    armoredGrid = placeItem(
+      armoredGrid,
+      createItemInstance(ITEMS_BY_ID.iron_chestplate, 'rare', 'arm_chip'),
+      0,
+      0,
+      0,
+    );
+    const armoredLoadout = computePlayerLoadout(armoredGrid);
+    let armoredBlockState = createCombatState(armoredLoadout, createCompanionSystem([]), 1, [brute]);
+    armoredBlockState = advanceUntilPhase(armoredBlockState, 'telegraph').state;
+    armoredBlockState = advanceCombat(armoredBlockState, shieldBash.telegraphSec - 0.4, 0.02).state;
+    armoredBlockState = pressPlayerDefend(armoredBlockState).state;
+    const armoredBlockRes = advanceCombat(armoredBlockState, 0.44, 0.02);
+    const armoredBlockEvent = armoredBlockRes.events.find((e) => e.type === 'player_blocked');
+    expect(armoredBlockEvent?.type === 'player_blocked').toBe(true);
+    if (
+      armoredBlockEvent?.type === 'player_blocked' &&
+      normalBlockEvent?.type === 'player_blocked'
+    ) {
+      const rawChip = Math.round(armoredBlockEvent.rawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO));
+      const expectedArmoredChip = Math.max(
+        1,
+        Math.round(rawChip * (1 - armoredLoadout.armorMitigation)),
+      );
+      expect(armoredBlockEvent.damageTaken).toBe(expectedArmoredChip);
+      expect(armoredBlockEvent.damageTaken).toBeLessThan(normalBlockEvent.damageTaken);
+    }
 
     // 2. Pressing Guard 0.14s before impact and holding -> Perfect Parry (100% mitigation, +0.45s stagger, 1.5s Punish Window, next attack deals 1.5x)
     let parryState = createCombatState(loadout, createCompanionSystem([]), 1, [brute]);
@@ -617,7 +671,8 @@ describe('Pure Combat Simulation Engine', () => {
 
     expect(crushEvent).toBeDefined();
     if (crushEvent?.type === 'guard_crushed') {
-      const expectedDmg = Math.max(1, Math.round(boar.attackDamage * goreCharge.damageMultiplier));
+      const scaledRaw = Math.max(1, Math.round(boar.attackDamage * goreCharge.damageMultiplier));
+      const expectedDmg = Math.max(1, Math.round(scaledRaw * GUARD_CRUSH_DAMAGE_MULTIPLIER));
       expect(crushEvent.damage).toBe(expectedDmg);
       expect(crushEvent.hpDamage).toBe(expectedDmg);
       expect(crushEvent.moveName).toBe(goreCharge.name);
@@ -631,17 +686,17 @@ describe('Pure Combat Simulation Engine', () => {
     expect(pressPlayerDefend(crushedState).state.player.defendHeld).toBe(false);
   });
 
-  it('enforces 0.16s attack commitment, guard/attack mutual exclusion, release cooldown, and unified hold-to-attack cadence', () => {
+  it('enforces 0.20s attack commitment, guard/attack mutual exclusion, release cooldown, tap-only attacking (no hold auto-swing), and 65ms attack tap buffer', () => {
     let grid = createEmptyGrid();
     grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd_1'), 0, 0, 0);
     const loadout = computePlayerLoadout(grid);
 
     let state = createCombatState(loadout, createCompanionSystem([]), 1, [
-      { ...ENEMIES_BY_ID.iron_brute, maxHp: 500 },
+      { ...ENEMIES_BY_ID.iron_brute, maxHp: 800 },
     ]);
-    state = spawnCombatEnemy(state, { ...ENEMIES_BY_ID.iron_brute, maxHp: 500 }, 0);
+    state = spawnCombatEnemy(state, { ...ENEMIES_BY_ID.iron_brute, maxHp: 800 }, 0);
 
-    // 1. Primary Attack sets 0.16s commit window -> pressPlayerDefend rejected during commit
+    // 1. Primary Sword Attack sets 0.20s commit window -> pressPlayerDefend rejected during commit
     const afterAttack = triggerPlayerAttack(state, () => 0.99);
     expect(afterAttack.state.player.attackCommitRemainingSec).toBeCloseTo(
       PRIMARY_ATTACK_COMMIT_SEC,
@@ -656,8 +711,8 @@ describe('Pure Combat Simulation Engine', () => {
     expect(midCommit.player.attackCommitRemainingSec).toBeGreaterThan(0);
     expect(pressPlayerDefend(midCommit).state.player.defendHeld).toBe(false);
 
-    // 2. Once 0.16s commit expires (while 0.35s attack cooldown is STILL active), pressPlayerDefend succeeds!
-    const postCommit = advanceCombat(midCommit, 0.08, 0.02).state;
+    // 2. Once 0.20s commit expires (while 0.56s attack cooldown is STILL active), pressPlayerDefend succeeds!
+    const postCommit = advanceCombat(midCommit, 0.12, 0.02).state;
     expect(postCommit.player.attackCommitRemainingSec).toBe(0);
     expect(postCommit.player.attackCooldownRemainingSec).toBeGreaterThan(0);
     const defending = pressPlayerDefend(postCommit).state;
@@ -683,16 +738,43 @@ describe('Pure Combat Simulation Engine', () => {
       6,
     );
 
-    // 5. setPlayerAttackHeld(true) fires immediately on press and auto-fires at exact cooldown cadence
-    let holdState = advanceCombat(released, 0.2, 0.05).state;
+    // 5. Holding Attack fires ONE swing on press and NEVER auto-swings on subsequent ticks
+    const holdState = advanceCombat(released, 0.2, 0.05).state;
     const startHold = setPlayerAttackHeld(holdState, true, () => 0.99);
-    expect(startHold.state.player.attackHeld).toBe(true);
     expect(startHold.events.filter((e) => e.type === 'player_attack' && e.hit)).toHaveLength(1);
 
-    // Over 0.72s with 0.35s cooldown, exactly 2 more automatic attacks should fire (at 0.35s and 0.70s)
-    const heldSim = advanceCombat(startHold.state, 0.72, 0.01, () => 0.99);
+    const heldSim = advanceCombat(startHold.state, 1.4, 0.01, () => 0.99);
     const autoAttacks = heldSim.events.filter((e) => e.type === 'player_attack' && e.hit);
-    expect(autoAttacks).toHaveLength(2);
+    expect(autoAttacks).toHaveLength(0);
+
+    // 6. Discrete 65ms attack buffer: early frantic mashing (> 65ms left) is ignored,
+    // while tapping within the final 65ms queues cleanly and fires on cooldown completion.
+    const cleanReady = setPlayerAttackHeld(heldSim.state, false, () => 0.99).state;
+    const freshTap = triggerPlayerAttack(cleanReady, () => 0.99).state;
+    expect(freshTap.player.attackCooldownRemainingSec).toBeCloseTo(0.56, 4);
+
+    // Early mash at 0.20s remaining (> 0.065s) -> ignored, buffer stays 0
+    const earlyMashState = advanceCombat(freshTap, 0.36, 0.02).state;
+    expect(earlyMashState.player.attackCooldownRemainingSec).toBeCloseTo(0.2, 4);
+    const ignoredMash = triggerPlayerAttack(earlyMashState, () => 0.99);
+    expect(ignoredMash.state).toBe(earlyMashState);
+    expect(ignoredMash.state.player.attackBufferRemainingSec).toBe(0);
+
+    // Tail-end tap at 0.04s remaining (<= 0.065s) -> buffers cleanly and auto-fires when cooldown hits 0
+    const tailWindow = advanceCombat(earlyMashState, 0.16, 0.02).state;
+    expect(tailWindow.player.attackCooldownRemainingSec).toBeCloseTo(0.04, 4);
+    const bufferedTap = triggerPlayerAttack(tailWindow, () => 0.99);
+    expect(bufferedTap.events).toHaveLength(0);
+    expect(bufferedTap.state.player.attackBufferRemainingSec).toBeCloseTo(
+      ATTACK_INPUT_BUFFER_SEC,
+      4,
+    );
+
+    const afterBufferExpiry = advanceCombat(bufferedTap.state, 0.06, 0.01, () => 0.99);
+    expect(afterBufferExpiry.events.filter((e) => e.type === 'player_attack' && e.hit)).toHaveLength(
+      1,
+    );
+    expect(afterBufferExpiry.state.player.attackBufferRemainingSec).toBe(0);
   });
 
   it('delays strike impact by exact feintPauseSec without breaking sub-frame Perfect Parry resolution', () => {
@@ -811,7 +893,7 @@ describe('Pure Combat Simulation Engine', () => {
     for (let i = 0; i < 6; i++) {
       const atk = triggerPlayerAttack(state, () => 0.99);
       expect(atk.events.some((e) => e.type === 'player_attack' && e.hit)).toBe(true);
-      state = advanceCombat(atk.state, 0.4, 0.05).state;
+      state = advanceCombat(atk.state, 0.6, 0.05).state;
     }
 
     expect(state.player.specialCharge).toBe(100);
@@ -849,7 +931,7 @@ describe('Pure Combat Simulation Engine', () => {
     ]);
 
     const brute = ENEMIES_BY_ID.iron_brute;
-    const startHp = 50;
+    const startHp = 85;
     const baseWithPets = createCombatState(loadout, party, 1, [brute]);
     const withPets: CombatState = {
       ...baseWithPets,
@@ -1067,9 +1149,9 @@ describe('Pure Combat Simulation Engine', () => {
     const policyC = runWave1BotProbe('greedy_late_swinger');
     const policyD = runWave1BotProbe('read_and_react');
 
-    // Policy A: Pure Greedy Mash now dies on Wave 1 (lethal skill-first rebalance)
+    // Policy A: Pure Greedy Mash dies swiftly on Wave 1 (lethal skill-first rebalance)
     expect(policyA.walkingPct).toBeLessThan(30);
-    expect(policyA.unblockedHits).toBeGreaterThanOrEqual(6);
+    expect(policyA.unblockedHits).toBeGreaterThanOrEqual(4);
     expect(policyA.finalStatus).toBe('defeated');
     expect(policyA.endHp).toBe(0);
 
@@ -1128,7 +1210,7 @@ describe('Pure Combat Simulation Engine', () => {
     expect(specialCrack.events.some((e) => e.type === 'armor_cracked')).toBe(true);
     expect(specialCrack.state.enemy?.armorIntact).toBe(false);
 
-    const postCrackReady = advanceCombat(specialCrack.state, 0.5, 0.05).state;
+    const postCrackReady = advanceCombat(specialCrack.state, 0.6, 0.05).state;
     const unarmoredAttack = triggerPlayerAttack(postCrackReady, () => 0.99);
     const unarmoredEvent = unarmoredAttack.events.find((e) => e.type === 'player_attack');
     expect(unarmoredEvent?.type === 'player_attack' && unarmoredEvent.damage).toBe(
@@ -1152,17 +1234,17 @@ describe('Pure Combat Simulation Engine', () => {
     expect(parried.state.enemy?.armorIntact).toBe(false);
   });
 
-  it('runs Wave 5 Boss fights without 25s cutoff, enrages at 50% HP with 0.88x telegraphs, and awards run_victory on kill', () => {
+  it('runs Wave 10 Boss fights without wave cutoff, enrages at 50% HP with 0.88x telegraphs, and awards run_victory on kill', () => {
     let grid = createEmptyGrid();
     grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.war_cleaver, 'legendary', 'axe_1'), 0, 0, 0);
     const loadout = computePlayerLoadout(grid);
     const warlord = ENEMIES_BY_ID.iron_warlord;
 
-    let state = createCombatState(loadout, createCompanionSystem([]), 5, [warlord]);
+    let state = createCombatState(loadout, createCompanionSystem([]), 10, [warlord]);
     expect(state.isBossWave).toBe(true);
     expect(state.enemy?.isBoss).toBe(true);
 
-    // 1. Boss fights do NOT end or trigger overtime at 25s
+    // 1. Boss fights do NOT end or trigger overtime at wave duration
     const invulnerableState: CombatState = {
       ...state,
       waveElapsedSec: WAVE_DURATION_SEC + 5,
@@ -1193,7 +1275,7 @@ describe('Pure Combat Simulation Engine', () => {
     const hasEnragedMove = warlord.moves.some((m) => m.enragedOnly);
     expect(hasEnragedMove).toBe(true);
 
-    // 4. Killing the Boss enters 1.2s wave_outro and transitions to run_victory
+    // 4. Killing the Wave 10 Boss enters 1.2s wave_outro and transitions to run_victory
     const lowBoss: CombatState = {
       ...enragedTelegraph,
       player: { ...enragedTelegraph.player, attackCooldownRemainingSec: 0 },
@@ -1208,17 +1290,49 @@ describe('Pure Combat Simulation Engine', () => {
     expect(victory.events.some((e) => e.type === 'run_victory')).toBe(true);
   });
 
-  it('builds scaled Biome wave rosters with Wave 5 Road Bosses and Ascension multipliers', () => {
+  it('builds 10-wave Biome rosters with Wave 5 Mid-Boss Champions (wave_clear) and Wave 10 Road Bosses', () => {
+    const loadout = computePlayerLoadout(createEmptyGrid());
+
     for (const biome of BIOMES) {
+      expect(biome.wavesPerRun).toBe(10);
+
+      // Wave 5 spawns a single reinforced Mid-Boss Champion
       const wave5 = getBiomeWaveEnemies(biome.id, 5, 0);
       expect(wave5).toHaveLength(1);
-      expect(wave5[0].isBoss).toBe(true);
-      expect(wave5[0].id).toBe(biome.bossId);
+      expect(wave5[0].isMidBoss).toBe(true);
+      expect(wave5[0].isBoss).toBe(false);
+      expect(wave5[0].isArmored).toBe(true);
+      expect(wave5[0].name).toContain('Champion');
 
-      const wave5Asc2 = getBiomeWaveEnemies(biome.id, 5, 2);
-      expect(wave5Asc2[0].maxHp).toBeGreaterThan(wave5[0].maxHp);
-      expect(wave5Asc2[0].attackDamage).toBeGreaterThan(wave5[0].attackDamage);
+      // Wave 10 spawns the Biome's Road Boss scaled by Ascension
+      const wave10 = getBiomeWaveEnemies(biome.id, 10, 0);
+      expect(wave10).toHaveLength(1);
+      expect(wave10[0].isBoss).toBe(true);
+      expect(wave10[0].id).toBe(biome.bossId);
+
+      const wave10Asc2 = getBiomeWaveEnemies(biome.id, 10, 2);
+      expect(wave10Asc2[0].maxHp).toBeGreaterThan(wave10[0].maxHp);
+      expect(wave10Asc2[0].attackDamage).toBeGreaterThan(wave10[0].attackDamage);
     }
+
+    // Killing Wave 5 Mid-Boss Champion clears into wave_clear (NOT run_victory) and skips wave cutoff
+    const champ = getBiomeWaveEnemies('twilight_road', 5, 0)[0];
+    let champState = createCombatState(loadout, createCompanionSystem([]), 5, [champ]);
+    expect(champState.isMidBossWave).toBe(true);
+    expect(champState.isBossWave).toBe(false);
+
+    champState = spawnCombatEnemy(champState, champ, 0);
+    champState = {
+      ...champState,
+      waveElapsedSec: WAVE_DURATION_SEC + 10,
+      player: { ...champState.player, hp: 9999, maxHp: 9999 },
+      enemy: { ...champState.enemy!, hp: 1, armorIntact: false },
+    };
+    const champKill = triggerPlayerAttack(champState, () => 0.99);
+    expect(champKill.state.status).toBe('wave_outro');
+    const champClear = advanceCombat(champKill.state, WAVE_OUTRO_DURATION_SEC + 0.05, 0.05);
+    expect(champClear.state.status).toBe('wave_clear');
+    expect(champClear.events.some((e) => e.type === 'wave_clear')).toBe(true);
   });
 
   it('stacks and ticks Burn DoT every 0.5s and decays cleanly after 3.5s', () => {
@@ -1482,22 +1596,22 @@ describe('Pure Combat Simulation Engine', () => {
       ),
     );
 
-    // Endless Wave 10 Boss scales exponentially above Wave 5 and flows into wave_clear (not run_victory)
-    const wave5Boss = getBiomeWaveEnemies('twilight_road', 5, 0)[0];
+    // Endless Wave 15 Boss scales exponentially above Wave 10 and flows into wave_clear (not run_victory)
     const wave10Boss = getBiomeWaveEnemies('twilight_road', 10, 0)[0];
-    const wave7Standard = getBiomeWaveEnemies('twilight_road', 7, 0);
-    expect(wave10Boss.isBoss).toBe(true);
-    expect(wave10Boss.maxHp).toBeGreaterThan(wave5Boss.maxHp);
-    expect(wave7Standard.length).toBeGreaterThanOrEqual(4);
+    const wave15Boss = getBiomeWaveEnemies('twilight_road', 15, 0)[0];
+    const wave12Standard = getBiomeWaveEnemies('twilight_road', 12, 0);
+    expect(wave15Boss.isBoss).toBe(true);
+    expect(wave15Boss.maxHp).toBeGreaterThan(wave10Boss.maxHp);
+    expect(wave12Standard.length).toBeGreaterThanOrEqual(4);
 
-    let endlessState = createCombatState(loadout, createCompanionSystem([]), 10, [wave10Boss]);
-    endlessState = spawnCombatEnemy(endlessState, wave10Boss, 0);
+    let endlessState = createCombatState(loadout, createCompanionSystem([]), 15, [wave15Boss]);
+    endlessState = spawnCombatEnemy(endlessState, wave15Boss, 0);
     endlessState = {
       ...endlessState,
       enemy: { ...endlessState.enemy!, hp: 1, armorIntact: false },
     };
-    const killWave10 = triggerPlayerAttack(endlessState, () => 0.99);
-    const afterOutro = advanceCombat(killWave10.state, WAVE_OUTRO_DURATION_SEC + 0.05, 0.05);
+    const killWave15 = triggerPlayerAttack(endlessState, () => 0.99);
+    const afterOutro = advanceCombat(killWave15.state, WAVE_OUTRO_DURATION_SEC + 0.05, 0.05);
     expect(afterOutro.state.status).toBe('wave_clear');
   });
 
@@ -1733,16 +1847,16 @@ describe('Pure Combat Simulation Engine', () => {
   });
 
   it('scales Endless Boss telegraph haste safely down to >= 0.78x floor and triggers dual Armored Poise refreshes at 66% and 33% HP', () => {
-    expect(computeBossTelegraphMultiplier(5, true, false)).toBe(1.0);
-    expect(computeBossTelegraphMultiplier(5, true, true)).toBe(0.88);
-    expect(computeBossTelegraphMultiplier(10, true, true)).toBe(0.84);
-    expect(computeBossTelegraphMultiplier(15, true, true)).toBe(0.8);
-    // Floor strictly >= 0.78x even at Wave 50!
-    expect(computeBossTelegraphMultiplier(50, true, true)).toBe(ENDLESS_BOSS_MIN_TELEGRAPH_MULT);
+    expect(computeBossTelegraphMultiplier(10, true, false)).toBe(1.0);
+    expect(computeBossTelegraphMultiplier(10, true, true)).toBe(0.88);
+    expect(computeBossTelegraphMultiplier(15, true, true)).toBe(0.84);
+    expect(computeBossTelegraphMultiplier(20, true, true)).toBe(0.8);
+    // Floor strictly >= 0.78x even at Wave 60!
+    expect(computeBossTelegraphMultiplier(60, true, true)).toBe(ENDLESS_BOSS_MIN_TELEGRAPH_MULT);
 
     const loadout = computePlayerLoadout(createEmptyGrid());
     const boss = { ...ENEMIES_BY_ID.iron_warlord, maxHp: 1000 };
-    let state = createCombatState(loadout, createCompanionSystem([]), 10, [boss]);
+    let state = createCombatState(loadout, createCompanionSystem([]), 15, [boss]);
     state = spawnCombatEnemy(state, boss, 0);
     expect(state.enemy?.armorIntact).toBe(false);
 
@@ -1774,7 +1888,7 @@ describe('Pure Combat Simulation Engine', () => {
       firstIdleSec: 5,
     };
 
-    const runHoldWindow = (weaponId: string) => {
+    const runTapWindow = (weaponId: string) => {
       const grid = placeItem(
         createEmptyGrid(),
         createItemInstance(ITEMS_BY_ID[weaponId], 'common', `w_${weaponId}`),
@@ -1785,24 +1899,31 @@ describe('Pure Combat Simulation Engine', () => {
       const loadout = computePlayerLoadout(grid);
       let state = createCombatState(loadout, createCompanionSystem([]), 1, [dummy]);
       state = spawnCombatEnemy(state, dummy, 0);
-      const startRes = setPlayerAttackHeld(state, true, () => 0.99);
-      state = startRes.state;
-      const events: CombatEvent[] = [...startRes.events];
-      const sim = advanceCombat(state, 2.5, 0.02, () => 0.99);
-      events.push(...sim.events);
+      const firstTap = triggerPlayerAttack(state, () => 0.99);
+      state = firstTap.state;
+      const events: CombatEvent[] = [...firstTap.events];
+      const specialChargeAfterFirst = firstTap.state.player.specialCharge;
+      for (let i = 0; i < 150; i++) {
+        const tap = triggerPlayerAttack(state, () => 0.99);
+        state = tap.state;
+        events.push(...tap.events);
+        const step = tickCombat(state, 0.02, () => 0.99);
+        state = step.state;
+        events.push(...step.events);
+      }
       const hits = events.filter((e) => e.type === 'player_attack' && e.hit);
       const firstHit = hits[0];
       return {
         hitCount: hits.length,
         dmgPerHit: firstHit?.type === 'player_attack' ? firstHit.damage : 0,
-        specialChargeAfterFirst: startRes.state.player.specialCharge,
+        specialChargeAfterFirst,
       };
     };
 
-    const daggerRes = runHoldWindow('rogue_dagger');
-    const swordRes = runHoldWindow('iron_sword');
-    const staffRes = runHoldWindow('arcane_staff');
-    const gsRes = runHoldWindow('obsidian_greatsword');
+    const daggerRes = runTapWindow('rogue_dagger');
+    const swordRes = runTapWindow('iron_sword');
+    const staffRes = runTapWindow('arcane_staff');
+    const gsRes = runTapWindow('obsidian_greatsword');
 
     expect(daggerRes.hitCount).toBeGreaterThan(swordRes.hitCount);
     expect(swordRes.hitCount).toBeGreaterThan(gsRes.hitCount);
@@ -1928,20 +2049,20 @@ describe('Pure Combat Simulation Engine', () => {
     let state = createCombatState(loadout, createCompanionSystem([]), 1, getWaveEnemyDefinitions(1));
     state = spawnCombatEnemy(state, ENEMIES_BY_ID.road_bandit, 0);
 
-    // Trigger primary Sword swing -> 0.15s commit
+    // Trigger primary Sword swing -> 0.20s commit
     const swung = triggerPlayerAttack(state, () => 0.99).state;
-    expect(swung.player.attackCommitRemainingSec).toBeCloseTo(0.15, 4);
+    expect(swung.player.attackCommitRemainingSec).toBeCloseTo(0.2, 4);
 
-    // Early mid-swing press (0.10s left > 0.045s) is strictly rejected
+    // Early mid-swing press (0.15s left > 0.045s) is strictly rejected
     const midSwing = tickCombat(swung, 0.05, () => 0.99).state;
-    expect(midSwing.player.attackCommitRemainingSec).toBeCloseTo(0.1, 4);
+    expect(midSwing.player.attackCommitRemainingSec).toBeCloseTo(0.15, 4);
     const rejected = pressPlayerDefend(midSwing);
     expect(rejected.state).toBe(midSwing);
     expect(rejected.state.player.defendHeld).toBe(false);
     expect(rejected.state.player.defendBufferRemainingSec).toBe(0);
 
     // Tail-end press (0.03s left <= 0.045s) buffers cleanly and executes automatically when commit clears
-    const tailSwing = tickCombat(midSwing, 0.07, () => 0.99).state;
+    const tailSwing = advanceCombat(midSwing, 0.12, 0.04, () => 0.99).state;
     expect(tailSwing.player.attackCommitRemainingSec).toBeCloseTo(0.03, 4);
     const buffered = pressPlayerDefend(tailSwing).state;
     expect(buffered.player.defendHeld).toBe(false);

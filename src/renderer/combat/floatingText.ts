@@ -1,4 +1,4 @@
-import type { CombatState } from '../../engine';
+import { WAVES_PER_BIOME, type CombatState } from '../../engine';
 import { FLOATING_TEXT_TUNING, getRefScale, TIMING_TUNING } from './constants';
 import type {
   FloatingText,
@@ -525,10 +525,22 @@ export function drawWaveOutroBanner(
   ctx.fillRect(-w * 0.4, -ribbonH * 0.5, w * 0.8, 2.5 * refScale);
   ctx.fillRect(-w * 0.4, ribbonH * 0.5 - 2.5 * refScale, w * 0.8, 2.5 * refScale);
 
-  const headline = combat.isBossWave ? 'BOSS DEFEATED!' : 'WAVE CLEAR!';
-  const subline = combat.isBossWave
+  const isRoadBossVictory = combat.isBossWave && combat.waveNumber === WAVES_PER_BIOME;
+  const isEndlessBoss = combat.isBossWave && combat.waveNumber > WAVES_PER_BIOME;
+  const headline = isRoadBossVictory
+    ? 'BOSS DEFEATED!'
+    : isEndlessBoss
+      ? 'ENDLESS BOSS SLAIN!'
+      : combat.isMidBossWave
+        ? 'CHAMPION DEFEATED!'
+        : 'WAVE CLEAR!';
+  const subline = isRoadBossVictory
     ? 'ROAD CONQUERED • +1 ASCENSION KEY'
-    : `WAVE ${combat.waveNumber} COMPLETE • COLLECTING LOOT`;
+    : isEndlessBoss
+      ? `WAVE ${combat.waveNumber} COMPLETE • COLLECTING EPIC LOOT`
+      : combat.isMidBossWave
+        ? 'MID-BOSS CLEARED • RARE+ LOOT & COMPANION BOX'
+        : `WAVE ${combat.waveNumber} COMPLETE • COLLECTING LOOT`;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

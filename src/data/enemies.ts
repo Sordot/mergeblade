@@ -9,10 +9,10 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Road Bandit',
     archetype: 'bandit',
     maxHp: 215,
-    attackDamage: 14,
+    attackDamage: 24,
     approachDurationSec: 0.75,
     firstIdleSec: 0.2,
-    betweenMoveIdleSec: 0.24,
+    betweenMoveIdleSec: 0.22,
     openerMoveId: 'quick_slash',
     moves: [
       {
@@ -49,10 +49,10 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Dire Boar',
     archetype: 'boar',
     maxHp: 190,
-    attackDamage: 15,
+    attackDamage: 26,
     approachDurationSec: 0.62,
     firstIdleSec: 0.08,
-    betweenMoveIdleSec: 0.2,
+    betweenMoveIdleSec: 0.18,
     openerMoveId: 'gore_charge',
     moves: [
       {
@@ -91,10 +91,10 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Iron Brute',
     archetype: 'brute',
     maxHp: 280,
-    attackDamage: 17,
+    attackDamage: 30,
     approachDurationSec: 0.88,
     firstIdleSec: 0.24,
-    betweenMoveIdleSec: 0.28,
+    betweenMoveIdleSec: 0.25,
     openerMoveId: 'shield_bash',
     moves: [
       {
@@ -141,10 +141,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Iron Shieldbearer',
     archetype: 'shieldbearer',
     maxHp: 255,
-    attackDamage: 15,
+    attackDamage: 24,
     approachDurationSec: 0.86,
     firstIdleSec: 0.22,
-    betweenMoveIdleSec: 0.32,
+    betweenMoveIdleSec: 0.28,
     openerMoveId: 'bulwark_bash',
     isArmored: true,
     moves: [
@@ -184,10 +184,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Shadow Stalker',
     archetype: 'stalker',
     maxHp: 195,
-    attackDamage: 16,
+    attackDamage: 25,
     approachDurationSec: 0.58,
     firstIdleSec: 0.14,
-    betweenMoveIdleSec: 0.24,
+    betweenMoveIdleSec: 0.21,
     openerMoveId: 'phantom_lunge',
     moves: [
       {
@@ -226,10 +226,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Bone Slinger',
     archetype: 'bone_slinger',
     maxHp: 185,
-    attackDamage: 14,
+    attackDamage: 22,
     approachDurationSec: 0.9,
     firstIdleSec: 0.2,
-    betweenMoveIdleSec: 0.28,
+    betweenMoveIdleSec: 0.25,
     openerMoveId: 'bone_kick',
     approachShot: {
       triggerDistance: 0.55,
@@ -269,10 +269,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Plague Alchemist',
     archetype: 'plague_alchemist',
     maxHp: 210,
-    attackDamage: 16,
+    attackDamage: 25,
     approachDurationSec: 0.85,
     firstIdleSec: 0.22,
-    betweenMoveIdleSec: 0.3,
+    betweenMoveIdleSec: 0.27,
     openerMoveId: 'acid_lob',
     moves: [
       {
@@ -302,10 +302,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Frost Revenant',
     archetype: 'frost_revenant',
     maxHp: 225,
-    attackDamage: 15,
+    attackDamage: 24,
     approachDurationSec: 0.72,
     firstIdleSec: 0.16,
-    betweenMoveIdleSec: 0.26,
+    betweenMoveIdleSec: 0.23,
     openerMoveId: 'rime_slash',
     moves: [
       {
@@ -345,10 +345,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Magma Sentinel',
     archetype: 'magma_sentinel',
     maxHp: 270,
-    attackDamage: 17,
+    attackDamage: 27,
     approachDurationSec: 0.88,
     firstIdleSec: 0.24,
-    betweenMoveIdleSec: 0.3,
+    betweenMoveIdleSec: 0.27,
     openerMoveId: 'magma_slam',
     moves: [
       {
@@ -377,10 +377,10 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
     name: 'Valkyrie Lancer',
     archetype: 'valkyrie_lancer',
     maxHp: 235,
-    attackDamage: 16,
+    attackDamage: 25,
     approachDurationSec: 0.6,
     firstIdleSec: 0.14,
-    betweenMoveIdleSec: 0.24,
+    betweenMoveIdleSec: 0.21,
     openerMoveId: 'valkyrie_thrust',
     moves: [
       {
@@ -420,18 +420,19 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
 ] as const;
 
 /**
- * Wave 5 Road Bosses — single climactic encounter with Phase 2 Enrage at 50% HP.
+ * Wave 10 Road Bosses — single climactic encounter with Phase 2 Enrage at 50% HP,
+ * tuned for 10-wave merged builds.
  */
 export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
   {
     id: 'iron_warlord',
     name: 'Iron Warlord',
     archetype: 'warlord_boss',
-    maxHp: 9400,
-    attackDamage: 22,
+    maxHp: 24500,
+    attackDamage: 44,
     approachDurationSec: 0.95,
     firstIdleSec: 0.35,
-    betweenMoveIdleSec: 0.35,
+    betweenMoveIdleSec: 0.31,
     openerMoveId: 'warlord_slam',
     isBoss: true,
     moves: [
@@ -480,11 +481,11 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
     id: 'mire_hydra_boss',
     name: 'Mire Hydra',
     archetype: 'mire_hydra_boss',
-    maxHp: 11800,
-    attackDamage: 24,
+    maxHp: 23000,
+    attackDamage: 48,
     approachDurationSec: 0.88,
     firstIdleSec: 0.28,
-    betweenMoveIdleSec: 0.32,
+    betweenMoveIdleSec: 0.29,
     openerMoveId: 'venom_snap',
     isBoss: true,
     moves: [
@@ -536,11 +537,11 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
     id: 'cinder_behemoth',
     name: 'Cinder Behemoth',
     archetype: 'behemoth_boss',
-    maxHp: 11800,
-    attackDamage: 28,
+    maxHp: 25500,
+    attackDamage: 56,
     approachDurationSec: 0.82,
     firstIdleSec: 0.24,
-    betweenMoveIdleSec: 0.3,
+    betweenMoveIdleSec: 0.27,
     openerMoveId: 'molten_charge',
     isBoss: true,
     moves: [
@@ -589,11 +590,11 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
     id: 'glacier_sovereign_boss',
     name: 'Glacier Sovereign',
     archetype: 'glacier_sovereign_boss',
-    maxHp: 10600,
-    attackDamage: 30,
+    maxHp: 25500,
+    attackDamage: 60,
     approachDurationSec: 0.88,
     firstIdleSec: 0.28,
-    betweenMoveIdleSec: 0.3,
+    betweenMoveIdleSec: 0.27,
     openerMoveId: 'frost_halberd',
     isArmored: true,
     isBoss: true,
@@ -645,11 +646,11 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
     id: 'obsidian_warden',
     name: 'Obsidian Warden',
     archetype: 'warden_boss',
-    maxHp: 13800,
-    attackDamage: 34,
+    maxHp: 30500,
+    attackDamage: 68,
     approachDurationSec: 0.9,
     firstIdleSec: 0.28,
-    betweenMoveIdleSec: 0.32,
+    betweenMoveIdleSec: 0.28,
     openerMoveId: 'citadel_breaker',
     isArmored: true,
     isBoss: true,

@@ -310,13 +310,13 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     expect(flameLoadout.activeSetBonuses.some((s) => s.id === 'set_flame_2')).toBe(true);
     expect(flameLoadout.statusProfile.burnTickIntervalSec).toBeCloseTo(0.4, 3);
 
-    // 2x Bastion (+10% Max HP) + Duelist Buckler (+0.06s Parry window & +15% Punish) + Iron Warhammer (0.54s swing)
+    // 2x Bastion (+10% Max HP) + Duelist Buckler (+0.06s Parry window & +15% Punish) + Iron Warhammer (0.80s swing)
     let tankGrid = createEmptyGrid();
     tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.iron_warhammer, 'common', 'ham'), 0, 0, 0);
     tankGrid = placeItem(tankGrid, createItemInstance(ITEMS_BY_ID.parry_buckler, 'common', 'bck'), 0, 1, 0);
     const singleBastion = computePlayerLoadout(tankGrid);
     expect(singleBastion.weaponArchetype).toBe('warhammer');
-    expect(singleBastion.attackCooldownSec).toBeCloseTo(0.54, 3);
+    expect(singleBastion.attackCooldownSec).toBeCloseTo(0.8, 3);
     expect(singleBastion.punishDamageMultiplier).toBeCloseTo(1.65, 3);
     expect(singleBastion.activeSetBonuses.some((s) => s.id === 'set_bastion_2')).toBe(false);
 
@@ -462,21 +462,21 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     });
   });
 
-  it('derives exact per-weapon tempo, commitment, stagger, and charge multiplier for all 6 weapons + unarmed and Runic Staff elemental synergy', () => {
+  it('derives exact per-weapon tempo, commitment, base ATK, stagger, and charge multiplier for all 6 weapons + unarmed and Runic Staff elemental synergy', () => {
     const empty = computePlayerLoadout(createEmptyGrid());
     expect(empty.primaryWeaponArchetype).toBe('unarmed');
-    expect(empty.attackCooldownSec).toBe(0.35);
-    expect(empty.attackCommitSec).toBe(0.15);
+    expect(empty.attackCooldownSec).toBe(0.56);
+    expect(empty.attackCommitSec).toBe(0.2);
     expect(empty.staggerSec).toBe(0);
     expect(empty.chargeGainMultiplier).toBe(1.0);
 
     const cases = [
-      { id: 'rogue_dagger', arch: 'dagger', cd: 0.24, commit: 0.1, stagger: 0, charge: 1.0 },
-      { id: 'iron_sword', arch: 'sword', cd: 0.35, commit: 0.15, stagger: 0, charge: 1.0 },
-      { id: 'woodcutter_axe', arch: 'axe', cd: 0.44, commit: 0.19, stagger: 0.08, charge: 1.0 },
-      { id: 'iron_warhammer', arch: 'warhammer', cd: 0.54, commit: 0.22, stagger: 0.16, charge: 1.0 },
-      { id: 'arcane_staff', arch: 'arcane_staff', cd: 0.58, commit: 0.23, stagger: 0.18, charge: 1.3 },
-      { id: 'obsidian_greatsword', arch: 'greatsword', cd: 0.62, commit: 0.25, stagger: 0.22, charge: 1.0 },
+      { id: 'rogue_dagger', arch: 'dagger', cd: 0.42, commit: 0.15, baseAtk: 16, stagger: 0, charge: 1.0 },
+      { id: 'iron_sword', arch: 'sword', cd: 0.56, commit: 0.2, baseAtk: 21, stagger: 0, charge: 1.0 },
+      { id: 'woodcutter_axe', arch: 'axe', cd: 0.68, commit: 0.24, baseAtk: 27, stagger: 0.1, charge: 1.0 },
+      { id: 'iron_warhammer', arch: 'warhammer', cd: 0.8, commit: 0.28, baseAtk: 34, stagger: 0.18, charge: 1.0 },
+      { id: 'arcane_staff', arch: 'arcane_staff', cd: 0.85, commit: 0.29, baseAtk: 35, stagger: 0.2, charge: 1.3 },
+      { id: 'obsidian_greatsword', arch: 'greatsword', cd: 0.92, commit: 0.32, baseAtk: 41, stagger: 0.25, charge: 1.0 },
     ] as const;
 
     for (const c of cases) {
@@ -491,6 +491,7 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
       expect(loadout.primaryWeaponArchetype).toBe(c.arch);
       expect(loadout.attackCooldownSec).toBeCloseTo(c.cd, 3);
       expect(loadout.attackCommitSec).toBeCloseTo(c.commit, 3);
+      expect(loadout.attackDamage).toBe(BASE_PLAYER_ATTACK_DAMAGE + c.baseAtk);
       expect(loadout.staggerSec).toBeCloseTo(c.stagger, 3);
       expect(loadout.chargeGainMultiplier).toBeCloseTo(c.charge, 3);
     }
