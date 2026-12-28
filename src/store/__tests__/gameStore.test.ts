@@ -641,8 +641,80 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(fuseFlash).not.toBeNull();
     expect(fuseFlash!.instanceId).toBe(fused.instanceId);
     expect(fuseFlash!.newLevel).toBe(2);
+    expect(fuseFlash!.wasFused).toBe(true);
+    expect(fuseFlash!.role).toBe('attack');
 
     useGameStore.getState().clearLastCompanionFuse();
     expect(useGameStore.getState().lastCompanionFuse).toBeNull();
+
+    // Recruiting a brand-new companion (templateRoll 0.99 -> sun_wisp) also emits arrival pulse metadata on dismiss
+    const recruited = useGameStore.getState().openCompanionBox(createSequenceRng([0.5, 0.99]));
+    expect(recruited.id).not.toBe('ember_fox');
+    expect(useGameStore.getState().pendingCompanionReveal?.wasFused).toBe(false);
+    useGameStore.getState().dismissCompanionReveal();
+    expect(useGameStore.getState().lastCompanionFuse).toMatchObject({
+      instanceId: recruited.instanceId,
+      newLevel: 1,
+      wasFused: false,
+      role: recruited.type,
+    });
+  });
+
+  it('tracks non-blocking rapid chain-merges in activeMergeEffects with polyomino geometry and dismisses individually', () => {
+    useGameStore.getState().clearGrid();
+    // Seed 5 pairs of items (including a 1x3 greatsword rotated 90° horizontally) to test rapid back-to-back chain merges
+    const gsA = createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'common', 'gs_a');
+    const gsB = createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'common', 'gs_b');
+    let grid = placeItem(createEmptyGrid(), gsA, 1, 2, 90);
+    for (let i = 0; i < 4; i++) {
+      const ember = createItemInstance(ITEMS_BY_ID.ember_stone, 'common', `ember_g_${i}`);
+      grid = placeItem(grid, ember, 4, i, 0);
+    }
+    const trayItems = [
+      gsB,
+      ...Array.from({ length: 4 }, (_, i) =>
+        createItemInstance(ITEMS_BY_ID.ember_stone, 'common', `ember_t_${i}`),
+      ),
+    ];
+    const beforeLoadout = computePlayerLoadout(grid);
+    useGameStore.setState({
+      grid,
+      loadout: beforeLoadout,
+      combat: { ...useGameStore.getState().combat, loadout: beforeLoadout },
+      lootTray: trayItems,
+    });
+
+    // Merge 1: 1x3 Greatsword rotated 90° at (1,2)..(1,4) -> verify exact 3-cell polyomino centroid
+    expect(useGameStore.getState().mergeFromTray('gs_b', 'gs_a', () => 0.5)).toBe(true);
+    const firstFx = useGameStore.getState().activeMergeEffects[0];
+    expect(firstFx).toBeDefined();
+    expect(firstFx.occupiedCells).toHaveLength(3);
+    expect(firstFx.centerRow).toBe(1);
+    expect(firstFx.centerCol).toBe(3);
+    expect(firstFx.tierNumber).toBe(2);
+
+    // Rapidly chain-merge 4 more pairs without waiting for previous animations to clear
+    for (let i = 0; i < 4; i++) {
+      expect(
+        useGameStore.getState().mergeFromTray(`ember_t_${i}`, `ember_g_${i}`, () => 0.5),
+      ).toBe(true);
+    }
+
+    // Ring retains the 4 most recent concurrent celebrations without blocking merges
+    const activeAfterFive = useGameStore.getState().activeMergeEffects;
+    expect(activeAfterFive).toHaveLength(4);
+    expect(activeAfterFive.some((fx) => fx.id === firstFx.id)).toBe(false);
+
+    // Dismissing one effect removes only that entry while keeping sibling celebrations intact
+    const secondToDismiss = activeAfterFive[0].id;
+    useGameStore.getState().dismissMergeEffect(secondToDismiss);
+    expect(useGameStore.getState().activeMergeEffects).toHaveLength(3);
+    expect(
+      useGameStore.getState().activeMergeEffects.some((fx) => fx.id === secondToDismiss),
+    ).toBe(false);
+
+    useGameStore.getState().clearLastMergeEffect();
+    expect(useGameStore.getState().activeMergeEffects).toHaveLength(0);
+    expect(useGameStore.getState().lastMergeEffect).toBeNull();
   });
 });

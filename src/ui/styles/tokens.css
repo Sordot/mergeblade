@@ -105,7 +105,8 @@
   --menu-slab-bot: #160e26;
   --menu-slab-border: #4b3570;
   --menu-slab-border-gilded: #8c6c2d;
-  --menu-slab-bevel: #090510;
+  --menu-slab-bevel: #2a1c42;
+  --menu-slab-bevel-gilded: #5c4217;
 }
 
 /* ==========================================================================
@@ -146,7 +147,8 @@
   --menu-slab-bot: #19100b;
   --menu-slab-border: #6b4423;
   --menu-slab-border-gilded: #b46e1e;
-  --menu-slab-bevel: #0b0603;
+  --menu-slab-bevel: #3b2416;
+  --menu-slab-bevel-gilded: #6e3d12;
 }
 
 /* Unlocked at 5 Feats: Abyssal Crown ('obsidian_citadel' saved ID — Royal Violet & Crimson-Gold) */
@@ -181,7 +183,8 @@
   --menu-slab-bot: #12081c;
   --menu-slab-border: #5b2c82;
   --menu-slab-border-gilded: #a8425e;
-  --menu-slab-bevel: #06020b;
+  --menu-slab-bevel: #34174f;
+  --menu-slab-bevel-gilded: #692238;
 }
 
 /* ==========================================================================

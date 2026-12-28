@@ -7,8 +7,8 @@ Mergeblade enforces a strict unidirectional architecture keeping the simulation 
 ```text
 public/
 ├── manifest.webmanifest  # Installable PWA manifest (standalone, obsidian #0b0712 theme, 192px & 512px maskable icons)
-├── sw.js                 # Production Service Worker (mergeblade-offline-v8) precaching app shell + all 65 sprite/icon assets (68 URLs)
-└── assets/               # 65 Aseprite pixel-art PNG/JSON assets (10 17-frame 1088x64 standard foes, 5 22-frame 1408x64 Road Bosses, 2 obsidian chests, 2 companion boxes, 7 foreground weapons, items, companions, icons)
+├── sw.js                 # Production Service Worker (mergeblade-offline-v9) precaching app shell + all 75 sprite/icon assets (78 URLs)
+└── assets/               # 75 Aseprite pixel-art PNG/JSON assets (10 17-frame 1088x64 standard foes, 5 22-frame 1408x64 Road Bosses, 5 320x160 biome vistas, 5 48x64 roadside props, 2 obsidian chests, 2 companion boxes, 7 foreground weapons, items, companions, icons)
 src/
 ├── engine/      # 100% pure TypeScript simulation (ZERO DOM, React, Canvas, Audio, LocalStorage, or Zustand imports)
 │   ├── types.ts       # Shared domain models (GridState, EnemyMove, EnemyStatusState, RoadChoice, DailyChallengeConfig, MetaProfile, CombatEvent)
@@ -26,7 +26,7 @@ src/
 │   ├── feats.ts       # 8 zero-power-creep Mastery Feats & unlockable cosmetic UI theme milestones (Obsidian & Gold default)
 │   └── meta.ts        # Permanent MetaProfile, Ascension Keys, Camp Upgrades, Class unlocks, Codex discoveries, 10-run history
 ├── data/        # Static catalogs (items.ts, enemies.ts, biomes.ts with 5 Biomes & Endless Wave 6+ scaling, classes.ts)
-├── assets/      # Typed SpriteAtlas manifest & async preloader (9-tag 17f 1088x64 standard foes & 11-tag 22f 1408x64 Road Bosses + env chests/companion boxes + procedural fallbacks)
+├── assets/      # Typed SpriteAtlas manifest & async HTMLImageElement preloader (9-tag 17f 1088x64 standard foes, 11-tag 22f 1408x64 Road Bosses, 5 320x160 biome vistas + 5 48x64 roadside props, chests/companion boxes + procedural fallbacks; zero createImageBitmap)
 ├── audio/       # Mastered Web Audio engine: DynamicsCompressorNode soft limiter + anti-fatigue jitter + pentatonic defenseStreak ladder (sfx.ts), 4-state adaptive procedural Obsidian BGM with -8 dB fanfare ducking (bgm.ts), & mobile haptics (haptics.ts)
 ├── store/       # Sliced Zustand bridge + decoupled live combat ref + versioned localStorage persistence & Save Export/Import
 │   ├── gameStore.ts           # Store composition + shared deriveAndSyncCombat single source of truth
@@ -43,7 +43,7 @@ src/
 │   └── combat/
 │       ├── constants.ts       # Centralized feel/visual tuning (camera amplitudes, hitstop, telegraph rings, floating-text zones, perspective anchors)
 │       ├── types.ts           # Shared renderer runtime types (FloatingTextState, VerdictBanner, AmbientParticle, HitParticle, WeaponAnimState)
-│       ├── roadRenderer.ts    # Biome skies, moon/mountains, 0.35x parallax silhouettes, perspective road & 5-biome roadside props
+│       ├── roadRenderer.ts    # Pixel-art 320x160 biome vistas (nearest-neighbor horizon-anchored cover-crop, ±8px camera-linked parallax), cached zero-allocation perspective road gradients, & scrolling 48x64 mirrored roadside props with procedural fallbacks
 │       ├── particles.ts       # Fixed-pool biome weather, KO/impact bursts, and enemy status micro-particles
 │       ├── enemyRenderer.ts   # Variant-aware 17f/22f state-driven sprite playback (primary/alt/signature telegraph & strike, 200ms Boss signature follow-through), Boss signature rune sigil + stateless impact VFX, 3-layer grounded contact shadows, hit-flash, auras, delayed gold HP ghost bar, status pills
 │       ├── telegraphAnchors.ts # Pixel-verified 64x64 frame-6 (primary), frame-14 (alt), & frame-19 (Boss signature) strike-apex coordinates for all 15 enemies/bosses + per-move overrides & viewport/HUD clamping
@@ -52,14 +52,14 @@ src/
 │       └── floatingText.ts    # 3-zone spatial text manager, hard 2px obsidian drop shadows, elastic pop-in physics, ballistic arcs, 180ms tick coalescing, chamfered obsidian Verdict Pills & Wave Outro banner
 └── ui/          # React 19 views + modular Obsidian & Gold design system (`src/ui/styles/{tokens,primitives,title,combat,backpack,modals}.css`)
                  # TitleScreen (+ ambient TitleBackdropCanvas + WorldMap), lazy-split modals/overlays (CodexModal, CampModal, SettingsModal, RunSummaryModal, ChestRevealOverlay, CompanionBoxOverlay, SandboxToolbar),
-                 # CombatViewport/CombatHUD (+ gold HP ghost bars, defenseStreak badge, radial conic sweeps), CompanionBar (+ fusion celebration),
-                 # Center-stage RoadForkBar, zero-scroll BackpackDrawer/BackpackGrid (+ RouteStrip, vivid rarity polyominoes, molten-gold SVG synergy beams, hover tooltips, Stat-Delta Preview Pills, Merge Celebration VFX)
+                 # CombatViewport/CombatHUD (+ gold HP ghost bars, defenseStreak badge, radial conic sweeps), CompanionBar (+ role-tinted recruitment arrival & Star-Up Fusion celebration),
+                 # Center-stage RoadForkBar, zero-scroll BackpackDrawer/BackpackGrid (+ RouteStrip, vivid rarity polyominoes, molten-gold SVG synergy beams, hover tooltips, Stat-Delta Preview Pills, Multi-Slot Molten-Anvil Merge Alchemy VFX)
 scripts/
 ├── probe.ts            # Standalone 60fps balance probe (Wave 1 5-policy + `--full` 6-Weapon, 5-Biome x A0/A2 Bosses, 3-Class Wave 1 & Endless Wave 10/15/20 Boss suite)
 ├── run-probe.cjs       # Esbuild runner wired to `npm run probe`
 ├── bench-perf.ts       # Repeatable micro-benchmark suite (combat hot loop, packed grid loadout/preview, Zustand commit rate)
 ├── run-bench.cjs       # Esbuild runner wired to `npm run bench`
-├── probe-assets.cjs    # Dev server + 65-URL HTTP 200 + Service Worker precache parity verifier wired to `npm run probe:assets`
+├── probe-assets.cjs    # Dev server + 79-URL HTTP 200 + 1088x64/1408x64 enemy & 320x160/48x64 biome asset contract + SW precache verifier wired to `npm run probe:assets`
 └── check-boundaries.mjs # Automated `src/engine/` purity & zero-`ctx.shadowBlur` guard wired into `npm run verify`
 ```
 
@@ -147,6 +147,10 @@ scripts/
   - **Runesmith (Twilight Road clear or 1 Key):** `Iron Warhammer` + `Ember Stone` + `Moss Sprite`; *Master Crafter* (`+25` starting Scrap, `+15%` salvage Scrap).
 - **Obsidian & Gold Modular Design System (`src/ui/styles/`):** Split cleanly into six deterministic stylesheets (`tokens.css`, `primitives.css`, `title.css`, `combat.css`, `backpack.css`, `modals.css`) built on purplish-black obsidian surfaces (`#08050e`–`#2a1d44`) and shining gold veins (`#a6741b`–`#ffe793`) using razor-sharp inline SVG data-URI fracture motifs, strict `tabular-nums` across all live numeric readouts, unified accessible `:focus-visible` shining-gold focus rings, 4-side mobile safe-area insets, and choreographed compositor modal/biome entrance transitions. All foil shimmers, gold sweeps, chest/merge animations, drag tilt, and camera motion degrade cleanly under `[data-reduced-motion='true']`.
 - **Backpack UX & Tactile Kinematics (`src/engine/grid.ts`, `src/engine/loadout.ts`, `src/ui/BackpackDrawer.tsx`, `src/ui/BackpackGrid.tsx`, `src/ui/LootTray.tsx`):** Velocity-driven drag tilt (`±4.5deg`), `1.04x` lifted elevation, `120ms` elastic socket settle thumps (`lastPlacedEffect`), smooth `110ms` `90°` rotation spins (`lastRotatedEffect`), `180ms` invalid-drop micro-shakes (`lastInvalidShake`), `240ms` Scrap Forge anvil flashes, and smart `12px` viewport-clamped hover tooltips (flipping left near the right edge and upward above bottom Loot Tray cards). Instant shining-gold **Merge-Twin Beacons** (`✦ MERGE`) highlight mergeable twins on hover/select/drag independently from arcane cyan-violet Synergy-Partner hints and molten-gold SVG synergy beams.
+- **Reward & Progression Ceremonies (`ChestRevealOverlay.tsx`, `BackpackGrid.tsx`, `CompanionBoxOverlay.tsx`, `CompanionBar.tsx`):**
+  - **Loot Chest Opening Choreography:** 3-stage peak-rarity-tinted reveal (`drop` gravity squash + iron thud -> `rattle` with glowing SVG lid-seam pressure fissures -> rarity-escalated `burst` shatter ring, counter-rotating sunbeams on Rare+, Legendary supernova flash, staggered arc-fan item cards with live `canMergeItems` **`✦ MERGE`** twin glints, and instant tap/Space fast-skip + bag-swoop claim exit).
+  - **7×7 Grid Merge Alchemy:** Non-blocking bounded ring (`activeMergeEffects`, up to `4` overlapping chain-merges) driving exact polyomino-footprint seam crucible flashes, centroid anvil shock-rings + rarity spark sprays, temporary white-gold surge across connected SVG synergy beams, board-rim flares on Rare+, and chunky `>= 12px` floating tier/stat callouts (`0ms` input lock).
+  - **Companion Soul-Seal & Star-Up Fusion:** Levitating reliquary over counter-rotating geometric SVG rune sigils + role-tinted aura (**Attack** crimson-gold, **Defend** cyan-gold, **Heal** emerald-gold), splitting into either a radiant summoning pillar for new allies or a twin-crest convergence + 3-socket `★ → ★★ → ★★★ MAX!` star-ignition ceremony, followed by arrival/fusion celebrations in `CompanionBar.tsx`.
 - **Multi-Attack 17f / 22f Enemy Animation Pipeline & Boss Signature VFX (`src/assets/sprites.ts`, `src/renderer/combat/enemyRenderer.ts`, `src/audio/sfx.ts`):** All 10 standard enemies use `1088×64` strips (`17 × 64×64`, 9 tags: base 7 + `telegraph_alt` 12–14, `strike_alt` 15–16) and all 5 Road Bosses use `1408×64` strips (`22 × 64×64`, 11 tags adding `telegraph_sig` 17–19, `strike_sig` 20–21), preserving frames `0–11` in place so `CodexModal` and `WorldMap` `auto 64px` portraits stay pixel-perfect. Moves carry a pure `animVariant?: 'primary' | 'alt' | 'signature'` tag; Boss `signature` telegraphs draw a pulsing ground rune sigil + converging motes + low Web Audio swell (`playBossSignatureTelegraph`), and impacts trigger a `200ms` strike hold, `280ms` stateless zero-`shadowBlur` biome-themed shockwave/spell VFX, and sub-bass chord (`playBossSignatureImpact`), all simplifying cleanly under Reduced Motion.
 - **Mastered Audio & Adaptive Procedural BGM (`src/audio/sfx.ts`, `src/audio/bgm.ts`):** All SFX and BGM voices route through a shared `DynamicsCompressorNode` soft limiter (`-14 dB` threshold, `10:1` ratio) to prevent clipping during stacked combat bursts. Repetitive cues apply `±4%–6%` pitch/filter jitter; unified rhythmic telegraph cues play a grounded metallic blade-draw on wind-up, a crisp tension click on feint holds (`playFeintClick`), a musical high shining-gold glint chime when the `0.28s` Perfect Defend window opens (`playSweetSpotGlint`), and a 6-step dark minor pentatonic `defenseStreak` ladder on consecutive Perfect Defends. `bgm.ts` synthesizes a zero-asset D-minor adaptive score cross-fading smoothly across `menu`, `backpack`, `combat`, and `boss` (intensifying on `boss_enraged`), ducking `-8 dB` on fanfares and suspending cleanly when `document.hidden`.
 - **Codex, Run History & Mastery Feats (`src/engine/feats.ts`, `src/ui/CodexModal.tsx`):** Auto-records `discoveredItemIds`, `discoveredEnemyIds`, and the 10 most recent runs (`runHistory`) in `mergeblade_meta_v1`. Eight zero-power-creep **Mastery Feats** unlock alternate cosmetic themes (**Obsidian & Gold** default, **Gilded Forge** at 2 Feats, **Abyssal Crown** at 5 Feats — preserving backwards-compatible saved theme IDs).
@@ -158,7 +162,7 @@ scripts/
   - `mergeblade_run_v1`: Between-waves Resume Run snapshot (grid, tray, companions, Scrap, Road Forks, Endless/Daily state).
   - `mergeblade_settings_v1`: `UserSettings` (`reducedMotion`, `highContrastTelegraphs`, `hapticsEnabled`, `sfxVolume`, `muted`, `bgmVolume`, `bgmMuted`, `uiTheme`, custom `keybinds`) plus schema-validated Save Export/Import JSON.
 - **Accessibility:** Reduced Motion disables/snaps gold sweeps, foil shimmers, chest/merge VFX, drag tilt/shakes, camera motion, rolling counters, and weather density; High-Contrast Telegraphs adds geometric shapes (`■ HOLD` / `▲ TAP`), `1.35x` thicker rings, and text status pills (`BRN`/`CHL`/`BLD`/`SHK`); custom desktop keybinds dynamically update all HUD keycap badges.
-- **PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx`):** Obsidian `#0b0712` theme/background colors; Service Worker (`mergeblade-offline-v8`) registered in production builds only (`import.meta.env.PROD`). Precaches app shell + all 65 sprites/icons in `public/assets/` (68 URLs total; 69 probed including `/sw.js`) using cache-first for `/assets/` (including hashed production JS/CSS chunks) and network-first with cached fallback for navigations.
+- **PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx`):** Obsidian `#0b0712` theme/background colors; Service Worker (`mergeblade-offline-v9`) registered in production builds only (`import.meta.env.PROD`). Precaches app shell + all 75 sprites/icons in `public/assets/` (78 URLs total; 79 probed including `/sw.js`) using cache-first for `/assets/` (including hashed production JS/CSS chunks) and network-first with cached fallback for navigations.
 - **Dev-Only Live Feel Tuner (`?dev=1` -> `SandboxToolbar.tsx`, `src/renderer/combat/constants.ts`):** Exposes real-time sliders for hitstop scale, camera lunge/sway, camera shake, telegraph ring ease-in exponent (`1.22` default), feint shudder, and window-open peak flash opacity, plus 6 instant weapon-swap buttons (`Dagger`..`Greatsword`), `Reset Defaults`, and `Copy JSON` export straight back into `constants.ts` (strictly isolated inside `src/renderer/`, keeping `src/engine/` pure).
 
 ---
@@ -184,7 +188,7 @@ npm run verify
 # Full 60fps balance suite (Wave 1 4-Policy + 5-Biome x Ascension 0/2 Bosses + 3-Class + Endless Wave 5/10/15)
 npm run probe
 
-# Dev server HTTP 200 + Service Worker precache parity probe (65 URLs)
+# Dev server HTTP 200 + asset dimension contracts + Service Worker precache parity probe (79 URLs)
 npm run probe:assets
 
 # Repeatable micro-benchmark suite (10k combat ticks, 5k packed grid loadout/preview calls, 600-frame commit rate)

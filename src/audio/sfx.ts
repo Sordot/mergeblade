@@ -772,86 +772,260 @@ export class ProceduralSfxEngine {
   }
 
   public playMergeChime(rarity: Rarity): void {
-    if (rarity === 'epic' || rarity === 'legendary') {
-      this.emitFanfareDuck(0.8);
+    if (rarity === 'rare') {
+      this.emitFanfareDuck(0.65);
+    } else if (rarity === 'epic') {
+      this.emitFanfareDuck(0.88);
+    } else if (rarity === 'legendary') {
+      this.emitFanfareDuck(1.12);
     }
+
     this.withActiveContext((ctx, now, master) => {
       const semitones = RARITY_CHIME_SEMITONES[rarity] ?? 0;
-      const root = 440 * Math.pow(2, semitones / 12);
-      this.playTone(ctx, now, 0.22, root, root, 'triangle', 0.16 * master);
-      this.playTone(ctx, now + 0.055, 0.28, root * 1.25, root * 1.25, 'sine', 0.15 * master);
-      this.playTone(ctx, now + 0.11, 0.34, root * 1.5, root * 1.5, 'sine', 0.16 * master);
+      const pitchMult = Math.pow(2, semitones / 12);
+      const anvilMult = Math.pow(2, semitones / 24);
+      const j = this.nextJitter(0.025);
+
+      // Beat 1: Molten obsidian anvil-strike transient (low forge thump + metallic hammer ping)
+      this.playTone(ctx, now, 0.11, 142 * anvilMult, 58, 'sine', 0.17 * master, 2);
+      this.playFilteredNoise(
+        ctx,
+        now,
+        0.08,
+        'bandpass',
+        1820 * anvilMult * j,
+        2.1,
+        0.15 * master,
+        'white',
+        2,
+      );
+      this.playTone(ctx, now + 0.006, 0.15, 720 * anvilMult * j, 710 * anvilMult, 'triangle', 0.13 * master, 2);
+
+      // Beat 2: Rising crystalline harmonic chord scaled by forged rarity tier
+      const root = 440 * pitchMult;
+      this.playTone(ctx, now + 0.04, 0.22, root, root, 'triangle', 0.155 * master, 3);
+      this.playTone(ctx, now + 0.095, 0.28, root * 1.5, root * 1.5, 'sine', 0.15 * master, 3);
+
+      if (rarity === 'rare' || rarity === 'epic' || rarity === 'legendary') {
+        this.playTone(ctx, now + 0.068, 0.26, root * 1.25, root * 1.25, 'sine', 0.145 * master, 3);
+      }
       if (rarity === 'epic' || rarity === 'legendary') {
-        this.playTone(ctx, now + 0.165, 0.42, root * 2.0, root * 2.0, 'triangle', 0.15 * master);
+        this.playTone(
+          ctx,
+          now + 0.145,
+          0.38,
+          root * 2.0,
+          root * 2.004,
+          'triangle',
+          0.15 * master,
+          3,
+        );
+      }
+      if (rarity === 'legendary') {
+        this.playTone(
+          ctx,
+          now + 0.195,
+          0.46,
+          root * 2.5,
+          root * 2.506,
+          'sine',
+          0.135 * master,
+          3,
+        );
       }
     });
   }
 
-  public playChestRattle(): void {
+  public playChestDrop(): void {
     this.withActiveContext((ctx, now, master) => {
-      this.playTone(ctx, now, 0.42, 220, 680, 'sine', 0.11 * master);
-      this.playTone(ctx, now + 0.08, 0.06, 520, 640, 'triangle', 0.08 * master);
-      this.playTone(ctx, now + 0.2, 0.06, 640, 780, 'triangle', 0.09 * master);
-      this.playTone(ctx, now + 0.32, 0.06, 780, 960, 'triangle', 0.11 * master);
+      const j = this.nextJitter(0.035);
+      this.playTone(ctx, now, 0.14, 118 * j, 44, 'sine', 0.2 * master, 2);
+      this.playFilteredNoise(ctx, now, 0.1, 'lowpass', 440 * j, 1.1, 0.14 * master, 'pink', 2);
+      this.playTone(ctx, now + 0.03, 0.055, 960 * j, 740 * j, 'triangle', 0.07 * master, 1);
+    });
+  }
+
+  public playChestRattle(highestRarity: Rarity = 'common'): void {
+    this.withActiveContext((ctx, now, master) => {
+      const semitones = RARITY_CHIME_SEMITONES[highestRarity] ?? 0;
+      const pitchMult = Math.pow(2, semitones / 24);
+      // Pressurized obsidian-iron creak + accelerating latch ticks
+      this.playTone(ctx, now, 0.44, 195 * pitchMult, 620 * pitchMult, 'sine', 0.11 * master, 2);
+      this.playFilteredNoise(ctx, now + 0.05, 0.07, 'bandpass', 1150 * pitchMult, 2.4, 0.075 * master, 'white', 1);
+      this.playTone(ctx, now + 0.08, 0.06, 510 * pitchMult, 640 * pitchMult, 'triangle', 0.085 * master, 2);
+      this.playTone(ctx, now + 0.2, 0.06, 650 * pitchMult, 810 * pitchMult, 'triangle', 0.095 * master, 2);
+      this.playTone(ctx, now + 0.31, 0.07, 810 * pitchMult, 1020 * pitchMult, 'triangle', 0.11 * master, 2);
+      if (highestRarity === 'rare' || highestRarity === 'epic' || highestRarity === 'legendary') {
+        this.playTone(ctx, now + 0.14, 0.34, 440 * pitchMult, 880 * pitchMult, 'sine', 0.085 * master, 2);
+      }
     });
   }
 
   public playChestBurst(highestRarity: Rarity = 'common'): void {
-    this.emitFanfareDuck(0.9);
+    const duckSec =
+      highestRarity === 'legendary'
+        ? 1.35
+        : highestRarity === 'epic'
+          ? 1.15
+          : highestRarity === 'rare'
+            ? 0.95
+            : highestRarity === 'uncommon'
+              ? 0.7
+              : 0.58;
+    this.emitFanfareDuck(duckSec);
     this.withActiveContext((ctx, now, master) => {
-      this.playTone(ctx, now, 0.12, 340, 720, 'triangle', 0.16 * master);
-      this.playTone(ctx, now + 0.06, 0.24, 659.25, 659.25, 'sine', 0.15 * master);
-      this.playTone(ctx, now + 0.12, 0.32, 987.77, 987.77, 'sine', 0.15 * master);
-      if (
-        highestRarity === 'rare' ||
-        highestRarity === 'epic' ||
-        highestRarity === 'legendary'
-      ) {
-        const chordBoost =
-          highestRarity === 'legendary' ? 1.25 : highestRarity === 'epic' ? 1.12 : 1.0;
-        this.playTone(
-          ctx,
-          now + 0.17,
-          0.4,
-          1318.5 * chordBoost,
-          1318.5 * chordBoost,
-          'triangle',
-          0.14 * master,
-        );
-        this.playTone(
-          ctx,
-          now + 0.22,
-          0.46,
-          1567.98 * chordBoost,
-          1567.98 * chordBoost,
-          'sine',
-          0.12 * master,
-        );
+      // Tactile latch-pop transient
+      this.playFilteredNoise(ctx, now, 0.1, 'bandpass', 1720, 1.6, 0.15 * master, 'white', 2);
+      this.playTone(ctx, now, 0.12, 290, 660, 'triangle', 0.16 * master, 3);
+
+      if (highestRarity === 'common') {
+        this.playTone(ctx, now + 0.055, 0.2, 587.33, 587.33, 'triangle', 0.14 * master, 2);
+        this.playTone(ctx, now + 0.115, 0.26, 880.0, 880.0, 'sine', 0.14 * master, 2);
+        return;
       }
+
+      if (highestRarity === 'uncommon') {
+        const notes = [587.33, 739.99, 880.0];
+        notes.forEach((freq, idx) => {
+          this.playTone(
+            ctx,
+            now + 0.05 + idx * 0.055,
+            0.26 + idx * 0.04,
+            freq,
+            freq,
+            idx === 1 ? 'triangle' : 'sine',
+            0.145 * master,
+            2,
+          );
+        });
+        return;
+      }
+
+      if (highestRarity === 'rare') {
+        const notes = [587.33, 739.99, 880.0, 1174.66];
+        notes.forEach((freq, idx) => {
+          this.playTone(
+            ctx,
+            now + 0.045 + idx * 0.06,
+            0.34 + idx * 0.04,
+            freq,
+            freq,
+            idx % 2 === 0 ? 'triangle' : 'sine',
+            0.15 * master,
+            3,
+          );
+        });
+        return;
+      }
+
+      if (highestRarity === 'epic') {
+        this.playTone(ctx, now, 0.24, 96, 48, 'sine', 0.19 * master, 3);
+        const notes = [659.25, 830.61, 987.77, 1244.51, 1318.51];
+        notes.forEach((freq, idx) => {
+          this.playTone(
+            ctx,
+            now + 0.04 + idx * 0.058,
+            0.38 + idx * 0.035,
+            freq,
+            freq * 1.003,
+            idx % 2 === 0 ? 'triangle' : 'sine',
+            0.155 * master,
+            3,
+          );
+        });
+        return;
+      }
+
+      // Legendary supernova fanfare: sub-bass vault boom + radiant 6-note golden cathedral chord
+      this.playTone(ctx, now, 0.3, 110, 42, 'sine', 0.22 * master, 3);
+      this.playFilteredNoise(ctx, now + 0.02, 0.18, 'highpass', 2400, 1.4, 0.13 * master, 'white', 2);
+      const fanfare = [739.99, 932.33, 1108.73, 1479.98, 1864.66, 2217.46];
+      fanfare.forEach((freq, idx) => {
+        this.playTone(
+          ctx,
+          now + 0.04 + idx * 0.062,
+          0.44 + idx * 0.03,
+          freq,
+          freq * 1.004,
+          idx % 2 === 0 ? 'triangle' : 'sine',
+          (idx >= 4 ? 0.125 : 0.16) * master,
+          3,
+        );
+      });
+    });
+  }
+
+  public playChestClaim(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.04);
+      this.playTone(ctx, now, 0.09, 340 * j, 580 * j, 'triangle', 0.13 * master, 2);
+      this.playTone(ctx, now + 0.04, 0.12, 1174.66 * j, 1396.91 * j, 'sine', 0.1 * master, 2);
+    });
+  }
+
+  public playCompanionUnsealSwell(role: 'attack' | 'defend' | 'heal' = 'attack'): void {
+    this.withActiveContext((ctx, now, master) => {
+      const baseFreq = role === 'defend' ? 293.66 : role === 'heal' ? 329.63 : 261.63;
+      // Mystical low-to-high resonant arcane rune swell + subtle crystalline shimmer
+      this.playTone(ctx, now, 0.48, baseFreq * 0.5, baseFreq, 'sine', 0.12 * master, 2);
+      this.playTone(ctx, now + 0.06, 0.42, baseFreq, baseFreq * 1.5, 'triangle', 0.1 * master, 2);
+      this.playTone(ctx, now + 0.18, 0.3, baseFreq * 2.0, baseFreq * 3.0, 'sine', 0.085 * master, 2);
+      this.playFilteredNoise(ctx, now + 0.04, 0.36, 'bandpass', 1420, 2.8, 0.065 * master, 'pink', 1);
     });
   }
 
   public playCompanionRattle(): void {
+    this.playCompanionUnsealSwell('attack');
+  }
+
+  public playCompanionSummon(
+    rarity: Rarity = 'common',
+    role: 'attack' | 'defend' | 'heal' = 'attack',
+  ): void {
+    this.emitFanfareDuck(0.95);
     this.withActiveContext((ctx, now, master) => {
-      this.playTone(ctx, now, 0.44, 310, 860, 'sine', 0.11 * master);
-      this.playTone(ctx, now + 0.1, 0.12, 587.33, 783.99, 'triangle', 0.09 * master);
-      this.playTone(ctx, now + 0.24, 0.14, 783.99, 1046.5, 'sine', 0.1 * master);
+      const semitones = RARITY_CHIME_SEMITONES[rarity] ?? 0;
+      const rarityMult = Math.pow(2, semitones / 24);
+      const roleRoot = (role === 'defend' ? 523.25 : role === 'heal' ? 587.33 : 493.88) * rarityMult;
+
+      // Seal-shatter crystalline chime + radiant summoning harp arpeggio
+      this.playFilteredNoise(ctx, now, 0.12, 'highpass', 2200, 1.8, 0.12 * master, 'white', 2);
+      const arp = [roleRoot, roleRoot * 1.25, roleRoot * 1.5, roleRoot * 2.0];
+      arp.forEach((freq, idx) => {
+        this.playTone(
+          ctx,
+          now + idx * 0.06,
+          0.34 + idx * 0.03,
+          freq,
+          freq * 1.003,
+          idx % 2 === 0 ? 'sine' : 'triangle',
+          0.145 * master,
+          3,
+        );
+      });
     });
   }
 
-  public playCompanionFusion(): void {
-    this.emitFanfareDuck(0.95);
+  public playCompanionFusion(newLevel: number = 2): void {
+    const isMaxStar = newLevel >= 3;
+    this.emitFanfareDuck(isMaxStar ? 1.28 : 1.02);
     this.withActiveContext((ctx, now, master) => {
-      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      // Twin-crest convergence whoosh + triumphant harmonic star-ignition triad
+      this.playTone(ctx, now, 0.22, 130.81, 65.41, 'sine', 0.18 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.14, 'bandpass', 1950, 1.9, 0.13 * master, 'white', 2);
+      const notes = isMaxStar
+        ? [587.33, 739.99, 880.0, 1174.66, 1479.98, 1760.0]
+        : [523.25, 659.25, 783.99, 1046.5, 1318.51];
       notes.forEach((freq, idx) => {
         this.playTone(
           ctx,
-          now + idx * 0.065,
-          0.36,
+          now + 0.03 + idx * 0.06,
+          0.38 + idx * 0.025,
           freq,
-          freq * 1.01,
+          freq * 1.006,
           idx % 2 === 0 ? 'triangle' : 'sine',
-          0.15 * master,
+          (idx >= 4 ? 0.135 : 0.155) * master,
+          3,
         );
       });
     });

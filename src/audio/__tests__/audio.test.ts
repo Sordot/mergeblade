@@ -190,13 +190,25 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       sfx.playInvalidDrop();
       sfx.playAnvilStrike();
       sfx.playMergeChime('common');
+      sfx.playMergeChime('uncommon');
+      sfx.playMergeChime('rare');
+      sfx.playMergeChime('epic');
       sfx.playMergeChime('legendary');
       sfx.playSalvageClink();
+      sfx.playChestDrop();
       sfx.playChestPop();
-      sfx.playChestRattle();
+      sfx.playChestRattle('common');
+      sfx.playChestRattle('epic');
+      sfx.playChestBurst('common');
+      sfx.playChestBurst('rare');
       sfx.playChestBurst('legendary');
+      sfx.playChestClaim();
       sfx.playCompanionRattle();
-      sfx.playCompanionFusion();
+      sfx.playCompanionUnsealSwell('defend');
+      sfx.playCompanionUnsealSwell('heal');
+      sfx.playCompanionSummon('epic', 'defend');
+      sfx.playCompanionFusion(2);
+      sfx.playCompanionFusion(3);
       sfx.playDefeatStinger();
       playCombatHaptics(sampleEvents);
     }).not.toThrow();
@@ -328,5 +340,118 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     bgm.setHiddenSuspended(true);
     expect(bgm.isSchedulerActive()).toBe(false);
     bgm.setHiddenSuspended(false);
+  });
+
+  it('enforces the 12-voice cap, single buffer pool, and fanfare ducking across tiered chest, merge, and companion ceremonies', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const duckDurations: number[] = [];
+
+    const makeParam = () => ({
+      value: 1,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const ceremonySfx = new ProceduralSfxEngine();
+    ceremonySfx.setMuted(false);
+    ceremonySfx.setVolume(0.8);
+    ceremonySfx.bindContextForTest(mockCtx);
+    const unsubDuck = ceremonySfx.onFanfareDuck((sec) => duckDurations.push(sec));
+
+    // Fire stacked chest drop -> rattle -> legendary burst -> rapid merges -> companion summon & 3-star fusion
+    ceremonySfx.playChestDrop();
+    ceremonySfx.playChestRattle('legendary');
+    ceremonySfx.playChestBurst('legendary');
+    expect(ceremonySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    ceremonySfx.playMergeChime('uncommon');
+    ceremonySfx.playMergeChime('rare');
+    ceremonySfx.playMergeChime('epic');
+    ceremonySfx.playMergeChime('legendary');
+    expect(ceremonySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    ceremonySfx.playCompanionUnsealSwell('heal');
+    ceremonySfx.playCompanionSummon('epic', 'heal');
+    ceremonySfx.playCompanionFusion(3);
+    ceremonySfx.playChestClaim();
+    expect(ceremonySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Zero extra noise buffers allocated beyond the initial white + pink pair
+    expect(createdBuffers).toHaveLength(2);
+    // Fanfare ducking fired for legendary chest burst, rare/epic/legendary merges, summon, and 3-star fusion
+    expect(duckDurations.length).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...duckDurations)).toBeGreaterThanOrEqual(1.28);
+
+    for (const n of createdNodes) {
+      if (n.onended) n.onended();
+    }
+    expect(ceremonySfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+    unsubDuck();
   });
 });

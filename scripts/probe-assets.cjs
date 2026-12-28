@@ -80,6 +80,51 @@ async function main() {
   const greatswordIconSize = readPngSize(path.join(assetsDir, 'items', 'greatsword.png'));
   const arcaneStaffIconSize = readPngSize(path.join(assetsDir, 'items', 'arcane_staff.png'));
 
+  // Enforce custom pixel-art biome backdrop (320x160) & roadside prop (48x64) contract across all 5 Biomes
+  const BIOME_IDS = [
+    'twilight_road',
+    'blighted_mire',
+    'ashen_wastes',
+    'frostspire_keep',
+    'iron_citadel',
+  ];
+  const envDir = path.join(assetsDir, 'env');
+  const biomeBackdropChecks = [];
+  const biomePropChecks = [];
+  const biomeEnvContractFailures = [];
+
+  for (const biomeId of BIOME_IDS) {
+    const bgFile = `bg_${biomeId}.png`;
+    const bgPath = path.join(envDir, bgFile);
+    if (!fs.existsSync(bgPath)) {
+      biomeEnvContractFailures.push(`${bgFile} missing`);
+    } else {
+      const bgSize = readPngSize(bgPath);
+      if (bgSize.width !== 320 || bgSize.height !== 160) {
+        biomeEnvContractFailures.push(
+          `${bgFile}: expected 320x160, got ${bgSize.width}x${bgSize.height}`,
+        );
+      } else {
+        biomeBackdropChecks.push({ id: biomeId, width: bgSize.width, height: bgSize.height });
+      }
+    }
+
+    const propFile = `prop_${biomeId}.png`;
+    const propPath = path.join(envDir, propFile);
+    if (!fs.existsSync(propPath)) {
+      biomeEnvContractFailures.push(`${propFile} missing`);
+    } else {
+      const propSize = readPngSize(propPath);
+      if (propSize.width !== 48 || propSize.height !== 64) {
+        biomeEnvContractFailures.push(
+          `${propFile}: expected 48x64, got ${propSize.width}x${propSize.height}`,
+        );
+      } else {
+        biomePropChecks.push({ id: biomeId, width: propSize.width, height: propSize.height });
+      }
+    }
+  }
+
   // Enforce expanded per-tier sprite sheet contract across all 15 enemies & Road Bosses:
   // - 10 standard enemies: 1088x64 (17 frames, 9 tags)
   // - 5 Road Bosses (*_boss): 1408x64 (22 frames, 11 tags)
@@ -199,6 +244,9 @@ async function main() {
           standardSheetsVerified1088x64: standardSheetChecks.length,
           bossSheetsVerified1408x64: bossSheetChecks.length,
           enemyContractFailures,
+          biomeBackdropsVerified320x160: biomeBackdropChecks.length,
+          biomePropsVerified48x64: biomePropChecks.length,
+          biomeEnvContractFailures,
         },
         null,
         2,
@@ -208,7 +256,8 @@ async function main() {
       failed.length > 0 ||
       missingFromSw.length > 0 ||
       extraInSw.length > 0 ||
-      enemyContractFailures.length > 0
+      enemyContractFailures.length > 0 ||
+      biomeEnvContractFailures.length > 0
     ) {
       process.exitCode = 1;
     }

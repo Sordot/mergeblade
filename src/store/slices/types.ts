@@ -60,12 +60,23 @@ export interface SelectedItem {
   instanceId: string;
 }
 
+export const MAX_ACTIVE_MERGE_EFFECTS = 4 as const;
+
 export interface MergeEffectEvent {
   id: string;
   itemInstanceId: string;
+  itemName: string;
   row: number;
   col: number;
+  centerRow: number;
+  centerCol: number;
+  minRow: number;
+  maxRow: number;
+  minCol: number;
+  maxCol: number;
+  occupiedCells: readonly [number, number][];
   rarity: Rarity;
+  tierNumber: number;
   statDeltas: string[];
   bonusAffixLabel: string | null;
   timestamp: number;
@@ -104,6 +115,8 @@ export interface CompanionRevealEvent {
 export interface CompanionFuseFlash {
   instanceId: string;
   newLevel: number;
+  wasFused: boolean;
+  role: Companion['type'];
   timestamp: number;
 }
 
@@ -256,6 +269,7 @@ export interface GameState {
   roadChoiceLocked: boolean;
   tinkerDiscountActive: boolean;
   lastMergeEffect: MergeEffectEvent | null;
+  activeMergeEffects: MergeEffectEvent[];
   lastPlacedEffect: PlacedSettleEvent | null;
   lastRotatedEffect: RotateSpinEvent | null;
   lastInvalidShake: InvalidShakeEvent | null;
@@ -298,6 +312,7 @@ export interface UiSliceActions {
   selectItem: (selection: SelectedItem | null) => void;
   triggerInvalidShake: (source: 'grid' | 'tray', instanceId: string) => void;
   clearLastMergeEffect: () => void;
+  dismissMergeEffect: (effectId: string) => void;
   clearLastPlacedEffect: () => void;
   dismissCompanionReveal: () => void;
   clearLastCompanionFuse: () => void;
@@ -537,6 +552,7 @@ export function createInitialGameState(
     roadChoiceLocked: false,
     tinkerDiscountActive: false,
     lastMergeEffect: null,
+    activeMergeEffects: [],
     lastPlacedEffect: null,
     lastRotatedEffect: null,
     lastInvalidShake: null,

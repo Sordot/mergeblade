@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { BIOMES } from '../../data/biomes';
 import { ALL_ENEMIES } from '../../data/enemies';
 import { STARTER_COMPANIONS, STARTER_ITEMS } from '../../data/items';
 import { selectEnemySpriteFrame } from '../../renderer/combat/enemyRenderer';
 import {
   ALL_ENEMY_SPRITE_TAGS,
   BASE_ENEMY_SPRITE_TAGS,
+  BIOME_BACKDROP_MANIFEST,
+  BIOME_PROP_MANIFEST,
   COMPANION_ICON_MANIFEST,
   ENEMY_SPRITE_MANIFEST,
   ENV_SPRITE_MANIFEST,
@@ -54,9 +57,27 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       'chest_open',
       'companion_box_closed',
       'companion_box_open',
+      'bg_twilight_road',
+      'bg_blighted_mire',
+      'bg_ashen_wastes',
+      'bg_frostspire_keep',
+      'bg_iron_citadel',
+      'prop_twilight_road',
+      'prop_blighted_mire',
+      'prop_ashen_wastes',
+      'prop_frostspire_keep',
+      'prop_iron_citadel',
     ] as const) {
       expect(atlas.getEnvSpriteUrl(envId)).toBe(ENV_SPRITE_MANIFEST[envId]);
       expect(ENV_SPRITE_MANIFEST[envId]).toMatch(/^\/assets\/env\/.*\.png$/);
+    }
+
+    expect(BIOMES).toHaveLength(5);
+    for (const biome of BIOMES) {
+      expect(BIOME_BACKDROP_MANIFEST[biome.id]).toBe(`/assets/env/bg_${biome.id}.png`);
+      expect(BIOME_PROP_MANIFEST[biome.id]).toBe(`/assets/env/prop_${biome.id}.png`);
+      expect(atlas.getEnvSpriteUrl(`bg_${biome.id}`)).toBe(BIOME_BACKDROP_MANIFEST[biome.id]);
+      expect(atlas.getEnvSpriteUrl(`prop_${biome.id}`)).toBe(BIOME_PROP_MANIFEST[biome.id]);
     }
   });
 
@@ -349,6 +370,8 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
 
     expect(atlas.getEnemySprite('bandit')).toBeNull();
     expect(atlas.getWeaponSprite('sword')).toBeNull();
+    expect(atlas.getBiomeBackdropImage('twilight_road')).toBeNull();
+    expect(atlas.getBiomePropImage('twilight_road')).toBeNull();
     expect(atlas.getItemIconUrl('unknown_archetype')).toBeNull();
     expect(atlas.getCompanionIconUrl('unknown_companion')).toBeNull();
   });

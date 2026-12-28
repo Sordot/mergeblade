@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
-import { calculateCompanionEffectivePower, calculateDefendCompanionShield } from '../engine';
+import {
+  MAX_COMPANION_LEVEL,
+  calculateCompanionEffectivePower,
+  calculateDefendCompanionShield,
+} from '../engine';
 import { useGameStore, type CompanionFuseFlash } from '../store/gameStore';
 
 const ROLE_LABELS = {
@@ -28,7 +32,7 @@ export function CompanionBar() {
         );
         clearLastCompanionFuse();
       },
-      reducedMotion ? 500 : 1250,
+      reducedMotion ? 520 : 1350,
     );
     return () => window.clearTimeout(timer);
   }, [lastCompanionFuse, reducedMotion, clearLastCompanionFuse]);
@@ -68,7 +72,10 @@ export function CompanionBar() {
             const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
             const readinessPct = Number(pctStr);
             const justTriggered = pulseStr === '1';
-            const justFused = activeFuse?.instanceId === companion.instanceId;
+            const activeCelebration =
+              activeFuse?.instanceId === companion.instanceId ? activeFuse : null;
+            const justFused = Boolean(activeCelebration?.wasFused);
+            const justArrived = Boolean(activeCelebration && !activeCelebration.wasFused);
 
             return (
               <div
@@ -78,14 +85,30 @@ export function CompanionBar() {
                   `companion-pill--${companion.rarity}`,
                   justTriggered ? 'companion-pill--pulse' : '',
                   justFused ? 'companion-pill--fused-celebration' : '',
+                  justArrived ? `companion-pill--arrived companion-pill--arrived-${companion.type}` : '',
                 ]
                   .filter(Boolean)
                   .join(' ')}
                 title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${displayStatLabel} / ${companion.cooldownSec}s)`}
               >
-                {justFused && activeFuse && (
-                  <span className="companion-fuse-float" aria-live="polite">
-                    ★ LV.{activeFuse.newLevel}!
+                {activeCelebration && (
+                  <span
+                    className={[
+                      'companion-fuse-float',
+                      justArrived ? 'companion-fuse-float--arrival' : '',
+                      activeCelebration.newLevel >= MAX_COMPANION_LEVEL && justFused
+                        ? 'companion-fuse-float--max'
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    aria-live="polite"
+                  >
+                    {justFused
+                      ? activeCelebration.newLevel >= MAX_COMPANION_LEVEL
+                        ? '★★★ MAX!'
+                        : `${'★'.repeat(activeCelebration.newLevel)} LV.${activeCelebration.newLevel}!`
+                      : '✦ NEW ALLY!'}
                   </span>
                 )}
                 {spriteAtlas.getCompanionIconUrl(companion.id) ? (

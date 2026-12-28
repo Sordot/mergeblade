@@ -34,6 +34,7 @@
   width: 100%;
   max-width: 960px;
   margin: auto 0;
+  padding-bottom: 6px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -66,7 +67,6 @@
   border-radius: 12px;
   background: linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
   border: 2px solid var(--menu-slab-border-gilded);
-  border-bottom: 4px solid var(--menu-slab-bevel);
   color: var(--gold-gleam);
   font-size: var(--menu-font-btn-secondary);
   font-weight: 900;
@@ -75,7 +75,8 @@
   text-shadow: 0 1.5px 0 #08050e;
   box-shadow:
     inset 0 1px 0 rgba(255, 231, 147, 0.2),
-    0 6px 16px rgba(0, 0, 0, 0.48);
+    0 4px 0 var(--menu-slab-bevel-gilded),
+    0 8px 18px rgba(0, 0, 0, 0.48);
   white-space: nowrap;
 }
 
@@ -196,18 +197,21 @@
   border-radius: 14px;
   background: linear-gradient(180deg, var(--obs-card) 0%, var(--obs-stone) 100%);
   border: 2px solid var(--menu-slab-border);
-  border-bottom: 4px solid var(--menu-slab-bevel);
   cursor: pointer;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 8px 22px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 0 var(--menu-slab-bevel),
+    0 10px 22px rgba(0, 0, 0, 0.5);
   transition: transform 90ms ease, border-color 130ms ease, box-shadow 130ms ease;
 }
 
 .hero-class-card:hover:not(.hero-class-card--locked) {
   transform: translateY(-2px);
   border-color: var(--gold-line-strong);
-  border-bottom-color: var(--menu-slab-bevel);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 147, 0.16),
+    0 4px 0 var(--menu-slab-bevel-gilded),
+    0 12px 24px rgba(0, 0, 0, 0.54);
 }
 
 .hero-class-card--selected {
@@ -216,11 +220,11 @@
     var(--vein-fracture-svg),
     linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
   background-size: cover, auto;
-  border: 2.5px solid var(--gold-core);
-  border-bottom: 4px solid var(--menu-gold-bevel);
+  border: 2px solid var(--gold-core);
   box-shadow:
-    inset 0 3px 0 var(--gold-gleam),
-    0 10px 26px rgba(0, 0, 0, 0.58),
+    inset 0 2px 0 var(--gold-gleam),
+    0 4px 0 var(--menu-gold-bevel),
+    0 12px 26px rgba(0, 0, 0, 0.58),
     0 0 20px var(--gold-halo);
 }
 
@@ -358,7 +362,6 @@
   padding: 8px 10px;
   border-radius: 12px;
   border: 2px solid var(--menu-slab-border);
-  border-bottom: 4px solid var(--menu-slab-bevel);
   background: linear-gradient(180deg, var(--menu-slab-top) 0%, var(--menu-slab-bot) 100%);
   color: var(--menu-card-title-color);
   display: flex;
@@ -368,26 +371,33 @@
   gap: 3px;
   cursor: pointer;
   text-align: center;
-  transition: transform 80ms ease, border-color 120ms ease, filter 120ms ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 0 var(--menu-slab-bevel);
+  transition: transform 80ms ease, border-color 120ms ease, filter 120ms ease, box-shadow 80ms ease;
 }
 
 .world-map-node:hover:not(:disabled) {
   filter: brightness(1.08);
   border-color: var(--gold-line-strong);
-  border-bottom-color: var(--menu-slab-bevel);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 147, 0.16),
+    0 3px 0 var(--menu-slab-bevel-gilded);
 }
 
 .world-map-node:active:not(:disabled) {
   transform: translateY(2px);
-  border-bottom-width: 2px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 0 var(--menu-slab-bevel);
 }
 
 .world-map-node--selected {
   background: linear-gradient(180deg, rgba(166, 116, 27, 0.34) 0%, var(--menu-slab-top) 100%);
-  border: 2.5px solid var(--gold-core);
-  border-bottom: 4px solid var(--menu-gold-bevel);
+  border: 2px solid var(--gold-core);
   box-shadow:
     inset 0 2px 0 var(--gold-gleam),
+    0 3px 0 var(--menu-gold-bevel),
     0 0 16px var(--gold-halo);
 }
 
@@ -441,10 +451,10 @@
     linear-gradient(180deg, var(--menu-slab-top) 0%, var(--obs-stone) 100%);
   background-size: cover, auto;
   border: 2px solid var(--menu-slab-border-gilded);
-  border-bottom: 4px solid var(--menu-slab-bevel);
   box-shadow:
     inset 0 2px 0 var(--biome-accent, var(--gold-core)),
-    0 10px 24px rgba(0, 0, 0, 0.54);
+    0 4px 0 var(--menu-slab-bevel-gilded),
+    0 12px 24px rgba(0, 0, 0, 0.54);
   font-variant-numeric: tabular-nums;
   animation: biomeBriefSettle 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }

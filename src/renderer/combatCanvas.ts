@@ -874,8 +874,20 @@ export class CombatCanvasRenderer {
     if (cam.scale !== 1) ctx.scale(cam.scale, cam.scale);
     ctx.translate(-cssW * 0.5, -cssH * 0.5);
 
-    // 1. Sky, moon, distant horizon & 0.35x parallax silhouettes
-    drawSkyAndHorizon(ctx, cssW, cssH, palette, biomeId, combat.roadScrollDistance);
+    // 1. Handcrafted pixel-art biome vista (or fallback) & horizon ground plane
+    const backdropSwayPx = reducedMotion
+      ? 0
+      : cam.tx + shakeX * 0.45 + Math.sin(this.bobClock * 0.65) * 2.8;
+    drawSkyAndHorizon(
+      ctx,
+      cssW,
+      cssH,
+      palette,
+      biomeId,
+      combat.roadScrollDistance,
+      backdropSwayPx,
+      reducedMotion,
+    );
 
     // 2. First-person perspective road with scrolling dashes & 5-biome roadside props
     drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette, biomeId);

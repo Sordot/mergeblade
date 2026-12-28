@@ -1,14 +1,15 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
   canItemsSynergize,
   canMergeItems,
+  getRarityIndex,
   rotateShapeByDegrees,
   type PlacedItem,
   type Rarity,
 } from '../engine';
-import { useGameStore, type MergeEffectEvent } from '../store/gameStore';
+import { useGameStore } from '../store/gameStore';
 import {
   getArchetypeShortCode,
   getRarityPips,
@@ -19,21 +20,52 @@ import {
 
 const MERGE_RING_COLORS: Readonly<Record<Rarity, string>> = {
   common: '#cbd5e1',
-  uncommon: '#34d399',
+  uncommon: '#4ade80',
   rare: '#60a5fa',
   epic: '#c084fc',
-  legendary: '#f5c84c',
+  legendary: '#ffe793',
+};
+
+const MERGE_TIER_CALLOUTS: Readonly<Record<Rarity, string>> = {
+  common: 'FORGED',
+  uncommon: '▲ UNCOMMON!',
+  rare: '★ RARE!',
+  epic: '✦ EPIC!',
+  legendary: '✧ LEGENDARY! ✧',
+};
+
+const MERGE_SPARK_COUNTS: Readonly<Record<Rarity, number>> = {
+  common: 6,
+  uncommon: 8,
+  rare: 12,
+  epic: 16,
+  legendary: 20,
 };
 
 const MERGE_SPARK_VECTORS = [
-  { sx: '-34px', sy: '-28px' },
-  { sx: '0px', sy: '-40px' },
-  { sx: '34px', sy: '-28px' },
-  { sx: '-40px', sy: '4px' },
-  { sx: '40px', sy: '4px' },
-  { sx: '-28px', sy: '30px' },
-  { sx: '0px', sy: '36px' },
-  { sx: '28px', sy: '30px' },
+  { sx: '-36px', sy: '-30px', diamond: true },
+  { sx: '0px', sy: '-44px', diamond: true },
+  { sx: '36px', sy: '-30px', diamond: true },
+  { sx: '-44px', sy: '4px', diamond: false },
+  { sx: '44px', sy: '4px', diamond: false },
+  { sx: '-30px', sy: '32px', diamond: true },
+  { sx: '0px', sy: '40px', diamond: false },
+  { sx: '30px', sy: '32px', diamond: true },
+  // Rare+ inner & diagonal forge sparks
+  { sx: '-22px', sy: '-46px', diamond: false },
+  { sx: '22px', sy: '-46px', diamond: false },
+  { sx: '-48px', sy: '-16px', diamond: true },
+  { sx: '48px', sy: '-16px', diamond: true },
+  // Epic+ wide forge spray
+  { sx: '-56px', sy: '-36px', diamond: true },
+  { sx: '56px', sy: '-36px', diamond: true },
+  { sx: '-46px', sy: '24px', diamond: false },
+  { sx: '46px', sy: '24px', diamond: false },
+  // Legendary molten supernova sparks
+  { sx: '-14px', sy: '-58px', diamond: true },
+  { sx: '14px', sy: '-58px', diamond: true },
+  { sx: '-60px', sy: '0px', diamond: true },
+  { sx: '60px', sy: '0px', diamond: true },
 ] as const;
 
 interface BackpackGridProps {
@@ -69,29 +101,69 @@ export const BackpackGrid = memo(function BackpackGrid({
   const activeSynergies = useGameStore((state) => state.loadout.activeSynergies);
   const selectedItem = useGameStore((state) => state.selectedItem);
   const selectItem = useGameStore((state) => state.selectItem);
-  const lastMergeEffect = useGameStore((state) => state.lastMergeEffect);
-  const clearLastMergeEffect = useGameStore((state) => state.clearLastMergeEffect);
+  const activeMergeEffects = useGameStore((state) => state.activeMergeEffects);
+  const dismissMergeEffect = useGameStore((state) => state.dismissMergeEffect);
   const lastPlacedEffect = useGameStore((state) => state.lastPlacedEffect);
   const clearLastPlacedEffect = useGameStore((state) => state.clearLastPlacedEffect);
   const lastRotatedEffect = useGameStore((state) => state.lastRotatedEffect);
   const lastInvalidShake = useGameStore((state) => state.lastInvalidShake);
   const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
 
-  const [activeMergeFx, setActiveMergeFx] = useState<MergeEffectEvent | null>(null);
   const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
   const [spinningGridId, setSpinningGridId] = useState<string | null>(null);
   const [shakingGridId, setShakingGridId] = useState<string | null>(null);
 
+  // Schedule independent non-blocking cleanup for every active merge celebration in the ring
+  const mergeTimersRef = useRef<Map<string, number>>(new Map());
+
   useEffect(() => {
-    if (!lastMergeEffect) return;
-    setActiveMergeFx(lastMergeEffect);
-    const durationMs = reducedMotion ? 480 : 980;
-    const timer = window.setTimeout(() => {
-      setActiveMergeFx((curr) => (curr?.id === lastMergeEffect.id ? null : curr));
-      clearLastMergeEffect();
-    }, durationMs);
-    return () => window.clearTimeout(timer);
-  }, [lastMergeEffect, reducedMotion, clearLastMergeEffect]);
+    const timers = mergeTimersRef.current;
+    const durationMs = reducedMotion ? 460 : 660;
+    const activeIds = new Set(activeMergeEffects.map((fx) => fx.id));
+
+    for (const [id, timerId] of timers.entries()) {
+      if (!activeIds.has(id)) {
+        window.clearTimeout(timerId);
+        timers.delete(id);
+      }
+    }
+
+    for (const fx of activeMergeEffects) {
+      if (!timers.has(fx.id)) {
+        const timerId = window.setTimeout(() => {
+          timers.delete(fx.id);
+          dismissMergeEffect(fx.id);
+        }, durationMs);
+        timers.set(fx.id, timerId);
+      }
+    }
+  }, [activeMergeEffects, reducedMotion, dismissMergeEffect]);
+
+  useEffect(() => {
+    const timers = mergeTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  // Precompute active merge item IDs and highest active board-rim flare rarity
+  const { mergingItemIds, boardRimFlareRarity } = useMemo(() => {
+    const ids = new Set<string>();
+    let bestRarity: Rarity | null = null;
+    for (const fx of activeMergeEffects) {
+      ids.add(fx.itemInstanceId);
+      if (
+        getRarityIndex(fx.rarity) >= 2 &&
+        (!bestRarity || getRarityIndex(fx.rarity) > getRarityIndex(bestRarity))
+      ) {
+        bestRarity = fx.rarity;
+      }
+    }
+    return { mergingItemIds: ids, boardRimFlareRarity: bestRarity };
+  }, [activeMergeEffects]);
 
   useEffect(() => {
     if (!lastPlacedEffect) return;
@@ -255,7 +327,7 @@ export const BackpackGrid = memo(function BackpackGrid({
       ? dragSession.item.instanceId
       : null;
 
-  // Build deduplicated molten-gold SVG synergy beam segments (active links + live drag previews)
+  // Build deduplicated molten-gold SVG synergy beam segments (active links + live drag previews + merge surge)
   const { activeBeams, previewBeams } = useMemo(() => {
     const focusedGridId =
       focusedItem && grid.items[focusedItem.instanceId] ? focusedItem.instanceId : null;
@@ -267,10 +339,10 @@ export const BackpackGrid = memo(function BackpackGrid({
       x2: number;
       y2: number;
       highlighted: boolean;
+      forgedSurge: boolean;
     }[] = [];
 
     for (const link of activeSynergies) {
-      // Hide old beams from an item currently being dragged so preview beams read crisply
       if (draggingGridId && (link.sourceId === draggingGridId || link.targetId === draggingGridId)) {
         continue;
       }
@@ -285,6 +357,9 @@ export const BackpackGrid = memo(function BackpackGrid({
       const p2 = itemCentroids[link.targetId];
       if (!p1 || !p2) continue;
 
+      const forgedSurge =
+        mergingItemIds.has(link.sourceId) || mergingItemIds.has(link.targetId);
+
       active.push({
         key: pairKey,
         x1: p1.x,
@@ -292,8 +367,10 @@ export const BackpackGrid = memo(function BackpackGrid({
         x2: p2.x,
         y2: p2.y,
         highlighted:
-          focusedGridId !== null &&
-          (link.sourceId === focusedGridId || link.targetId === focusedGridId),
+          forgedSurge ||
+          (focusedGridId !== null &&
+            (link.sourceId === focusedGridId || link.targetId === focusedGridId)),
+        forgedSurge,
       });
     }
 
@@ -335,7 +412,16 @@ export const BackpackGrid = memo(function BackpackGrid({
     }
 
     return { activeBeams: active, previewBeams: prospective };
-  }, [activeSynergies, draggingGridId, itemCentroids, preview, dragSession, focusedItem, grid.items]);
+  }, [
+    activeSynergies,
+    draggingGridId,
+    itemCentroids,
+    preview,
+    dragSession,
+    focusedItem,
+    grid.items,
+    mergingItemIds,
+  ]);
 
   // Precompute 49-cell occupancy & seamless polyomino join flags once per grid mutation
   const gridCellModels = useMemo(() => {
@@ -374,7 +460,16 @@ export const BackpackGrid = memo(function BackpackGrid({
 
   return (
     <div className="grid-section">
-      <div className="backpack-grid-frame">
+      <div
+        className={[
+          'backpack-grid-frame',
+          boardRimFlareRarity && !reducedMotion
+            ? `backpack-grid-frame--forge-${boardRimFlareRarity}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
         <div
           ref={gridRef}
           className="backpack-grid"
@@ -416,10 +511,7 @@ export const BackpackGrid = memo(function BackpackGrid({
               !reducedMotion && occupantId !== null && spinningGridId === occupantId;
             const isInvalidShaking =
               !reducedMotion && occupantId !== null && shakingGridId === occupantId;
-            const isMergePopping =
-              !reducedMotion &&
-              occupantId !== null &&
-              activeMergeFx?.itemInstanceId === occupantId;
+            const isMergePopping = occupantId !== null && mergingItemIds.has(occupantId);
             const isAnchor = placedItem ? anchorCellByItem[placedItem.instanceId] === cellKey : false;
 
             const hasPreview = preview !== null && previewCellSet.has(cellKey);
@@ -458,7 +550,11 @@ export const BackpackGrid = memo(function BackpackGrid({
                       isSettling ? 'grid-item-cell--settle-thump' : '',
                       isSpinning90 ? 'grid-item-cell--spin-90' : '',
                       isInvalidShaking ? 'grid-item-cell--invalid-shake' : '',
-                      isMergePopping ? 'grid-item-cell--merge-pop' : '',
+                      isMergePopping
+                        ? reducedMotion
+                          ? 'grid-item-cell--merge-highlight'
+                          : 'grid-item-cell--merge-pop'
+                        : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
@@ -579,7 +675,13 @@ export const BackpackGrid = memo(function BackpackGrid({
               {activeBeams.map((beam) => (
                 <g
                   key={beam.key}
-                  className={beam.highlighted ? 'synergy-beam--focused' : undefined}
+                  className={
+                    beam.forgedSurge
+                      ? 'synergy-beam--forged-surge'
+                      : beam.highlighted
+                        ? 'synergy-beam--focused'
+                        : undefined
+                  }
                   opacity={beam.highlighted ? 1 : 0.72}
                 >
                   <line
@@ -587,8 +689,12 @@ export const BackpackGrid = memo(function BackpackGrid({
                     y1={beam.y1}
                     x2={beam.x2}
                     y2={beam.y2}
-                    stroke="rgba(245, 200, 76, 0.34)"
-                    strokeWidth={beam.highlighted ? 12 : 9}
+                    stroke={
+                      beam.forgedSurge
+                        ? 'rgba(255, 248, 220, 0.72)'
+                        : 'rgba(245, 200, 76, 0.34)'
+                    }
+                    strokeWidth={beam.forgedSurge ? 16 : beam.highlighted ? 12 : 9}
                     strokeLinecap="round"
                   />
                   <line
@@ -596,13 +702,23 @@ export const BackpackGrid = memo(function BackpackGrid({
                     y1={beam.y1}
                     x2={beam.x2}
                     y2={beam.y2}
-                    stroke="url(#backpackGoldBeam)"
-                    strokeWidth={beam.highlighted ? 4 : 3}
+                    stroke={beam.forgedSurge ? '#fffbeb' : 'url(#backpackGoldBeam)'}
+                    strokeWidth={beam.forgedSurge ? 5.5 : beam.highlighted ? 4 : 3}
                     strokeLinecap="round"
                   />
-                  <circle cx={beam.x1} cy={beam.y1} r={beam.highlighted ? 9 : 7} fill="#f5c84c" />
+                  <circle
+                    cx={beam.x1}
+                    cy={beam.y1}
+                    r={beam.forgedSurge ? 11 : beam.highlighted ? 9 : 7}
+                    fill={beam.forgedSurge ? '#ffe793' : '#f5c84c'}
+                  />
                   <circle cx={beam.x1} cy={beam.y1} r={3.5} fill="#fffbeb" />
-                  <circle cx={beam.x2} cy={beam.y2} r={beam.highlighted ? 9 : 7} fill="#f5c84c" />
+                  <circle
+                    cx={beam.x2}
+                    cy={beam.y2}
+                    r={beam.forgedSurge ? 11 : beam.highlighted ? 9 : 7}
+                    fill={beam.forgedSurge ? '#ffe793' : '#f5c84c'}
+                  />
                   <circle cx={beam.x2} cy={beam.y2} r={3.5} fill="#fffbeb" />
                 </g>
               ))}
@@ -635,56 +751,117 @@ export const BackpackGrid = memo(function BackpackGrid({
             </svg>
           )}
 
-          {/* Non-blocking Gold-Vein Polyomino Merge Celebration VFX */}
-          {activeMergeFx && (
+          {/* Non-blocking Multi-Slot Molten-Anvil Polyomino Merge Alchemy Layer */}
+          {activeMergeEffects.length > 0 && (
             <div className="grid-merge-fx-layer" aria-hidden="true">
-              <div
-                key={activeMergeFx.id}
-                className="merge-fx-anchor"
-                style={{
-                  left: `${((activeMergeFx.col + 0.5) / grid.size) * 100}%`,
-                  top: `${((activeMergeFx.row + 0.5) / grid.size) * 100}%`,
-                }}
-              >
-                {!reducedMotion && (
-                  <>
-                    <span className="merge-fx-flash" />
-                    <span
-                      className="merge-fx-ring"
+              {activeMergeEffects.map((fx) => {
+                const ringColor = MERGE_RING_COLORS[fx.rarity];
+                const rarityRank = getRarityIndex(fx.rarity);
+                const sparks = MERGE_SPARK_VECTORS.slice(0, MERGE_SPARK_COUNTS[fx.rarity]);
+                const centerLeftPct = ((fx.centerCol + 0.5) / grid.size) * 100;
+                const centerTopPct = ((fx.centerRow + 0.5) / grid.size) * 100;
+                // Keep floating callout cleanly inside the top of the grid when merging on row 0
+                const calloutTopPct =
+                  fx.minRow <= 0
+                    ? ((fx.minRow + 0.22) / grid.size) * 100
+                    : (fx.minRow / grid.size) * 100;
+                const calloutLeftPct = Math.max(
+                  18,
+                  Math.min(82, ((fx.centerCol + 0.5) / grid.size) * 100),
+                );
+
+                return (
+                  <div key={fx.id} className="merge-fx-instance">
+                    {/* Beat 1: Exact Polyomino Footprint Seam Crucible Implosion Flash */}
+                    {!reducedMotion &&
+                      fx.occupiedCells.map(([r, c]) => (
+                        <span
+                          key={`${fx.id}_cell_${r}_${c}`}
+                          className="merge-cell-crucible"
+                          style={
+                            {
+                              left: `${(c / grid.size) * 100}%`,
+                              top: `${(r / grid.size) * 100}%`,
+                              width: `${100 / grid.size}%`,
+                              height: `${100 / grid.size}%`,
+                              '--merge-ring-color': ringColor,
+                            } as React.CSSProperties
+                          }
+                        />
+                      ))}
+
+                    {/* Beat 2: Centroid Anvil Shock-Rings & Rarity Spark Spray */}
+                    {!reducedMotion && (
+                      <div
+                        className="merge-fx-anchor"
+                        style={{
+                          left: `${centerLeftPct}%`,
+                          top: `${centerTopPct}%`,
+                        }}
+                      >
+                        <span
+                          className={`merge-fx-flash ${
+                            rarityRank >= 3 ? 'merge-fx-flash--grand' : ''
+                          }`}
+                        />
+                        <span
+                          className="merge-fx-ring"
+                          style={
+                            {
+                              '--merge-ring-color': ringColor,
+                            } as React.CSSProperties
+                          }
+                        />
+                        {rarityRank >= 2 && (
+                          <span
+                            className="merge-fx-ring merge-fx-ring--inner-gold"
+                          />
+                        )}
+                        {sparks.map((vec, idx) => (
+                          <span
+                            key={idx}
+                            className={`merge-fx-spark ${
+                              vec.diamond ? 'merge-fx-spark--diamond' : ''
+                            }`}
+                            style={
+                              {
+                                '--sx': vec.sx,
+                                '--sy': vec.sy,
+                                '--merge-spark-color':
+                                  idx % 2 === 0 ? '#ffe793' : ringColor,
+                              } as React.CSSProperties
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Beat 3: Chunky >=12px Obsidian-Stroked Floating Upgrade Callout */}
+                    <div
+                      className={`merge-fx-callout merge-fx-callout--${fx.rarity}`}
                       style={
                         {
-                          '--merge-ring-color': MERGE_RING_COLORS[activeMergeFx.rarity],
+                          left: `${calloutLeftPct}%`,
+                          top: `${calloutTopPct}%`,
+                          '--merge-ring-color': ringColor,
                         } as React.CSSProperties
                       }
-                    />
-                    {MERGE_SPARK_VECTORS.map((vec, idx) => (
-                      <span
-                        key={idx}
-                        className="merge-fx-spark"
-                        style={
-                          {
-                            '--sx': vec.sx,
-                            '--sy': vec.sy,
-                            '--merge-spark-color':
-                              idx % 2 === 0 ? '#ffe793' : MERGE_RING_COLORS[activeMergeFx.rarity],
-                          } as React.CSSProperties
-                        }
-                      />
-                    ))}
-                  </>
-                )}
-                <div className="merge-fx-callout">
-                  <span className="merge-fx-tier">
-                    TIER UP • {activeMergeFx.rarity.toUpperCase()}
-                  </span>
-                  {activeMergeFx.statDeltas.length > 0 && (
-                    <span className="merge-fx-stats">{activeMergeFx.statDeltas.join(' • ')}</span>
-                  )}
-                  {activeMergeFx.bonusAffixLabel && (
-                    <span className="merge-fx-affix">✦ {activeMergeFx.bonusAffixLabel}</span>
-                  )}
-                </div>
-              </div>
+                    >
+                      <span className="merge-fx-tier">
+                        {MERGE_TIER_CALLOUTS[fx.rarity]}
+                      </span>
+                      {fx.statDeltas.length > 0 && (
+                        <span className="merge-fx-stats">
+                          {fx.statDeltas.join(' • ')}
+                        </span>
+                      )}
+                      {fx.bonusAffixLabel && (
+                        <span className="merge-fx-affix">✦ {fx.bonusAffixLabel}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

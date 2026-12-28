@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mergeblade-offline-v8';
+const CACHE_NAME = 'mergeblade-offline-v9';
 
 const PRECACHE_URLS = [
   '/',
@@ -42,10 +42,20 @@ const PRECACHE_URLS = [
   '/assets/enemies/warden_boss.png',
   '/assets/enemies/warlord_boss.json',
   '/assets/enemies/warlord_boss.png',
+  '/assets/env/bg_ashen_wastes.png',
+  '/assets/env/bg_blighted_mire.png',
+  '/assets/env/bg_frostspire_keep.png',
+  '/assets/env/bg_iron_citadel.png',
+  '/assets/env/bg_twilight_road.png',
   '/assets/env/chest_closed.png',
   '/assets/env/chest_open.png',
   '/assets/env/companion_box_closed.png',
   '/assets/env/companion_box_open.png',
+  '/assets/env/prop_ashen_wastes.png',
+  '/assets/env/prop_blighted_mire.png',
+  '/assets/env/prop_frostspire_keep.png',
+  '/assets/env/prop_iron_citadel.png',
+  '/assets/env/prop_twilight_road.png',
   '/assets/items/arcane_staff.png',
   '/assets/items/axe.png',
   '/assets/items/bastion_relic.png',

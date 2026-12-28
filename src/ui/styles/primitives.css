@@ -46,7 +46,6 @@
 /* Gold-Beveled Primary CTA Surface (In-Run Shared Styling) */
 .drawer-start-wave-btn,
 .desktop-wave-cta-btn,
-.chest-collect-btn,
 .wave-result-btn--primary {
   position: relative;
   overflow: hidden;
@@ -67,8 +66,7 @@
 }
 
 .drawer-start-wave-btn::after,
-.desktop-wave-cta-btn::after,
-.chest-collect-btn::after {
+.desktop-wave-cta-btn::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -85,7 +83,6 @@
 
 .drawer-start-wave-btn:hover:not(:disabled),
 .desktop-wave-cta-btn:hover:not(:disabled),
-.chest-collect-btn:hover:not(:disabled),
 .wave-result-btn--primary:hover:not(:disabled) {
   filter: brightness(1.07);
   box-shadow:
@@ -97,7 +94,6 @@
 
 .drawer-start-wave-btn:active:not(:disabled),
 .desktop-wave-cta-btn:active:not(:disabled),
-.chest-collect-btn:active:not(:disabled),
 .wave-result-btn--primary:active:not(:disabled) {
   transform: translateY(2px);
 }
@@ -119,7 +115,6 @@
   padding: 8px 24px;
   border-radius: 14px;
   border: 2px solid var(--gold-gleam);
-  border-bottom: 5px solid var(--menu-gold-bevel);
   background: linear-gradient(
     180deg,
     var(--menu-gold-top) 0%,
@@ -137,8 +132,10 @@
   cursor: pointer;
   box-shadow:
     inset 0 2px 0 rgba(255, 250, 224, 0.65),
-    0 8px 20px rgba(0, 0, 0, 0.54);
-  transition: transform 80ms ease, filter 120ms ease;
+    inset 0 -2px 0 rgba(138, 91, 16, 0.35),
+    0 4px 0 var(--menu-gold-bevel),
+    0 10px 22px rgba(0, 0, 0, 0.54);
+  transition: transform 80ms ease, filter 120ms ease, box-shadow 80ms ease;
 }
 
 .menu-btn-primary::after {
@@ -162,7 +159,10 @@
 
 .menu-btn-primary:active:not(:disabled) {
   transform: translateY(3px);
-  border-bottom-width: 2px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 250, 224, 0.55),
+    0 1px 0 var(--menu-gold-bevel),
+    0 4px 10px rgba(0, 0, 0, 0.5);
 }
 
 .menu-btn-primary:disabled {
@@ -180,7 +180,6 @@
   padding: 6px 16px;
   border-radius: 12px;
   border: 2px solid var(--menu-slab-border);
-  border-bottom: 4px solid var(--menu-slab-bevel);
   background: linear-gradient(180deg, var(--menu-slab-top) 0%, var(--menu-slab-bot) 100%);
   color: var(--menu-card-title-color);
   font-family: var(--font-sans);
@@ -192,29 +191,43 @@
   text-shadow: 0 1.5px 0 #08050e;
   cursor: pointer;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 6px 16px rgba(0, 0, 0, 0.48);
-  transition: transform 80ms ease, filter 120ms ease, border-color 120ms ease, color 120ms ease;
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 0 var(--menu-slab-bevel),
+    0 8px 18px rgba(0, 0, 0, 0.5);
+  transition: transform 80ms ease, filter 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 80ms ease;
 }
 
 .menu-btn-obsidian--gilded {
   border-color: var(--menu-slab-border-gilded);
-  border-bottom-color: var(--menu-slab-bevel);
   box-shadow:
-    inset 0 1px 0 rgba(255, 231, 147, 0.18),
-    0 6px 16px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(255, 231, 147, 0.2),
+    0 4px 0 var(--menu-slab-bevel-gilded),
+    0 8px 18px rgba(0, 0, 0, 0.52);
 }
 
 .menu-btn-obsidian:hover:not(:disabled) {
   filter: brightness(1.1);
   border-color: var(--gold-line-strong);
-  border-bottom-color: var(--menu-slab-bevel);
   color: var(--gold-gleam);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 147, 0.22),
+    0 4px 0 var(--menu-slab-bevel-gilded),
+    0 8px 20px rgba(0, 0, 0, 0.54);
 }
 
 .menu-btn-obsidian:active:not(:disabled) {
-  transform: translateY(2px);
-  border-bottom-width: 2px;
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 0 var(--menu-slab-bevel),
+    0 3px 8px rgba(0, 0, 0, 0.48);
+}
+
+.menu-btn-obsidian--gilded:active:not(:disabled) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 147, 0.16),
+    0 1px 0 var(--menu-slab-bevel-gilded),
+    0 3px 8px rgba(0, 0, 0, 0.48);
 }
 
 .menu-btn-obsidian:disabled {

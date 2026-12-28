@@ -52,6 +52,7 @@ import {
 } from '../../engine';
 import { saveMetaProfile } from '../persistence';
 import {
+  MAX_ACTIVE_MERGE_EFFECTS,
   MAX_LOOT_TRAY_SIZE,
   RARITY_RANK,
   applyFeatCheck,
@@ -148,6 +149,55 @@ function buildMergeStatDeltas(
     else if (mergedItemStats.maxHp) deltas.push(`${mergedItemStats.maxHp} HP`);
   }
   return deltas.slice(0, 2);
+}
+
+function createMergeEffectPayload(
+  seq: number,
+  mergedItem: ItemInstance & { row: number; col: number; rotation: Rotation },
+  beforeLoadout: PlayerCombatStats,
+  afterLoadout: PlayerCombatStats,
+  rolledAffix: BonusAffix | null,
+): MergeEffectEvent {
+  const oriented = rotateShapeByDegrees(mergedItem.shape, mergedItem.rotation);
+  const occupiedCells: [number, number][] =
+    oriented.length > 0
+      ? oriented.map(([dr, dc]) => [mergedItem.row + dr, mergedItem.col + dc])
+      : [[mergedItem.row, mergedItem.col]];
+  const [anchorRow, anchorCol] = occupiedCells[0];
+  let sumR = 0;
+  let sumC = 0;
+  let minRow = anchorRow;
+  let maxRow = anchorRow;
+  let minCol = anchorCol;
+  let maxCol = anchorCol;
+  for (const [r, c] of occupiedCells) {
+    sumR += r;
+    sumC += c;
+    if (r < minRow) minRow = r;
+    if (r > maxRow) maxRow = r;
+    if (c < minCol) minCol = c;
+    if (c > maxCol) maxCol = c;
+  }
+
+  return {
+    id: `mfx_${seq}_${Date.now()}`,
+    itemInstanceId: mergedItem.instanceId,
+    itemName: mergedItem.name,
+    row: anchorRow,
+    col: anchorCol,
+    centerRow: sumR / occupiedCells.length,
+    centerCol: sumC / occupiedCells.length,
+    minRow,
+    maxRow,
+    minCol,
+    maxCol,
+    occupiedCells,
+    rarity: mergedItem.rarity,
+    tierNumber: (RARITY_RANK[mergedItem.rarity] ?? 0) + 1,
+    statDeltas: buildMergeStatDeltas(beforeLoadout, afterLoadout, mergedItem.stats),
+    bonusAffixLabel: rolledAffix ? formatAffixSummary(rolledAffix) : null,
+    timestamp: Date.now(),
+  };
 }
 
 export function createBackpackSlice(
@@ -420,18 +470,17 @@ export function createBackpackSlice(
         hasLegendaryItem: result.mergedItem.rarity === 'legendary',
       });
 
-      const oriented = rotateShapeByDegrees(result.mergedItem.shape, result.mergedItem.rotation);
-      const [anchorDr, anchorDc] = oriented[0] ?? [0, 0];
-      const mergeEffect: MergeEffectEvent = {
-        id: `mfx_${state.nextIdSeq}_${Date.now()}`,
-        itemInstanceId: result.mergedItem.instanceId,
-        row: result.mergedItem.row + anchorDr,
-        col: result.mergedItem.col + anchorDc,
-        rarity: result.mergedItem.rarity,
-        statDeltas: buildMergeStatDeltas(state.loadout, synced.loadout, result.mergedItem.stats),
-        bonusAffixLabel: result.rolledAffix ? formatAffixSummary(result.rolledAffix) : null,
-        timestamp: Date.now(),
-      };
+      const mergeEffect = createMergeEffectPayload(
+        state.nextIdSeq,
+        result.mergedItem,
+        state.loadout,
+        synced.loadout,
+        result.rolledAffix,
+      );
+      const nextActiveMerges = [
+        ...state.activeMergeEffects.slice(-(MAX_ACTIVE_MERGE_EFFECTS - 1)),
+        mergeEffect,
+      ];
 
       set({
         ...synced,
@@ -440,6 +489,7 @@ export function createBackpackSlice(
         trayRotations: nextTrayRotations,
         selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
         lastMergeEffect: mergeEffect,
+        activeMergeEffects: nextActiveMerges,
         runStats: {
           ...state.runStats,
           highestRarity: maxRarity(state.runStats.highestRarity, result.mergedItem.rarity),
@@ -554,24 +604,24 @@ export function createBackpackSlice(
         hasLegendaryItem: result.mergedItem.rarity === 'legendary',
       });
 
-      const oriented = rotateShapeByDegrees(result.mergedItem.shape, result.mergedItem.rotation);
-      const [anchorDr, anchorDc] = oriented[0] ?? [0, 0];
-      const mergeEffect: MergeEffectEvent = {
-        id: `mfx_${state.nextIdSeq}_${Date.now()}`,
-        itemInstanceId: result.mergedItem.instanceId,
-        row: result.mergedItem.row + anchorDr,
-        col: result.mergedItem.col + anchorDc,
-        rarity: result.mergedItem.rarity,
-        statDeltas: buildMergeStatDeltas(state.loadout, synced.loadout, result.mergedItem.stats),
-        bonusAffixLabel: result.rolledAffix ? formatAffixSummary(result.rolledAffix) : null,
-        timestamp: Date.now(),
-      };
+      const mergeEffect = createMergeEffectPayload(
+        state.nextIdSeq,
+        result.mergedItem,
+        state.loadout,
+        synced.loadout,
+        result.rolledAffix,
+      );
+      const nextActiveMerges = [
+        ...state.activeMergeEffects.slice(-(MAX_ACTIVE_MERGE_EFFECTS - 1)),
+        mergeEffect,
+      ];
 
       set({
         ...synced,
         ...(featCheck.meta !== state.meta ? { meta: featCheck.meta } : {}),
         selectedItem: { source: 'grid', instanceId: result.mergedItem.instanceId },
         lastMergeEffect: mergeEffect,
+        activeMergeEffects: nextActiveMerges,
         runStats: {
           ...state.runStats,
           highestRarity: maxRarity(state.runStats.highestRarity, result.mergedItem.rarity),

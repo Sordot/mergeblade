@@ -177,7 +177,19 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
       }));
     },
 
-    clearLastMergeEffect: () => set({ lastMergeEffect: null }),
+    clearLastMergeEffect: () => set({ lastMergeEffect: null, activeMergeEffects: [] }),
+
+    dismissMergeEffect: (effectId) =>
+      set((state) => {
+        const remaining = state.activeMergeEffects.filter((fx) => fx.id !== effectId);
+        return {
+          activeMergeEffects: remaining,
+          lastMergeEffect:
+            state.lastMergeEffect?.id === effectId
+              ? (remaining[remaining.length - 1] ?? null)
+              : state.lastMergeEffect,
+        };
+      }),
 
     clearLastPlacedEffect: () => set({ lastPlacedEffect: null }),
 
@@ -186,10 +198,12 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         const reveal = state.pendingCompanionReveal;
         return {
           pendingCompanionReveal: null,
-          lastCompanionFuse: reveal?.wasFused
+          lastCompanionFuse: reveal
             ? {
                 instanceId: reveal.companion.instanceId,
                 newLevel: reveal.newLevel,
+                wasFused: reveal.wasFused,
+                role: reveal.companion.type,
                 timestamp: Date.now(),
               }
             : state.lastCompanionFuse,

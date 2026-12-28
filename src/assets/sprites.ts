@@ -1,4 +1,4 @@
-import type { EnemyArchetype, WeaponVisualArchetype } from '../engine';
+import type { BiomeId, EnemyArchetype, WeaponVisualArchetype } from '../engine';
 
 export type EnemySpriteTag =
   | 'idle'
@@ -183,17 +183,53 @@ export const COMPANION_ICON_MANIFEST: Readonly<Record<string, string>> = {
   sun_wisp: '/assets/companions/sun_wisp.png',
 } as const;
 
+export const BIOME_BACKDROP_MANIFEST: Readonly<Record<BiomeId, string>> = {
+  twilight_road: '/assets/env/bg_twilight_road.png',
+  blighted_mire: '/assets/env/bg_blighted_mire.png',
+  ashen_wastes: '/assets/env/bg_ashen_wastes.png',
+  frostspire_keep: '/assets/env/bg_frostspire_keep.png',
+  iron_citadel: '/assets/env/bg_iron_citadel.png',
+} as const;
+
+export const BIOME_PROP_MANIFEST: Readonly<Record<BiomeId, string>> = {
+  twilight_road: '/assets/env/prop_twilight_road.png',
+  blighted_mire: '/assets/env/prop_blighted_mire.png',
+  ashen_wastes: '/assets/env/prop_ashen_wastes.png',
+  frostspire_keep: '/assets/env/prop_frostspire_keep.png',
+  iron_citadel: '/assets/env/prop_iron_citadel.png',
+} as const;
+
 export type EnvSpriteId =
   | 'chest_closed'
   | 'chest_open'
   | 'companion_box_closed'
-  | 'companion_box_open';
+  | 'companion_box_open'
+  | 'bg_twilight_road'
+  | 'bg_blighted_mire'
+  | 'bg_ashen_wastes'
+  | 'bg_frostspire_keep'
+  | 'bg_iron_citadel'
+  | 'prop_twilight_road'
+  | 'prop_blighted_mire'
+  | 'prop_ashen_wastes'
+  | 'prop_frostspire_keep'
+  | 'prop_iron_citadel';
 
 export const ENV_SPRITE_MANIFEST: Readonly<Record<EnvSpriteId, string>> = {
   chest_closed: '/assets/env/chest_closed.png',
   chest_open: '/assets/env/chest_open.png',
   companion_box_closed: '/assets/env/companion_box_closed.png',
   companion_box_open: '/assets/env/companion_box_open.png',
+  bg_twilight_road: BIOME_BACKDROP_MANIFEST.twilight_road,
+  bg_blighted_mire: BIOME_BACKDROP_MANIFEST.blighted_mire,
+  bg_ashen_wastes: BIOME_BACKDROP_MANIFEST.ashen_wastes,
+  bg_frostspire_keep: BIOME_BACKDROP_MANIFEST.frostspire_keep,
+  bg_iron_citadel: BIOME_BACKDROP_MANIFEST.iron_citadel,
+  prop_twilight_road: BIOME_PROP_MANIFEST.twilight_road,
+  prop_blighted_mire: BIOME_PROP_MANIFEST.blighted_mire,
+  prop_ashen_wastes: BIOME_PROP_MANIFEST.ashen_wastes,
+  prop_frostspire_keep: BIOME_PROP_MANIFEST.frostspire_keep,
+  prop_iron_citadel: BIOME_PROP_MANIFEST.iron_citadel,
 } as const;
 
 const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
@@ -338,7 +374,22 @@ async function fetchJsonSafe(url: string): Promise<AsepriteJsonData | null> {
 export class SpriteAtlas {
   private readonly enemies = new Map<EnemyArchetype, EnemySpriteAsset>();
   private readonly weapons = new Map<WeaponVisualArchetype, WeaponSpriteAsset>();
+  private readonly biomeBackdrops = new Map<BiomeId, HTMLImageElement>();
+  private readonly biomeProps = new Map<BiomeId, HTMLImageElement>();
   private preloadPromise: Promise<void> | null = null;
+
+  private async loadBiomeAssets(biomeId: BiomeId): Promise<void> {
+    const [bgImg, propImg] = await Promise.all([
+      loadHtmlImage(BIOME_BACKDROP_MANIFEST[biomeId]),
+      loadHtmlImage(BIOME_PROP_MANIFEST[biomeId]),
+    ]);
+    if (bgImg && bgImg.naturalWidth > 0) {
+      this.biomeBackdrops.set(biomeId, bgImg);
+    }
+    if (propImg && propImg.naturalWidth > 0) {
+      this.biomeProps.set(biomeId, propImg);
+    }
+  }
 
   public preloadAll(): Promise<void> {
     if (this.preloadPromise) {
@@ -349,6 +400,19 @@ export class SpriteAtlas {
       this.preloadPromise = Promise.resolve();
       return this.preloadPromise;
     }
+
+    // Prioritize Biome 1 (twilight_road) vista & roadside prop first on boot
+    const orderedBiomes: readonly BiomeId[] = [
+      'twilight_road',
+      'blighted_mire',
+      'ashen_wastes',
+      'frostspire_keep',
+      'iron_citadel',
+    ];
+    const primaryBiomeLoad = this.loadBiomeAssets('twilight_road');
+    const secondaryBiomeLoads = orderedBiomes
+      .slice(1)
+      .map((biomeId) => this.loadBiomeAssets(biomeId));
 
     const enemyLoads = (Object.keys(ENEMY_SPRITE_MANIFEST) as EnemyArchetype[]).map(
       async (archetype) => {
@@ -386,16 +450,26 @@ export class SpriteAtlas {
       },
     );
 
-    // Warm browser cache for UI item, companion & environment icons in the background
+    // Warm browser cache for UI item, companion & chest/box icons in the background
+    const chestAndBoxUrls = [
+      ENV_SPRITE_MANIFEST.chest_closed,
+      ENV_SPRITE_MANIFEST.chest_open,
+      ENV_SPRITE_MANIFEST.companion_box_closed,
+      ENV_SPRITE_MANIFEST.companion_box_open,
+    ];
     const iconWarmups = [
       ...Object.values(ITEM_ICON_MANIFEST),
       ...Object.values(COMPANION_ICON_MANIFEST),
-      ...Object.values(ENV_SPRITE_MANIFEST),
+      ...chestAndBoxUrls,
     ].map((url) => loadHtmlImage(url));
 
-    this.preloadPromise = Promise.all([...enemyLoads, ...weaponLoads, ...iconWarmups]).then(
-      () => undefined,
-    );
+    this.preloadPromise = Promise.all([
+      primaryBiomeLoad,
+      ...enemyLoads,
+      ...weaponLoads,
+      ...secondaryBiomeLoads,
+      ...iconWarmups,
+    ]).then(() => undefined);
     return this.preloadPromise;
   }
 
@@ -425,6 +499,22 @@ export class SpriteAtlas {
 
   public getEnvSpriteUrl(envId: EnvSpriteId): string | null {
     return ENV_SPRITE_MANIFEST[envId] ?? null;
+  }
+
+  public getBiomeBackdropImage(biomeId: BiomeId): HTMLImageElement | null {
+    const img = this.biomeBackdrops.get(biomeId);
+    if (!img || !img.complete || img.naturalWidth <= 0) {
+      return null;
+    }
+    return img;
+  }
+
+  public getBiomePropImage(biomeId: BiomeId): HTMLImageElement | null {
+    const img = this.biomeProps.get(biomeId);
+    if (!img || !img.complete || img.naturalWidth <= 0) {
+      return null;
+    }
+    return img;
   }
 }
 
