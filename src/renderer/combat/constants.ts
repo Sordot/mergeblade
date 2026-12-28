@@ -304,6 +304,9 @@ export const TELEGRAPH_TUNING = {
   /** One-shot binary window-open snap pulse (1.16x over 55ms, disabled under reducedMotion). */
   windowOpenSnapDurationSec: 0.055,
   windowOpenSnapScale: 1.16,
+  /** Ghosted outer echo ring offset & twin-pip pulse cadence for Hit 1 of 2-hit combos. */
+  comboEchoOffsetPx: 4.8,
+  comboPulseCadenceSec: 0.18,
   highContrastScaleMult: 1.15,
   /** Subtle feint tension tremor cap (<= 1.0px). */
   feintShudderAmp: 0.65,
@@ -335,8 +338,18 @@ export const FLOATING_TEXT_TUNING = {
 } as const;
 
 export const PARTICLE_TUNING = {
-  ambientPoolCount: 26,
-  ambientReducedCount: 8,
+  /** Dampened ambient biome weather pool (~58% fewer particles than legacy 26). */
+  ambientPoolCount: 11,
+  /** Extra-calm cap for visually busy biomes (Frostspire Keep snow / Ashen Wastes embers). */
+  ambientDenseBiomeCount: 9,
+  /** Disabled under reducedMotion for zero background visual noise. */
+  ambientReducedCount: 0,
+  ambientAlphaMin: 0.16,
+  ambientAlphaMax: 0.34,
+  ambientSizeMinPx: 1.0,
+  ambientSizeMaxPx: 2.5,
+  /** Attenuates ambient particles drifting across the central enemy/telegraph silhouette band. */
+  ambientCenterCorridorAttenuation: 0.35,
   maxBurstParticles: 64,
   hitGravityYNorm: 0.55,
 } as const;

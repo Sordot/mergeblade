@@ -90,6 +90,7 @@ export function drawTelegraphOverlay(
   options: TelegraphDrawOptions,
 ): void {
   const {
+    bobClock,
     highContrast,
     reducedMotion,
     blockWindowBonusSec = 0,
@@ -128,6 +129,11 @@ export function drawTelegraphOverlay(
   const isHeavy = Boolean(enemy.activeMove?.heavyImpact);
   const isSignature = enemy.activeMove?.animVariant === 'signature';
   const isFeinting = enemy.feintRemainingSec > 0;
+  // Hit 1 of a 2-hit combo chain displays a subtle zero-text echo + twin diamond pips; Hit 2 & single hits stay clean
+  const isComboFirstHit =
+    !enemy.isFiringApproachShot &&
+    (enemy.comboStep === 1 ||
+      (enemy.comboStep !== 2 && Boolean(enemy.activeMove?.followUpMoveId)));
 
   const sweetSpotThresholdSec = Math.min(
     TELEGRAPH_TUNING.sweetSpotDefendMaxSec,
@@ -185,36 +191,56 @@ export function drawTelegraphOverlay(
   ctx.lineCap = 'butt';
 
   // ---------------------------------------------------------------------------
-  // A. OBSIDIAN-GOLD BLADE-LOCK STRIKE-APEX INDICATOR
+  // A. OBSIDIAN-GOLD BLADE-LOCK STRIKE-APEX INDICATOR (5-Biome High-Contrast Keylines)
   // ---------------------------------------------------------------------------
   if (!isSweetSpot) {
-    // 1.Boss Signature / Heavy outer threat aura frame (hollow, zero shadowBlur)
+    // 0. Minimal non-occluding outer echo hairline on Hit 1 of a 2-hit combo
+    if (isComboFirstHit) {
+      const pulsePhase = reducedMotion
+        ? 0.5
+        : 0.5 + 0.5 * Math.sin((bobClock * Math.PI * 2) / (TELEGRAPH_TUNING.comboPulseCadenceSec * 2));
+      const echoR = jawRadius + TELEGRAPH_TUNING.comboEchoOffsetPx * reticleScale;
+      ctx.save();
+      ctx.globalAlpha = reducedMotion ? 0.6 : 0.55 + pulsePhase * 0.15;
+      ctx.strokeStyle = OBSIDIAN_BACKING;
+      ctx.lineWidth = (3.4 + hcExtra * 0.5) * reticleScale;
+      traceDiamondPath(ctx, drawX, drawY, echoR);
+      ctx.stroke();
+
+      ctx.strokeStyle = isFeinting ? AMBER_LIGHT : '#fffbeb';
+      ctx.lineWidth = 1.25 * reticleScale;
+      traceDiamondPath(ctx, drawX, drawY, echoR);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 1. Boss Signature / Heavy outer threat aura frame (hollow, zero shadowBlur)
     if (isSignature || isHeavy) {
       const threatOuterR = jawRadius + (isSignature ? 6.5 : 4.2) * reticleScale;
       ctx.save();
-      ctx.globalAlpha = isFeinting ? 0.45 : 0.35 + easedProgress * 0.45;
+      ctx.globalAlpha = isFeinting ? 0.55 : 0.42 + easedProgress * 0.48;
       ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = (3.4 + hcExtra) * reticleScale;
+      ctx.lineWidth = (4.4 + hcExtra) * reticleScale;
       traceDiamondPath(ctx, drawX, drawY, threatOuterR);
       ctx.stroke();
 
       ctx.strokeStyle = isFeinting ? AMBER_FEINT : CRIMSON_HEAVY;
-      ctx.lineWidth = (isSignature ? 1.9 : 1.4) * reticleScale;
+      ctx.lineWidth = (isSignature ? 2.0 : 1.5) * reticleScale;
       traceDiamondPath(ctx, drawX, drawY, threatOuterR);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Hollow Finish-Line Anchor Diamond (crisp obsidian backing + burnished gold perimeter)
+    // 2. Hollow Finish-Line Anchor Diamond (sharpened #08050e outer/inner moat + burnished/shining gold perimeter)
     ctx.strokeStyle = OBSIDIAN_BACKING;
-    ctx.lineWidth = (4.0 + hcExtra) * reticleScale;
+    ctx.lineWidth = (5.2 + hcExtra) * reticleScale;
     traceDiamondPath(ctx, drawX, drawY, targetR);
     ctx.stroke();
 
     ctx.save();
-    ctx.globalAlpha = isFeinting ? 0.82 : 0.54 + easedProgress * 0.34;
-    ctx.strokeStyle = isFeinting ? AMBER_FEINT : easedProgress > 0.72 ? GOLD_GLEAM : GOLD_BURNISHED;
-    ctx.lineWidth = (1.9 + (highContrast ? 0.6 : 0)) * reticleScale;
+    ctx.globalAlpha = isFeinting ? 0.88 : 0.62 + easedProgress * 0.34;
+    ctx.strokeStyle = isFeinting ? AMBER_FEINT : easedProgress > 0.68 ? GOLD_GLEAM : GOLD_BURNISHED;
+    ctx.lineWidth = (2.0 + (highContrast ? 0.6 : 0)) * reticleScale;
     traceDiamondPath(ctx, drawX, drawY, targetR);
     ctx.stroke();
     ctx.restore();
@@ -225,10 +251,10 @@ export function drawTelegraphOverlay(
       const arcR = jawRadius + 1.5 * reticleScale;
       ctx.save();
       ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.45 + easedProgress * 0.45;
+      ctx.globalAlpha = 0.52 + easedProgress * 0.44;
 
       ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = (3.6 + hcExtra) * reticleScale;
+      ctx.lineWidth = (4.8 + hcExtra) * reticleScale;
       ctx.beginPath();
       ctx.arc(drawX, drawY, arcR, -Math.PI * 0.5 - arcSpan, -Math.PI * 0.5 + arcSpan);
       ctx.stroke();
@@ -237,7 +263,7 @@ export function drawTelegraphOverlay(
       ctx.stroke();
 
       ctx.strokeStyle = isHeavy ? CRIMSON_LIGHT : GOLD_GLEAM;
-      ctx.lineWidth = 1.6 * reticleScale;
+      ctx.lineWidth = 1.8 * reticleScale;
       ctx.beginPath();
       ctx.arc(drawX, drawY, arcR, -Math.PI * 0.5 - arcSpan, -Math.PI * 0.5 + arcSpan);
       ctx.stroke();
@@ -250,7 +276,7 @@ export function drawTelegraphOverlay(
     // 4. Four Converging Diagonal Obsidian-Gold Blade-Jaws (NE, SE, SW, NW)
     const jawColor = isFeinting
       ? AMBER_FEINT
-      : easedProgress > 0.78
+      : easedProgress > 0.74
         ? GOLD_GLEAM
         : GOLD_CORE;
     const jawHighlight = isFeinting ? AMBER_LIGHT : '#ffffff';
@@ -273,7 +299,7 @@ export function drawTelegraphOverlay(
         const finX = jx + cosA * 3.4 * reticleScale;
         const finY = jy + sinA * 3.4 * reticleScale;
         ctx.strokeStyle = OBSIDIAN_BACKING;
-        ctx.lineWidth = (4.2 + hcExtra) * reticleScale;
+        ctx.lineWidth = (5.2 + hcExtra) * reticleScale;
         ctx.beginPath();
         ctx.moveTo(finX + sx * armLen * 0.72, finY);
         ctx.lineTo(finX, finY);
@@ -289,9 +315,9 @@ export function drawTelegraphOverlay(
         ctx.stroke();
       }
 
-      // Solid #08050e obsidian backing
+      // Solid #08050e obsidian backing (tight +1px keyline separation against all 5 biome skies)
       ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = (5.2 + hcExtra) * reticleScale;
+      ctx.lineWidth = (6.2 + hcExtra) * reticleScale;
       ctx.beginPath();
       ctx.moveTo(jx + sx * armLen, jy);
       ctx.lineTo(jx, jy);
@@ -317,14 +343,14 @@ export function drawTelegraphOverlay(
     if (isFeinting) {
       const clampInner = targetR + 3.0 * reticleScale;
       const clampOuter = clampInner + 8.5 * reticleScale;
-      const barOffset = 2.4 * reticleScale;
+      const barOffset = 2.5 * reticleScale;
 
       for (let side = -1; side <= 1; side += 2) {
         const x1 = drawX + side * clampInner;
         const x2 = drawX + side * clampOuter;
 
         ctx.strokeStyle = OBSIDIAN_BACKING;
-        ctx.lineWidth = (4.4 + hcExtra) * reticleScale;
+        ctx.lineWidth = (5.6 + hcExtra) * reticleScale;
         ctx.beginPath();
         ctx.moveTo(x1, drawY - barOffset);
         ctx.lineTo(x2, drawY - barOffset);
@@ -333,7 +359,7 @@ export function drawTelegraphOverlay(
         ctx.stroke();
 
         ctx.strokeStyle = AMBER_LIGHT;
-        ctx.lineWidth = 2.0 * reticleScale;
+        ctx.lineWidth = 2.2 * reticleScale;
         ctx.beginPath();
         ctx.moveTo(x1, drawY - barOffset);
         ctx.lineTo(x2, drawY - barOffset);
@@ -355,6 +381,23 @@ export function drawTelegraphOverlay(
       : 0;
     const snapScale = 1 + (TELEGRAPH_TUNING.windowOpenSnapScale - 1) * snapFrac;
     const lockR = targetR * snapScale;
+
+    // 0. Minimal outer echo diamond persists cleanly on Hit 1 lock so player anticipates Hit 2
+    if (isComboFirstHit) {
+      const echoR = lockR + TELEGRAPH_TUNING.comboEchoOffsetPx * reticleScale;
+      ctx.save();
+      ctx.globalAlpha = 0.68;
+      ctx.strokeStyle = OBSIDIAN_BACKING;
+      ctx.lineWidth = (3.4 + hcExtra * 0.5) * reticleScale;
+      traceDiamondPath(ctx, drawX, drawY, echoR);
+      ctx.stroke();
+
+      ctx.strokeStyle = GOLD_GLEAM;
+      ctx.lineWidth = 1.3 * reticleScale;
+      traceDiamondPath(ctx, drawX, drawY, echoR);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 1. One-shot expanding golden shock-diamond halo on window-open frame (0 allocations, 0 blur)
     if (inSnapBeat) {
@@ -384,7 +427,7 @@ export function drawTelegraphOverlay(
       const spurInner = lockR * 0.82;
       const spurOuter = lockR * (isSignature ? 1.48 : 1.34);
       ctx.strokeStyle = OBSIDIAN_BACKING;
-      ctx.lineWidth = (4.8 + hcExtra) * reticleScale;
+      ctx.lineWidth = (5.8 + hcExtra) * reticleScale;
       ctx.beginPath();
       for (let i = 0; i < 4; i++) {
         const a = DIAG_ANGLES[i];
@@ -410,7 +453,7 @@ export function drawTelegraphOverlay(
     ctx.lineCap = 'round';
 
     ctx.strokeStyle = OBSIDIAN_BACKING;
-    ctx.lineWidth = (6.0 + hcExtra) * reticleScale;
+    ctx.lineWidth = (7.0 + hcExtra) * reticleScale;
     ctx.beginPath();
     ctx.moveTo(drawX, drawY - spikeBase);
     ctx.lineTo(drawX, drawY - spikeTip);
@@ -450,9 +493,9 @@ export function drawTelegraphOverlay(
 
     ctx.lineCap = 'butt';
 
-    // 4. Locked Hollow White-Gold Diamond Crown
+    // 4. Locked Hollow White-Gold Diamond Crown (tight #08050e contrast border against bright frost/aurora skies)
     ctx.strokeStyle = OBSIDIAN_BACKING;
-    ctx.lineWidth = (8.2 + hcExtra) * reticleScale;
+    ctx.lineWidth = (9.4 + hcExtra) * reticleScale;
     traceDiamondPath(ctx, drawX, drawY, lockR);
     ctx.stroke();
 
@@ -462,9 +505,14 @@ export function drawTelegraphOverlay(
     ctx.stroke();
 
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3.1 * reticleScale;
+    ctx.lineWidth = 3.0 * reticleScale;
     traceDiamondPath(ctx, drawX, drawY, lockR);
     ctx.stroke();
+  }
+
+  // Twin obsidian-rimmed micro-diamond pips tucked along outer bottom edge on Hit 1 of 2-hit combos
+  if (isComboFirstHit) {
+    drawComboTwinPips(ctx, drawX, drawY, h, targetR, reticleScale, bobClock, isSweetSpot, reducedMotion);
   }
 
   // High-Contrast Mode: crisp top crest emblem above the reticle
@@ -629,6 +677,39 @@ export function drawApexParryFlare(
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+function drawComboTwinPips(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  viewportH: number,
+  targetR: number,
+  reticleScale: number,
+  bobClock: number,
+  isSweetSpot: boolean,
+  reducedMotion: boolean,
+): void {
+  const pipY = Math.min(viewportH - 6, cy + targetR + 5.5 * reticleScale);
+  const spreadX = 4.2 * reticleScale;
+  const pulse = reducedMotion
+    ? 0
+    : 0.5 + 0.5 * Math.sin((bobClock * Math.PI * 2) / (TELEGRAPH_TUNING.comboPulseCadenceSec * 2));
+  const pipR = (2.5 + pulse * 0.45) * reticleScale;
+
+  ctx.save();
+  ctx.lineWidth = 2.4 * reticleScale;
+  ctx.strokeStyle = OBSIDIAN_BACKING;
+  ctx.fillStyle = isSweetSpot ? '#ffffff' : GOLD_GLEAM;
+
+  traceDiamondPath(ctx, cx - spreadX, pipY, pipR);
+  ctx.stroke();
+  ctx.fill();
+
+  traceDiamondPath(ctx, cx + spreadX, pipY, pipR);
+  ctx.stroke();
+  ctx.fill();
   ctx.restore();
 }
 

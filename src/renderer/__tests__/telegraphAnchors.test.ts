@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_ENEMIES } from '../../data/enemies';
 import {
+  DEFAULT_BIOME_PALETTE,
   DEFAULT_FEEL_CONFIG,
   getFeelConfig,
+  PARTICLE_TUNING,
   resetFeelOverrides,
   SHAKE_TUNING,
   TELEGRAPH_TUNING,
   updateFeelOverrides,
   WEAPON_FEEL_PROFILES,
 } from '../combat/constants';
+import { createAmbientParticlePool, drawBiomeWeather } from '../combat/particles';
 import {
   DEFAULT_STRIKE_APEX_ANCHOR,
   ENEMY_STRIKE_APEX_ANCHORS,
@@ -328,5 +331,167 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
 
     expect(drawCalls).toBeGreaterThan(20);
     expect(shadowBlurTouched).toBe(false);
+  });
+
+  it('draws a zero-text combo echo & twin diamond pips on Hit 1 of a 2-hit combo and collapses to single-hit silhouette on Hit 2', () => {
+    const runPass = (comboStep: 0 | 1 | 2, hasFollowUp: boolean, reducedMotion: boolean) => {
+      let strokeCalls = 0;
+      let fillCalls = 0;
+      let fillTextCalls = 0;
+      let roundRectCalls = 0;
+      let shadowBlurTouched = false;
+
+      const mockCtx = {
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        arc: () => {},
+        roundRect: () => {
+          roundRectCalls += 1;
+        },
+        stroke: () => {
+          strokeCalls += 1;
+        },
+        fill: () => {
+          fillCalls += 1;
+        },
+        fillRect: () => {},
+        strokeRect: () => {},
+        fillText: () => {
+          fillTextCalls += 1;
+        },
+        strokeText: () => {},
+        measureText: (t: string) => ({ width: t.length * 6 }),
+        set shadowBlur(_v: number) {
+          shadowBlurTouched = true;
+        },
+      } as unknown as CanvasRenderingContext2D;
+
+      const loadout = computePlayerLoadout(createEmptyGrid());
+      const stalker = ALL_ENEMIES.find((e) => e.id === 'shadow_stalker')!;
+      const combat = createCombatState(loadout, createCompanionSystem([]), 1, [stalker]);
+      const baseMove = { ...stalker.moves[0], heavyImpact: false, followUpMoveId: hasFollowUp ? 'shadow_cut_2' : undefined };
+      const enemy = {
+        ...combat.enemy!,
+        distance: 0,
+        phase: 'telegraph' as const,
+        activeMove: baseMove,
+        phaseDurationSec: 0.85,
+        phaseElapsedSec: 0.25,
+        feintRemainingSec: 0,
+        comboStep,
+      };
+
+      drawTelegraphOverlay(mockCtx, 420, 640, enemy, {
+        bobClock: 0.4,
+        highContrast: false,
+        reducedMotion,
+      });
+
+      return { strokeCalls, fillCalls, fillTextCalls, roundRectCalls, shadowBlurTouched };
+    };
+
+    const hit1 = runPass(1, true, false);
+    const hit1Reduced = runPass(1, true, true);
+    const hit2 = runPass(2, false, false);
+    const single = runPass(0, false, false);
+
+    // Hit 1 adds outer echo diamond (2 strokes) + twin bottom pips (2 strokes + 2 fills) with zero text/pills
+    expect(hit1.strokeCalls).toBe(single.strokeCalls + 4);
+    expect(hit1.fillCalls).toBe(single.fillCalls + 2);
+    expect(hit1Reduced.strokeCalls).toBe(single.strokeCalls + 4);
+    expect(hit1Reduced.fillCalls).toBe(single.fillCalls + 2);
+    expect(hit1.fillTextCalls).toBe(0);
+    expect(hit1.roundRectCalls).toBe(0);
+    expect(hit1.shadowBlurTouched).toBe(false);
+
+    // Hit 2 collapses identically back to a clean single-hit reticle
+    expect(hit2.strokeCalls).toBe(single.strokeCalls);
+    expect(hit2.fillCalls).toBe(single.fillCalls);
+    expect(hit2.fillTextCalls).toBe(0);
+    expect(hit2.roundRectCalls).toBe(0);
+  });
+
+  it('dampens ambient biome particles to subtle alpha (<= 0.34), compact size (<= 2.5px), softens center corridor, and disables under reducedMotion', () => {
+    const pool = createAmbientParticlePool();
+    expect(pool).toHaveLength(PARTICLE_TUNING.ambientPoolCount);
+    expect(PARTICLE_TUNING.ambientPoolCount).toBeLessThanOrEqual(12);
+    expect(PARTICLE_TUNING.ambientDenseBiomeCount).toBeLessThanOrEqual(10);
+
+    const runWeatherPass = (
+      biomeId: 'twilight_road' | 'blighted_mire' | 'ashen_wastes' | 'frostspire_keep' | 'iron_citadel',
+      reducedMotion: boolean,
+      customPool = pool,
+    ) => {
+      let drawCount = 0;
+      let maxAlpha = 0;
+      let maxDim = 0;
+      let currentAlpha = 1;
+      let shadowBlurTouched = false;
+
+      const mockCtx = {
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        arc: (_x: number, _y: number, r: number) => {
+          maxDim = Math.max(maxDim, r * 2);
+        },
+        fill: () => {
+          drawCount += 1;
+          maxAlpha = Math.max(maxAlpha, currentAlpha);
+        },
+        fillRect: (_x: number, _y: number, rw: number, rh: number) => {
+          drawCount += 1;
+          maxDim = Math.max(maxDim, rw, rh);
+          maxAlpha = Math.max(maxAlpha, currentAlpha);
+        },
+        set globalAlpha(v: number) {
+          currentAlpha = v;
+        },
+        get globalAlpha() {
+          return currentAlpha;
+        },
+        set shadowBlur(_v: number) {
+          shadowBlurTouched = true;
+        },
+      } as unknown as CanvasRenderingContext2D;
+
+      drawBiomeWeather(mockCtx, 420, 640, customPool, biomeId, DEFAULT_BIOME_PALETTE, reducedMotion);
+      return { drawCount, maxAlpha, maxDim, shadowBlurTouched };
+    };
+
+    for (const biome of [
+      'twilight_road',
+      'blighted_mire',
+      'ashen_wastes',
+      'frostspire_keep',
+      'iron_citadel',
+    ] as const) {
+      const normal = runWeatherPass(biome, false);
+      const expectedCap =
+        biome === 'frostspire_keep' || biome === 'ashen_wastes'
+          ? PARTICLE_TUNING.ambientDenseBiomeCount
+          : PARTICLE_TUNING.ambientPoolCount;
+      expect(normal.drawCount).toBe(expectedCap);
+      expect(normal.maxAlpha).toBeLessThanOrEqual(PARTICLE_TUNING.ambientAlphaMax + 0.001);
+      expect(normal.maxDim).toBeLessThanOrEqual(PARTICLE_TUNING.ambientSizeMaxPx + 0.001);
+      expect(normal.shadowBlurTouched).toBe(false);
+
+      // Reduced motion disables ambient biome weather completely
+      const reduced = runWeatherPass(biome, true);
+      expect(reduced.drawCount).toBe(0);
+    }
+
+    // Verify central enemy corridor attenuation (0.35x) on a dead-center particle
+    const centeredPool = [{ xNorm: 0.5, yNorm: 0.45, vxNorm: 0, vyNorm: 0, size: 1.5, phase: 0 }];
+    const centered = runWeatherPass('ashen_wastes', false, centeredPool);
+    expect(centered.drawCount).toBe(1);
+    expect(centered.maxAlpha).toBeLessThanOrEqual(
+      PARTICLE_TUNING.ambientAlphaMax * PARTICLE_TUNING.ambientCenterCorridorAttenuation + 0.001,
+    );
   });
 });

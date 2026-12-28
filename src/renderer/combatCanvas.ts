@@ -786,7 +786,9 @@ export class CombatCanvasRenderer {
       }
     }
 
-    updateAmbientParticles(this.ambientParticles, vfxDt);
+    if (!this.reducedMotionActive) {
+      updateAmbientParticles(this.ambientParticles, vfxDt);
+    }
 
     if (this.screenFlash) {
       this.screenFlash.elapsed += safeDt;

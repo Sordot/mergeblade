@@ -37,13 +37,21 @@ export function createAmbientParticlePool(): AmbientParticle[] {
     const seed = (i * 9301 + 49297) % 233280;
     const r1 = seed / 233280;
     const r2 = ((seed * 7 + 131) % 233280) / 233280;
+    // Bias ambient spawns gently toward left/right sky & roadside margins to keep enemy corridor clean
+    const marginBand = i % 5;
+    const xNorm =
+      marginBand < 2
+        ? 0.04 + r1 * 0.25
+        : marginBand < 4
+          ? 0.71 + r1 * 0.25
+          : 0.32 + r1 * 0.36;
     return {
-      xNorm: r1,
-      yNorm: 0.14 + r2 * 0.72,
-      vxNorm: (r1 - 0.5) * 0.045,
-      vyNorm: -0.025 - r2 * 0.05,
-      size: 1.4 + (i % 3) * 0.85,
-      phase: i * 0.73,
+      xNorm,
+      yNorm: 0.12 + r2 * 0.74,
+      vxNorm: (r1 - 0.5) * 0.032,
+      vyNorm: -0.017 - r2 * 0.034,
+      size: 1.05 + (i % 3) * 0.45,
+      phase: i * 0.89,
     };
   });
 }
@@ -57,7 +65,7 @@ export function updateAmbientParticles(
     const ap = pool[i];
     ap.xNorm += ap.vxNorm * vfxDt;
     ap.yNorm += ap.vyNorm * vfxDt;
-    ap.phase += vfxDt * 3.1;
+    ap.phase += vfxDt * 2.1;
     if (ap.yNorm < 0.08) {
       ap.yNorm = 0.88;
       ap.xNorm = (ap.xNorm + 0.37) % 1;
@@ -78,39 +86,63 @@ export function drawBiomeWeather(
   palette: BiomePalette,
   reducedMotion: boolean,
 ): void {
+  // Disable ambient weather completely under reducedMotion
+  if (reducedMotion || PARTICLE_TUNING.ambientPoolCount <= 0) {
+    return;
+  }
+
   const refScale = getRefScale(h);
-  const count = reducedMotion ? PARTICLE_TUNING.ambientReducedCount : pool.length;
+  const denseBiome = biomeId === 'frostspire_keep' || biomeId === 'ashen_wastes';
+  const count = Math.min(
+    pool.length,
+    denseBiome ? PARTICLE_TUNING.ambientDenseBiomeCount : PARTICLE_TUNING.ambientPoolCount,
+  );
+  const alphaMin = PARTICLE_TUNING.ambientAlphaMin;
+  const alphaSpan = PARTICLE_TUNING.ambientAlphaMax - alphaMin;
+  const centerX = w * 0.5;
+  const corridorHalfW = Math.min(w * 0.28, h * 0.24);
+  const corridorTopY = h * 0.2;
+  const corridorBottomY = h * 0.72;
+
   ctx.save();
   for (let i = 0; i < count; i++) {
     const p = pool[i];
-    const sway = Math.sin(p.phase) * (biomeId === 'twilight_road' ? 14 : 6) * refScale;
+    const sway = Math.sin(p.phase) * (biomeId === 'twilight_road' ? 9 : 4.5) * refScale;
     const px = p.xNorm * w + sway;
     const py = p.yNorm * h;
-    const twinkle = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
+    const baseAlpha = alphaMin + alphaSpan * (0.5 + 0.5 * Math.sin(p.phase * 1.1));
 
-    ctx.globalAlpha = reducedMotion ? twinkle * 0.5 : twinkle;
+    // Soften alpha (0.35x) whenever an ambient mote drifts through the central enemy/reticle corridor
+    const inCenterCorridor =
+      Math.abs(px - centerX) < corridorHalfW && py >= corridorTopY && py <= corridorBottomY;
+    ctx.globalAlpha = inCenterCorridor
+      ? baseAlpha * PARTICLE_TUNING.ambientCenterCorridorAttenuation
+      : baseAlpha;
+
+    const clampedSize = Math.max(
+      PARTICLE_TUNING.ambientSizeMinPx,
+      Math.min(PARTICLE_TUNING.ambientSizeMaxPx, p.size * refScale),
+    );
+
     if (biomeId === 'blighted_mire') {
-      ctx.fillStyle = i % 3 === 0 ? '#c084fc' : '#34d399';
+      ctx.fillStyle = i % 3 === 0 ? '#a78bfa' : '#34d399';
       ctx.beginPath();
-      ctx.arc(px + Math.cos(p.phase) * 6 * refScale, py, p.size * 1.2 * refScale, 0, Math.PI * 2);
+      ctx.arc(px + Math.cos(p.phase) * 3.5 * refScale, py, clampedSize * 0.5, 0, Math.PI * 2);
       ctx.fill();
     } else if (biomeId === 'ashen_wastes') {
-      ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
-      ctx.fillRect(px, py, p.size * 1.3 * refScale, p.size * 1.8 * refScale);
+      // Muted volcanic ash & warm embers (no bright yellow sparkles competing with telegraph snaps)
+      ctx.fillStyle = i % 2 === 0 ? '#ea580c' : '#b45309';
+      ctx.fillRect(px, py, clampedSize, clampedSize);
     } else if (biomeId === 'frostspire_keep') {
-      ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#7dd3fc';
-      ctx.lineWidth = Math.max(1.2, p.size * 0.7 * refScale);
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px - 6 * refScale, py + 7 * refScale);
-      ctx.stroke();
+      ctx.fillStyle = i % 2 === 0 ? '#bae6fd' : '#93c5fd';
+      ctx.fillRect(px, py, clampedSize, clampedSize);
     } else if (biomeId === 'iron_citadel') {
-      ctx.fillStyle = i % 2 === 0 ? '#d8b4fe' : '#94a3b8';
-      ctx.fillRect(px, py, p.size * 0.9 * refScale, p.size * 2.4 * refScale);
+      ctx.fillStyle = i % 2 === 0 ? '#a78bfa' : '#94a3b8';
+      ctx.fillRect(px, py, clampedSize * 0.85, clampedSize);
     } else {
-      ctx.fillStyle = i % 3 === 0 ? '#7dd3fc' : palette.accentColor;
+      ctx.fillStyle = i % 3 === 0 ? '#93c5fd' : palette.accentColor;
       ctx.beginPath();
-      ctx.arc(px, py, p.size * refScale, 0, Math.PI * 2);
+      ctx.arc(px, py, clampedSize * 0.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
