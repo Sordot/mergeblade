@@ -167,9 +167,8 @@ export function formatAffixSummary(affix: BonusAffix): string {
     case 'critChance':
       return `+${Math.round(affix.value * 1000) / 10}% Crit Chance`;
     case 'blockWindow':
-      return `+${Math.round(affix.value * 1000)}ms Block Window`;
     case 'dodgeWindow':
-      return `+${Math.round(affix.value * 1000)}ms Dodge Window`;
+      return `+${Math.round(affix.value * 1000)}ms Defend Window`;
     case 'burnChance':
       return `+${Math.round(affix.value * 100)}% Burn Chance`;
     case 'chillChance':

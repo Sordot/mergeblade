@@ -27,8 +27,8 @@ const LazyCodexModal = lazy(() =>
 );
 
 const CLASS_PLAIN_PERKS: Readonly<Record<HeroClassId, string>> = {
-  vanguard: '+10% HP & Wider Parry',
-  skirmisher: '+8% Crit & Dodge Charge',
+  vanguard: '+10% HP & +50ms Defend',
+  skirmisher: '+8% Crit & +20% Defend Charge',
   runesmith: '+25 Scrap & +15% Salvage',
 };
 

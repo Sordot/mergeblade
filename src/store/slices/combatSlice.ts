@@ -2,6 +2,8 @@ import { BIOMES_BY_ID, getBiomeWaveEnemies } from '../../data/biomes';
 import {
   ENDLESS_START_WAVE,
   MID_BOSS_WAVE,
+  PERFECT_DEFEND_MAX_WINDOW_SEC,
+  PERFECT_DEFEND_WINDOW_SEC,
   WAVES_PER_BIOME,
   applyDailyMutatorToEnemies,
   applyRoadChoiceToCombatState,
@@ -64,18 +66,27 @@ function accumulateCombatEvents(stats: RunStats, events: readonly CombatEvent[])
     if (event.type === 'player_blocked' && event.perfect) {
       next = next ?? { ...stats };
       next.perfectParries += 1;
-    } else if (event.type === 'player_dodged' && event.perfect) {
-      next = next ?? { ...stats };
-      next.perfectDodges += 1;
-    } else if (event.type === 'guard_crushed') {
-      next = next ?? { ...stats };
-      next.guardCrushes += 1;
     } else if (event.type === 'enemy_defeated') {
       next = next ?? { ...stats };
       next.enemiesDefeated += 1;
     }
   }
   return next ?? stats;
+}
+
+function isTelegraphSweetSpot(combat: CombatState): boolean {
+  const enemy = combat.enemy;
+  if (!enemy || enemy.phase !== 'telegraph' || enemy.feintRemainingSec > 0) {
+    return false;
+  }
+  const remaining = Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec);
+  const perfectWindow = Math.min(
+    PERFECT_DEFEND_MAX_WINDOW_SEC,
+    PERFECT_DEFEND_WINDOW_SEC +
+      combat.loadout.blockWindowBonusSec +
+      combat.player.companionBlockWindowBonusSec,
+  );
+  return remaining <= perfectWindow;
 }
 
 function hasDiscreteHudChange(prev: CombatState, next: CombatState): boolean {
@@ -98,7 +109,7 @@ function hasDiscreteHudChange(prev: CombatState, next: CombatState): boolean {
     prevP.attackHeld !== nextP.attackHeld ||
     prevP.defenseStreak !== nextP.defenseStreak ||
     prevP.companionBlockWindowBonusSec !== nextP.companionBlockWindowBonusSec ||
-    (prevP.guardCrushRemainingSec > 0) !== (nextP.guardCrushRemainingSec > 0) ||
+    (prevP.defendCooldownRemainingSec > 0) !== (nextP.defendCooldownRemainingSec > 0) ||
     (prevP.punishWindowRemainingSec > 0) !== (nextP.punishWindowRemainingSec > 0) ||
     (prevP.specialCharge >= 100) !== (nextP.specialCharge >= 100) ||
     (prevP.ultimateCharge >= 100) !== (nextP.ultimateCharge >= 100)
@@ -128,7 +139,8 @@ function hasDiscreteHudChange(prev: CombatState, next: CombatState): boolean {
     prevE.armorIntact !== nextE.armorIntact ||
     prevE.isEnraged !== nextE.isEnraged ||
     (prevE.phase === 'telegraph') !== (nextE.phase === 'telegraph') ||
-    prevE.currentDefenseType !== nextE.currentDefenseType ||
+    (prevE.feintRemainingSec > 0) !== (nextE.feintRemainingSec > 0) ||
+    isTelegraphSweetSpot(prev) !== isTelegraphSweetSpot(next) ||
     prevE.activeMove?.id !== nextE.activeMove?.id ||
     (prevE.counterStanceRemainingSec > 0) !== (nextE.counterStanceRemainingSec > 0)
   ) {

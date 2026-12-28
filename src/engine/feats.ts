@@ -19,13 +19,13 @@ export const MASTERY_FEATS: readonly FeatDefinition[] = [
   {
     id: 'untouchable',
     name: 'Untouchable',
-    description: 'Land 10+ Perfect Parries in a single run.',
+    description: 'Land 10+ Perfect Defends in a single run.',
     icon: '🛡️',
   },
   {
     id: 'ghost_step',
-    name: 'Ghost Step',
-    description: 'Land 10+ Perfect Dodges in a single run.',
+    name: 'Blade Dancer',
+    description: 'Land 20+ Perfect Defends in a single run.',
     icon: '💨',
   },
   {
@@ -122,7 +122,10 @@ function isFeatEarned(
     case 'untouchable':
       return (ctx.runStats?.perfectParries ?? 0) >= 10;
     case 'ghost_step':
-      return (ctx.runStats?.perfectDodges ?? 0) >= 10;
+      return (
+        (ctx.runStats?.perfectParries ?? 0) >= 20 ||
+        (ctx.runStats?.perfectDodges ?? 0) >= 10
+      );
     case 'master_forger':
       return (
         profile.lifetimeStats.legendariesForged > 0 ||

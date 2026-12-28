@@ -547,33 +547,37 @@
 }
 
 .codex-move-pill {
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 900;
-  padding: 1.5px 7px;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
   border-radius: 999px;
 }
 
-.codex-move-pill--block_only {
-  background: rgba(14, 116, 144, 0.48);
-  border: 1px solid #38bdf8;
+.codex-move-pill--fast {
+  background: rgba(14, 116, 144, 0.55);
+  border: 1.5px solid #38bdf8;
   color: #e0f2fe;
 }
 
-.codex-move-pill--dodge_only {
-  background: rgba(159, 18, 57, 0.54);
-  border: 1px solid #fb7185;
+.codex-move-pill--heavy {
+  background: rgba(159, 18, 57, 0.58);
+  border: 1.5px solid #fb7185;
   color: #ffe4e6;
 }
 
 .codex-move-meta {
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .codex-tag {
-  font-size: 9px;
-  font-weight: 900;
-  padding: 1.5px 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
   border-radius: 999px;
 }
 

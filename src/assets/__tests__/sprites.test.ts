@@ -127,7 +127,7 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       feintRemainingSec: 0,
       counterStanceRemainingSec: 0,
       approachDurationSec: 0.9,
-      currentDefenseType: 'dodge_only' as const,
+      currentDefenseType: 'timed_defend' as const,
     };
     expect(
       selectEnemySpriteFrame({
@@ -197,7 +197,7 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       feintRemainingSec: 0,
       counterStanceRemainingSec: 0,
       approachDurationSec: 0.8,
-      currentDefenseType: 'block_only' as const,
+      currentDefenseType: 'timed_defend' as const,
     };
 
     // Idle loops frames 0..1

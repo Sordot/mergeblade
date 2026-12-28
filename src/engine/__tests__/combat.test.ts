@@ -23,7 +23,6 @@ import {
   BOSS_MAX_SINGLE_HIT_HP_RATIO,
   BURN_DURATION_SEC,
   CHILL_NON_BOSS_TELEGRAPH_MULTIPLIER,
-  CLEAN_DODGE_POST_COOLDOWN_SEC,
   COMBO_MASTERY_PUNISH_BONUS_SEC,
   COMBO_MASTERY_SPECIAL_CHARGE,
   COMBO_MASTERY_ULTIMATE_CHARGE,
@@ -35,15 +34,19 @@ import {
   DEFEND_COMPANION_PARRY_SHIELD_BASE,
   DEFEND_INPUT_BUFFER_SEC,
   DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC,
+  DEFEND_WHIFF_COOLDOWN_SEC,
+  EARLY_BLOCK_HEAVY_MITIGATION_RATIO,
+  EARLY_BLOCK_STANDARD_MITIGATION_RATIO,
+  EARLY_BLOCK_WINDOW_SEC,
   ENDLESS_BOSS_MIN_TELEGRAPH_MULT,
-  GUARD_CRUSH_DAMAGE_MULTIPLIER,
-  GUARD_CRUSH_STAGGER_SEC,
   HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
   INTER_SPAWN_DELAY_SEC,
   MAX_BOSS_WEAPON_STAGGER_SEC,
   MAX_COMBAT_DT_SEC,
+  MAX_DEFEND_STANCE_SEC,
   MAX_STD_WEAPON_STAGGER_SEC,
   NORMAL_BLOCK_MITIGATION_RATIO,
+  PERFECT_DEFEND_WINDOW_SEC,
   PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC,
   PRIMARY_ATTACK_COMMIT_SEC,
   PUNISH_DAMAGE_MULTIPLIER,
@@ -134,8 +137,6 @@ interface BotProbeMetrics {
   kills: number;
   normalBlocks: number;
   perfectParries: number;
-  dodges: number;
-  guardCrushes: number;
   punishHits: number;
   commitRejectedDefends: number;
   unblockedHits: number;
@@ -162,12 +163,11 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
   let walkingTicks = 0;
   let normalBlocks = 0;
   let perfectParries = 0;
-  let dodges = 0;
-  let guardCrushes = 0;
   let punishHits = 0;
   let commitRejectedDefends = 0;
   let unblockedHits = 0;
   let sinceLastSwingSec = 999;
+  let turtleHeldKey: string | null = null;
 
   for (let frame = 0; frame < 60 * 45; frame++) {
     if (state.status === 'wave_clear' || state.status === 'defeated') {
@@ -198,10 +198,15 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
         }
       } else if (policy === 'early_guard_turtle') {
         if (enemy && enemy.phase === 'telegraph') {
-          if (!state.player.defendHeld) {
-            state = pressPlayerDefend(state).state;
+          const telegraphKey = `${enemy.instanceId}:${enemy.attackIndex}:${enemy.comboStep}`;
+          if (turtleHeldKey !== telegraphKey) {
+            turtleHeldKey = telegraphKey;
+            if (!state.player.defendHeld) {
+              state = pressPlayerDefend(state).state;
+            }
           }
         } else {
+          turtleHeldKey = null;
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
@@ -281,8 +286,7 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
         const imminentStrike = inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= 0.36;
 
         if (imminentStrike) {
-          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
-          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+          if (!state.player.defendHeld && remainingSec <= 0.2) {
             state = pressPlayerDefend(state).state;
           }
         } else {
@@ -314,12 +318,6 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
           if (ev.perfect) perfectParries += 1;
           else normalBlocks += 1;
           break;
-        case 'player_dodged':
-          dodges += 1;
-          break;
-        case 'guard_crushed':
-          guardCrushes += 1;
-          break;
         case 'player_hit':
           unblockedHits += 1;
           break;
@@ -334,8 +332,6 @@ function runWave1BotProbe(policy: ProbePolicyId): BotProbeMetrics {
     kills: state.enemiesDefeated,
     normalBlocks,
     perfectParries,
-    dodges,
-    guardCrushes,
     punishHits,
     commitRejectedDefends,
     unblockedHits,
@@ -366,7 +362,7 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'poke',
           name: 'Wooden Poke',
-          defenseType: 'block_only',
+          defenseType: 'timed_defend',
           telegraphSec: 0.6,
           damageMultiplier: 1.0,
           recoverySec: 0.4,
@@ -402,14 +398,14 @@ describe('Pure Combat Simulation Engine', () => {
     const atTelegraph = advanceUntilPhase(atMelee.state, 'telegraph');
     expect(atTelegraph.state.enemy?.phase).toBe('telegraph');
     expect(atTelegraph.state.enemy?.activeMove?.id).toBe(bandit.openerMoveId);
-    expect(atTelegraph.state.enemy?.currentDefenseType).toBe('block_only');
+    expect(atTelegraph.state.enemy?.currentDefenseType).toBe('timed_defend');
     expect(atTelegraph.state.roadScrollDistance).toBe(scrollAtMelee);
     expect(
       atTelegraph.events.some(
         (e) =>
           e.type === 'enemy_telegraph_start' &&
           e.moveId === bandit.openerMoveId &&
-          e.defenseType === 'block_only' &&
+          e.defenseType === 'timed_defend' &&
           e.telegraphSec > 0,
       ),
     ).toBe(true);
@@ -431,7 +427,7 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'jab',
           name: 'Quick Jab',
-          defenseType: 'block_only',
+          defenseType: 'timed_defend',
           telegraphSec: 0.4,
           damageMultiplier: 0.5,
           recoverySec: 0.2,
@@ -440,7 +436,8 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'haymaker',
           name: 'Heavy Haymaker',
-          defenseType: 'dodge_only',
+          defenseType: 'timed_defend',
+          heavyImpact: true,
           telegraphSec: 0.5,
           damageMultiplier: 1.5,
           recoverySec: 0.2,
@@ -482,13 +479,13 @@ describe('Pure Combat Simulation Engine', () => {
     expect(heavyEntry?.rawDamage).toBe(30);
   });
 
-  it('resolves block_only strikes distinctly: Normal Block (0.40s hold), Perfect Parry + 1.5x Punish (0.14s hold), and unblocked on early release', () => {
+  it('resolves unified Timed Defend strikes: Early Block (60% std mitigation at 0.40s), Perfect Defend + 1.5x Punish (<= 0.28s), and unblocked on early release', () => {
     let grid = createEmptyGrid();
     grid = placeItem(grid, createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'swd_1'), 0, 0, 0);
     const loadout = computePlayerLoadout(grid);
-    const brute = ENEMIES_BY_ID.iron_brute; // opener shield_bash: block_only, 0.80s telegraph, 1.0x dmg
+    const brute = ENEMIES_BY_ID.iron_brute; // opener sweeping_maul: timed_defend, 0.88s telegraph
 
-    // 1. Holding Guard 0.40s before impact -> Normal Block (65% mitigation, 35% base chip further reduced by Armor)
+    // 1. Pressing Defend 0.40s before impact -> Early Block (60% mitigation, 40% base chip further reduced by Armor, 0ms combo lockout)
     let normalState = createCombatState(loadout, createCompanionSystem([]), 1, [brute]);
     normalState = advanceUntilPhase(normalState, 'telegraph').state;
     const shieldBash = normalState.enemy!.activeMove!;
@@ -500,18 +497,21 @@ describe('Pure Combat Simulation Engine', () => {
     expect(normalBlockEvent).toBeDefined();
     if (normalBlockEvent?.type === 'player_blocked') {
       expect(normalBlockEvent.perfect).toBe(false);
-      expect(NORMAL_BLOCK_MITIGATION_RATIO).toBe(0.65);
+      expect(normalBlockEvent.earlyBlock).toBe(true);
+      expect(NORMAL_BLOCK_MITIGATION_RATIO).toBe(0.6);
       const rawChip = Math.max(
         0,
-        Math.round(normalBlockEvent.rawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)),
+        Math.round(normalBlockEvent.rawDamage * (1 - EARLY_BLOCK_STANDARD_MITIGATION_RATIO)),
       );
       const expectedChip = Math.max(1, Math.round(rawChip * (1 - loadout.armorMitigation)));
       expect(normalBlockEvent.damageTaken).toBe(expectedChip);
       expect(normalBlockEvent.mitigatedDamage).toBe(normalBlockEvent.rawDamage - expectedChip);
     }
     expect(normalRes.state.player.punishWindowRemainingSec).toBe(0);
+    expect(normalRes.state.player.defenseStreak).toBe(0);
+    expect(normalRes.state.player.defendCooldownRemainingSec).toBe(0);
 
-    // 1b. Verify player Armor further reduces Normal Block 35% chip damage
+    // 1b. Verify player Armor further reduces Early Block 40% chip damage
     let armoredGrid = createEmptyGrid();
     armoredGrid = placeItem(
       armoredGrid,
@@ -532,7 +532,9 @@ describe('Pure Combat Simulation Engine', () => {
       armoredBlockEvent?.type === 'player_blocked' &&
       normalBlockEvent?.type === 'player_blocked'
     ) {
-      const rawChip = Math.round(armoredBlockEvent.rawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO));
+      const rawChip = Math.round(
+        armoredBlockEvent.rawDamage * (1 - EARLY_BLOCK_STANDARD_MITIGATION_RATIO),
+      );
       const expectedArmoredChip = Math.max(
         1,
         Math.round(rawChip * (1 - armoredLoadout.armorMitigation)),
@@ -627,79 +629,79 @@ describe('Pure Combat Simulation Engine', () => {
     expect(droppedRes.state.player.hp).toBeLessThan(loadout.maxHp);
   });
 
-  it('resolves dodge_only strikes distinctly: Clean Dodge (0.14s), Perfect Dodge (0.08s), and Guard Crush on 0.35s early hold', () => {
+  it('resolves heavyImpact strikes and anti-turtle guard expiry: Perfect Defend (<= 0.28s = 100% negated), Heavy Early Block (0.38s = 30% mitigated), and > 0.50s Turtle Guard Expiry', () => {
     const loadout = computePlayerLoadout(createEmptyGrid());
-    const boar = ENEMIES_BY_ID.dire_boar; // opener gore_charge: dodge_only, 0.65s telegraph
+    const boar = ENEMIES_BY_ID.dire_boar; // opener gore_charge: timed_defend + heavyImpact: true, 0.72s telegraph
 
-    // 1. Fresh Defend press 0.14s before impact -> Clean Dodge (0 damage, 0.15s cooldown, defendHeld cleared)
-    let cleanState = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
-    cleanState = advanceUntilPhase(cleanState, 'telegraph').state;
-    const goreCharge = cleanState.enemy!.activeMove!;
-    cleanState = advanceCombat(cleanState, goreCharge.telegraphSec - 0.14, 0.01).state;
-    cleanState = pressPlayerDefend(cleanState).state;
-    const cleanRes = advanceCombat(cleanState, 0.15, 0.01);
+    expect(PERFECT_DEFEND_WINDOW_SEC).toBe(0.28);
+    expect(EARLY_BLOCK_WINDOW_SEC).toBe(0.48);
+    expect(MAX_DEFEND_STANCE_SEC).toBe(0.5);
+    expect(DEFEND_WHIFF_COOLDOWN_SEC).toBe(0.26);
 
-    const cleanEvent = cleanRes.events.find((e) => e.type === 'player_dodged');
-    expect(cleanEvent).toBeDefined();
-    if (cleanEvent?.type === 'player_dodged') {
-      expect(cleanEvent.perfect).toBe(false);
-      expect(cleanEvent.evadedDamage).toBe(Math.round(boar.attackDamage * goreCharge.damageMultiplier));
-    }
-    expect(cleanRes.state.player.hp).toBe(loadout.maxHp);
-    expect(cleanRes.state.player.defendHeld).toBe(false);
-    expect(cleanRes.state.player.defendCooldownRemainingSec).toBeGreaterThan(0);
-    expect(cleanRes.state.player.defendCooldownRemainingSec).toBeLessThanOrEqual(
-      CLEAN_DODGE_POST_COOLDOWN_SEC,
-    );
-    const cleanSpecialCharge = cleanRes.state.player.specialCharge;
-
-    // 2. Fresh Defend press 0.08s before impact -> Perfect Dodge (0 damage, higher charge, 0 cooldown)
+    // 1. Defend pressed 0.24s before impact (inside generous 0.28s window!) -> Perfect Defend (0 damage, Punish Window, streak = 1, 0ms cooldown)
     let perfectState = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
     perfectState = advanceUntilPhase(perfectState, 'telegraph').state;
-    perfectState = advanceCombat(perfectState, goreCharge.telegraphSec - 0.08, 0.01).state;
+    const goreCharge = perfectState.enemy!.activeMove!;
+    expect(goreCharge.heavyImpact).toBe(true);
+    perfectState = advanceCombat(perfectState, goreCharge.telegraphSec - 0.24, 0.01).state;
     perfectState = pressPlayerDefend(perfectState).state;
-    const perfectRes = advanceCombat(perfectState, 0.09, 0.01);
+    const perfectRes = advanceCombat(perfectState, 0.26, 0.01);
 
-    const perfectEvent = perfectRes.events.find((e) => e.type === 'player_dodged');
+    const perfectEvent = perfectRes.events.find((e) => e.type === 'player_blocked');
     expect(perfectEvent).toBeDefined();
-    if (perfectEvent?.type === 'player_dodged') {
+    if (perfectEvent?.type === 'player_blocked') {
       expect(perfectEvent.perfect).toBe(true);
+      expect(perfectEvent.heavyImpact).toBe(true);
+      expect(perfectEvent.damageTaken).toBe(0);
     }
     expect(perfectRes.state.player.hp).toBe(loadout.maxHp);
+    expect(perfectRes.state.player.punishWindowRemainingSec).toBeGreaterThan(1.3);
+    expect(perfectRes.state.player.defenseStreak).toBe(1);
     expect(perfectRes.state.player.defendHeld).toBe(false);
     expect(perfectRes.state.player.defendCooldownRemainingSec).toBe(0);
-    expect(perfectRes.state.player.specialCharge).toBeGreaterThan(cleanSpecialCharge);
 
-    // 3. Pressing & holding Guard 0.35s before impact -> Guard Crush (full damage, 0.35s stagger, defendHeld forced false)
-    let crushedState = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
-    crushedState = advanceUntilPhase(crushedState, 'telegraph').state;
-    crushedState = advanceCombat(crushedState, goreCharge.telegraphSec - 0.35, 0.01).state;
-    crushedState = pressPlayerDefend(crushedState).state;
+    // 2. Defend pressed 0.38s before impact on heavyImpact move -> Heavy Early Block (30% mitigation, 70% chip, no Punish, streak = 0, 0ms combo cooldown)
+    let earlyHeavyState = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
+    earlyHeavyState = advanceUntilPhase(earlyHeavyState, 'telegraph').state;
+    earlyHeavyState = advanceCombat(earlyHeavyState, goreCharge.telegraphSec - 0.38, 0.01).state;
+    earlyHeavyState = pressPlayerDefend(earlyHeavyState).state;
+    const earlyHeavyRes = advanceCombat(earlyHeavyState, 0.4, 0.01);
 
-    // Step 1 frame at a time until guard_crushed triggers so we can inspect exact stagger duration on impact frame
-    let crushEvent: CombatEvent | undefined;
-    for (let i = 0; i < 45; i++) {
-      const step = tickCombat(crushedState, 0.01);
-      crushedState = step.state;
-      crushEvent = step.events.find((e) => e.type === 'guard_crushed');
-      if (crushEvent) break;
+    const earlyHeavyEvent = earlyHeavyRes.events.find((e) => e.type === 'player_blocked');
+    expect(earlyHeavyEvent).toBeDefined();
+    if (earlyHeavyEvent?.type === 'player_blocked') {
+      expect(earlyHeavyEvent.perfect).toBe(false);
+      expect(earlyHeavyEvent.earlyBlock).toBe(true);
+      expect(earlyHeavyEvent.heavyImpact).toBe(true);
+      const expectedChip = Math.round(
+        earlyHeavyEvent.rawDamage * (1 - EARLY_BLOCK_HEAVY_MITIGATION_RATIO),
+      );
+      expect(earlyHeavyEvent.damageTaken).toBe(expectedChip);
     }
+    expect(earlyHeavyRes.state.player.punishWindowRemainingSec).toBe(0);
+    expect(earlyHeavyRes.state.player.defenseStreak).toBe(0);
+    expect(earlyHeavyRes.state.player.defendCooldownRemainingSec).toBe(0);
 
-    expect(crushEvent).toBeDefined();
-    if (crushEvent?.type === 'guard_crushed') {
-      const scaledRaw = Math.max(1, Math.round(boar.attackDamage * goreCharge.damageMultiplier));
-      const expectedDmg = Math.max(1, Math.round(scaledRaw * GUARD_CRUSH_DAMAGE_MULTIPLIER));
-      expect(crushEvent.damage).toBe(expectedDmg);
-      expect(crushEvent.hpDamage).toBe(expectedDmg);
-      expect(crushEvent.moveName).toBe(goreCharge.name);
+    // 3. Anti-Turtle Guard Expiry: pressing Defend at t=0 of a 0.72s telegraph drops stance at 0.50s (0.26s whiff cooldown) and eats full unblocked hit!
+    let turtleState = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
+    turtleState = advanceUntilPhase(turtleState, 'telegraph').state;
+    turtleState = pressPlayerDefend(turtleState).state;
+    expect(turtleState.player.defendHeld).toBe(true);
+
+    // Advance 0.52s -> stance automatically expired into 0.26s whiff recovery
+    const expiredMidTelegraph = advanceCombat(turtleState, 0.52, 0.01).state;
+    expect(expiredMidTelegraph.player.defendHeld).toBe(false);
+    expect(expiredMidTelegraph.player.defendCooldownRemainingSec).toBeGreaterThan(0.2);
+
+    // Remaining 0.22s of telegraph impacts unblocked!
+    const turtleHitRes = advanceCombat(expiredMidTelegraph, 0.24, 0.01);
+    const hitEvent = turtleHitRes.events.find((e) => e.type === 'player_hit');
+    expect(hitEvent).toBeDefined();
+    expect(turtleHitRes.events.some((e) => e.type === 'player_blocked')).toBe(false);
+    if (hitEvent?.type === 'player_hit') {
+      const scaledRaw = Math.round(boar.attackDamage * goreCharge.damageMultiplier);
+      expect(hitEvent.hpDamage).toBe(scaledRaw);
     }
-    expect(crushedState.player.defendHeld).toBe(false);
-    expect(crushedState.player.guardCrushRemainingSec).toBeCloseTo(GUARD_CRUSH_STAGGER_SEC, 5);
-    expect(crushedState.player.hp).toBeLessThan(loadout.maxHp);
-
-    // During Guard Crush stagger, both Attack and Defend are locked out
-    expect(triggerPlayerAttack(crushedState).events).toHaveLength(0);
-    expect(pressPlayerDefend(crushedState).state.player.defendHeld).toBe(false);
   });
 
   it('enforces 0.20s attack commitment, guard/attack mutual exclusion, release cooldown, tap-only attacking (no hold auto-swing), and 65ms attack tap buffer', () => {
@@ -746,7 +748,7 @@ describe('Pure Combat Simulation Engine', () => {
     expect(triggerPlayerAttack(readyCooldownWhileGuarding).events).toHaveLength(0);
     expect(triggerPlayerSpecial(readyCooldownWhileGuarding).events).toHaveLength(0);
 
-    // 4. Releasing Defend without defending a strike applies 0.18s recovery cooldown
+    // 4. Releasing Defend without defending a strike applies 0.26s whiff cooldown
     const released = releasePlayerDefend(readyCooldownWhileGuarding).state;
     expect(released.player.defendHeld).toBe(false);
     expect(released.player.defendCooldownRemainingSec).toBeCloseTo(
@@ -755,7 +757,7 @@ describe('Pure Combat Simulation Engine', () => {
     );
 
     // 5. Holding Attack fires ONE swing on press and NEVER auto-swings on subsequent ticks
-    const holdState = advanceCombat(released, 0.2, 0.05).state;
+    const holdState = advanceCombat(released, 0.3, 0.05).state;
     const startHold = setPlayerAttackHeld(holdState, true, () => 0.99);
     expect(startHold.events.filter((e) => e.type === 'player_attack' && e.hit)).toHaveLength(1);
 
@@ -1159,7 +1161,7 @@ describe('Pure Combat Simulation Engine', () => {
     expect(next.player.punishWindowRemainingSec).toBe(0);
   });
 
-  it('passes the deterministic 4-policy 60fps Wave 1 probe (Turtle gets Guard Crushed, Late Swinger hits commit lock, Read & React dominates)', () => {
+  it('passes the deterministic 4-policy 60fps Wave 1 probe (Turtle guard expires & dies, Late Swinger hits commit lock, Read & React dominates)', () => {
     const policyA = runWave1BotProbe('greedy_mash');
     const policyB = runWave1BotProbe('early_guard_turtle');
     const policyC = runWave1BotProbe('greedy_late_swinger');
@@ -1171,32 +1173,30 @@ describe('Pure Combat Simulation Engine', () => {
     expect(policyA.finalStatus).toBe('defeated');
     expect(policyA.endHp).toBe(0);
 
-    // Policy B: Early Guard Turtle blocks block_only but gets heavily punished by Guard Crushes
-    expect(policyB.normalBlocks).toBeGreaterThan(0);
-    expect(policyB.guardCrushes).toBeGreaterThan(0);
-    expect(policyB.endHp).toBeLessThan(policyB.maxHp * 0.35);
+    // Policy B: Early Guard Turtle holds Defend from t=0 -> 0.50s stance expires -> eats full hits and dies on Wave 1!
+    expect(policyB.unblockedHits).toBeGreaterThanOrEqual(4);
+    expect(policyB.finalStatus).toBe('defeated');
+    expect(policyB.endHp).toBe(0);
 
-    // Policy C: Greedy Late Swinger incurs commit-rejected defends inside the 0.16s swing lock and dies
+    // Policy C: Greedy Late Swinger incurs commit-rejected defends inside the swing lock and dies
     expect(policyC.commitRejectedDefends).toBeGreaterThan(0);
     expect(policyC.finalStatus).toBe('defeated');
 
-    // Policy D: Read & React avoids Guard Crushes, lands Parries + Punish hits + Dodges, and dominates on HP
+    // Policy D: Read & React taps inside the 0.28s Perfect Defend window, lands Punish hits, and clears at full HP
     expect(policyD.finalStatus).toBe('wave_clear');
-    expect(policyD.guardCrushes).toBe(0);
     expect(policyD.perfectParries).toBeGreaterThan(0);
-    expect(policyD.dodges).toBeGreaterThan(0);
     expect(policyD.punishHits).toBeGreaterThan(0);
     expect(policyD.endHp).toBeGreaterThan(policyA.endHp);
     expect(policyD.endHp).toBeGreaterThan(policyB.endHp);
     expect(policyD.endHp).toBeGreaterThan(policyC.endHp);
-    expect(policyD.punishHits + policyD.dodges).toBeGreaterThan(
-      policyA.punishHits + policyA.dodges,
+    expect(policyD.punishHits + policyD.perfectParries).toBeGreaterThan(
+      policyA.punishHits + policyA.perfectParries,
     );
-    expect(policyD.punishHits + policyD.dodges).toBeGreaterThan(
-      policyB.punishHits + policyB.dodges,
+    expect(policyD.punishHits + policyD.perfectParries).toBeGreaterThan(
+      policyB.punishHits + policyB.perfectParries,
     );
-    expect(policyD.punishHits + policyD.dodges).toBeGreaterThan(
-      policyC.punishHits + policyC.dodges,
+    expect(policyD.punishHits + policyD.perfectParries).toBeGreaterThan(
+      policyC.punishHits + policyC.perfectParries,
     );
   });
 
@@ -1237,7 +1237,7 @@ describe('Pure Combat Simulation Engine', () => {
     let parryState = createCombatState(loadout, createCompanionSystem([]), 2, [shieldbearer]);
     parryState = spawnCombatEnemy(parryState, shieldbearer, 0);
     parryState = advanceUntilPhase(parryState, 'telegraph').state;
-    expect(parryState.enemy?.currentDefenseType).toBe('block_only');
+    expect(parryState.enemy?.currentDefenseType).toBe('timed_defend');
 
     const preImpact = advanceCombat(
       parryState,
@@ -1528,19 +1528,19 @@ describe('Pure Combat Simulation Engine', () => {
       shieldBeforeParry + expectedParryShield,
     );
 
-    // 3. Heal companion reduces cooldown by 0.75s on Perfect Dodge
-    const boar = ENEMIES_BY_ID.dire_boar; // opener is gore_charge (dodge_only)
+    // 3. Heal companion reduces cooldown by 0.75s on Perfect Defend
+    const boar = ENEMIES_BY_ID.dire_boar;
     let dodgeState = createCombatState(loadout, createCompanionSystem([sprite]), 1, [boar]);
     dodgeState = spawnCombatEnemy(dodgeState, boar, 0);
     dodgeState = advanceUntilPhase(dodgeState, 'telegraph', 100, () => 0.99).state;
     const preDodge = advanceCombat(
       dodgeState,
-      dodgeState.enemy!.phaseDurationSec - 0.06,
+      dodgeState.enemy!.phaseDurationSec - 0.12,
       0.01,
     ).state;
     const healCdBefore = preDodge.companions.companions[0].cooldownRemainingSec;
-    const dodged = advanceCombat(pressPlayerDefend(preDodge).state, 0.08, 0.01);
-    expect(dodged.events.some((e) => e.type === 'player_dodged' && e.perfect)).toBe(true);
+    const dodged = advanceCombat(pressPlayerDefend(preDodge).state, 0.15, 0.01);
+    expect(dodged.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
     const healCdAfter = dodged.state.companions.companions[0].cooldownRemainingSec;
     expect(healCdBefore - healCdAfter).toBeGreaterThanOrEqual(
       HEAL_COMPANION_DODGE_CD_REDUCTION_SEC,
@@ -1649,7 +1649,7 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'hit_1',
           name: 'First Slash',
-          defenseType: 'block_only',
+          defenseType: 'timed_defend',
           telegraphSec: 0.5,
           damageMultiplier: 1.0,
           recoverySec: 0.5,
@@ -1660,7 +1660,8 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'hit_2',
           name: 'Second Sweep',
-          defenseType: 'dodge_only',
+          defenseType: 'timed_defend',
+          heavyImpact: true,
           telegraphSec: 0.5,
           damageMultiplier: 1.2,
           recoverySec: 0.5,
@@ -1743,7 +1744,7 @@ describe('Pure Combat Simulation Engine', () => {
         move: {
           id: 'bone_arrow',
           name: 'Bone Arrow',
-          defenseType: 'block_only',
+          defenseType: 'timed_defend',
           telegraphSec: 0.6,
           damageMultiplier: 0.9,
           recoverySec: 0.3,
@@ -1754,7 +1755,8 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'dagger_poke',
           name: 'Dagger Poke',
-          defenseType: 'dodge_only',
+          defenseType: 'timed_defend',
+          heavyImpact: true,
           telegraphSec: 0.6,
           damageMultiplier: 1.0,
           recoverySec: 0.4,
@@ -1807,7 +1809,7 @@ describe('Pure Combat Simulation Engine', () => {
         {
           id: 'brace_slam',
           name: 'Brace Slam',
-          defenseType: 'block_only',
+          defenseType: 'timed_defend',
           telegraphSec: 0.5,
           damageMultiplier: 1.0,
           recoverySec: 0.4,
@@ -2114,9 +2116,9 @@ describe('Pure Combat Simulation Engine', () => {
     let state = createCombatState(loadout, createCompanionSystem([]), 1, [bandit]);
     state = spawnCombatEnemy(state, bandit, 0);
 
-    // Advance into Road Bandit's block_only opener telegraph and land a Perfect Parry
+    // Advance into Road Bandit's opener telegraph and land a Perfect Defend
     state = advanceUntilPhase(state, 'telegraph', 120, () => 0.99).state;
-    expect(state.enemy?.currentDefenseType).toBe('block_only');
+    expect(state.enemy?.currentDefenseType).toBe('timed_defend');
     state = advanceCombat(state, state.enemy!.phaseDurationSec - 0.08, 0.01).state;
     const parried = advanceCombat(pressPlayerDefend(state).state, 0.1, 0.01);
     expect(parried.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
@@ -2365,5 +2367,85 @@ describe('Pure Combat Simulation Engine', () => {
     expect(Number.isFinite(w20Boss.maxHp)).toBe(true);
     expect(w15Boss.maxHp).toBeGreaterThan(w10Boss.maxHp);
     expect(w20Boss.maxHp).toBeGreaterThan(w15Boss.maxHp);
+  });
+
+  it('supports Instant Combo Reset (0ms lockout after Perfect Defend or Early Block) and emits rhythmic feint & window-open cues', () => {
+    const comboFeintEnemy: EnemyDefinition = {
+      id: 'rhythmic_combo_test',
+      name: 'Rhythmic Duelist',
+      archetype: 'bandit',
+      maxHp: 600,
+      attackDamage: 20,
+      approachDurationSec: 0.4,
+      firstIdleSec: 0.1,
+      betweenMoveIdleSec: 0.3,
+      openerMoveId: 'feint_lead',
+      moves: [
+        {
+          id: 'feint_lead',
+          name: 'Feinted Lead',
+          defenseType: 'timed_defend',
+          telegraphSec: 0.7,
+          feintPauseSec: 0.2,
+          feintAtProgress: 0.5,
+          damageMultiplier: 1.0,
+          recoverySec: 0.4,
+          followUpMoveId: 'quick_follow',
+          followUpDelaySec: 0.22,
+          weight: 1,
+        },
+        {
+          id: 'quick_follow',
+          name: 'Quick Follow-Up',
+          defenseType: 'timed_defend',
+          heavyImpact: true,
+          telegraphSec: 0.5,
+          damageMultiplier: 1.2,
+          recoverySec: 0.5,
+          isComboFollowUpOnly: true,
+          weight: 1,
+        },
+      ],
+    };
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    let state = createCombatState(loadout, createCompanionSystem([]), 1, [comboFeintEnemy]);
+    state = spawnCombatEnemy(state, comboFeintEnemy, 0);
+    state = advanceUntilPhase(state, 'telegraph').state;
+
+    // Step through feint and window-open up to 0.15s remaining on Hit 1
+    let sawFeintStart = false;
+    let windowOpenCount = 0;
+    for (let i = 0; i < 100; i++) {
+      const rem = state.enemy!.phaseDurationSec - state.enemy!.phaseElapsedSec;
+      if (state.enemy!.feintRemainingSec <= 0 && rem <= 0.16) break;
+      const step = tickCombat(state, 0.01);
+      state = step.state;
+      for (const ev of step.events) {
+        if (ev.type === 'enemy_feint_start') sawFeintStart = true;
+        if (ev.type === 'enemy_window_open') windowOpenCount += 1;
+      }
+    }
+    expect(sawFeintStart).toBe(true);
+    expect(windowOpenCount).toBe(1);
+
+    // Perfect Defend Hit 1 -> 0ms cooldown and defendHeld reset so Hit 2 can be tapped immediately!
+    state = pressPlayerDefend(state).state;
+    const hit1 = advanceCombat(state, 0.18, 0.01);
+    expect(hit1.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+    expect(hit1.state.player.defendCooldownRemainingSec).toBe(0);
+    expect(hit1.state.player.defendHeld).toBe(false);
+
+    // Advance into chained Hit 2 telegraph and land immediate back-to-back Perfect Defend -> Combo Mastery!
+    let hit2State = advanceUntilPhase(hit1.state, 'telegraph').state;
+    expect(hit2State.enemy?.comboStep).toBe(2);
+    hit2State = advanceCombat(hit2State, hit2State.enemy!.phaseDurationSec - 0.18, 0.01).state;
+    hit2State = pressPlayerDefend(hit2State).state;
+    expect(hit2State.player.defendHeld).toBe(true);
+    const hit2 = advanceCombat(hit2State, 0.2, 0.01);
+    expect(hit2.events.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+    expect(hit2.events.some((e) => e.type === 'combo_defended')).toBe(true);
+    expect(hit2.state.player.defenseStreak).toBe(2);
+    expect(hit2.state.player.defendCooldownRemainingSec).toBe(0);
   });
 });

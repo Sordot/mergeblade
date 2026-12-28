@@ -597,21 +597,51 @@ export class ProceduralSfxEngine {
     });
   }
 
-  public playTelegraph(defenseType: 'block_only' | 'dodge_only'): void {
+  /**
+   * Grounded metallic/obsidian wind-up draw on telegraph start
+   * (deeper resonant iron/brass swell on `heavyImpact` threats).
+   */
+  public playTelegraph(heavyImpact: boolean = false): void {
     this.withActiveContext((ctx, now, master) => {
-      if (defenseType === 'block_only') {
-        this.playTone(ctx, now, 0.13, 196, 262, 'triangle', 0.1 * master, 3);
-        this.playFilteredNoise(ctx, now, 0.09, 'bandpass', 460, 2.2, 0.07 * master, 'pink', 3);
+      const j = this.nextJitter(0.03);
+      if (!heavyImpact) {
+        this.playTone(ctx, now, 0.13, 210 * j, 305 * j, 'triangle', 0.095 * master, 3);
+        this.playFilteredNoise(ctx, now, 0.085, 'bandpass', 640 * j, 2.4, 0.065 * master, 'pink', 3);
       } else {
-        this.playTone(ctx, now, 0.1, 1244.5, 1568, 'sine', 0.125 * master, 3);
-        this.playTone(ctx, now + 0.048, 0.11, 1568, 1975.5, 'sine', 0.115 * master, 3);
+        this.playTone(ctx, now, 0.16, 155 * j, 232 * j, 'sawtooth', 0.11 * master, 3);
+        this.playTone(ctx, now + 0.035, 0.13, 310 * j, 420 * j, 'triangle', 0.09 * master, 3);
+        this.playFilteredNoise(ctx, now, 0.11, 'bandpass', 480 * j, 1.8, 0.075 * master, 'pink', 2);
       }
     });
   }
 
   /**
+   * Crisp subtle tension catch click when an enemy pauses mid-telegraph for a feint.
+   */
+  public playFeintClick(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.035);
+      this.playTone(ctx, now, 0.055, 880 * j, 540 * j, 'triangle', 0.09 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.038, 'bandpass', 1480 * j, 3.0, 0.065 * master, 'white', 2);
+    });
+  }
+
+  /**
+   * Clean, musical high shining-gold glint chime timed right as the `0.28s` Perfect Defend
+   * sweet-spot window snaps open (routed gently through master DynamicsCompressorNode).
+   */
+  public playSweetSpotGlint(heavyImpact: boolean = false): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.02);
+      const root = (heavyImpact ? 1046.5 : 1174.66) * j;
+      this.playTone(ctx, now, 0.13, root, root * 1.002, 'sine', 0.105 * master, 3);
+      this.playTone(ctx, now + 0.018, 0.15, root * 1.5, root * 1.498, 'triangle', 0.075 * master, 3);
+    });
+  }
+
+  /**
    * Deep resonant dark-brass/sub-bass charge swell for Boss `'signature'` smash/spell telegraphs.
-   * Layered beneath the crisp `block_only`/`dodge_only` warning ping so defense cues stay clear.
+   * Layered beneath the metallic wind-up draw so rhythmic Defend cues stay crystal clear.
    */
   public playBossSignatureTelegraph(): void {
     this.withActiveContext((ctx, now, master) => {
@@ -858,7 +888,11 @@ export class ProceduralSfxEngine {
           }
           break;
         case 'player_blocked': {
-          this.fallbackStreak += 1;
+          if (event.perfect) {
+            this.fallbackStreak += 1;
+          } else {
+            this.fallbackStreak = 0;
+          }
           const streak = explicitDefenseStreak ?? this.fallbackStreak;
           this.playBlock(event.perfect, streak);
           if (this.pendingSignatureStrike) {
@@ -867,24 +901,6 @@ export class ProceduralSfxEngine {
           }
           break;
         }
-        case 'player_dodged': {
-          this.fallbackStreak += 1;
-          const streak = explicitDefenseStreak ?? this.fallbackStreak;
-          this.playDodge(event.perfect, streak);
-          if (this.pendingSignatureStrike) {
-            this.pendingSignatureStrike = false;
-            this.playBossSignatureImpact();
-          }
-          break;
-        }
-        case 'guard_crushed':
-          this.fallbackStreak = 0;
-          this.playGuardCrush();
-          if (this.pendingSignatureStrike) {
-            this.pendingSignatureStrike = false;
-            this.playBossSignatureImpact();
-          }
-          break;
         case 'combo_defended':
           this.playComboDefended();
           break;
@@ -913,7 +929,13 @@ export class ProceduralSfxEngine {
           if (this.pendingSignatureStrike) {
             this.playBossSignatureTelegraph();
           }
-          this.playTelegraph(event.defenseType);
+          this.playTelegraph(Boolean(event.heavyImpact));
+          break;
+        case 'enemy_feint_start':
+          this.playFeintClick();
+          break;
+        case 'enemy_window_open':
+          this.playSweetSpotGlint(Boolean(event.heavyImpact));
           break;
         case 'armor_cracked':
           this.playArmorCracked();

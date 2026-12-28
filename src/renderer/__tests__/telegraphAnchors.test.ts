@@ -18,6 +18,12 @@ import {
   resolveEnemyStrikeApex,
   type ResolvedStrikeApex,
 } from '../combat/telegraphAnchors';
+import {
+  drawApexParryFlare,
+  drawTelegraphOverlay,
+  type ApexScreenSnapshot,
+} from '../combat/telegraphRenderer';
+import { computePlayerLoadout, createCombatState, createCompanionSystem, createEmptyGrid } from '../../engine';
 
 describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
   it('defines explicit valid 64x64 frame coordinates for all 15 enemies and Road Bosses', () => {
@@ -175,5 +181,104 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     const reset = resetFeelOverrides();
     expect(reset.enemyRecoilScale).toBe(1.0);
     expect(reset.telegraphRingEaseExponent).toBe(1.0);
+  });
+
+  it('renders unified 0.28s Obsidian-Gold Blade-Lock reticle across wind-up, feint hold, sweet-spot starburst, and apex parry flare with zero shadowBlur', () => {
+    expect(TELEGRAPH_TUNING.sweetSpotDefendSec).toBe(0.28);
+    expect(TELEGRAPH_TUNING.sweetSpotDefendMaxSec).toBe(0.43);
+
+    let shadowBlurTouched = false;
+    let drawCalls = 0;
+    const mockCtx = {
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      roundRect: () => {},
+      stroke: () => {
+        drawCalls += 1;
+      },
+      fill: () => {
+        drawCalls += 1;
+      },
+      fillRect: () => {
+        drawCalls += 1;
+      },
+      strokeRect: () => {
+        drawCalls += 1;
+      },
+      fillText: () => {
+        drawCalls += 1;
+      },
+      strokeText: () => {},
+      measureText: (t: string) => ({ width: t.length * 6 }),
+      set shadowBlur(_v: number) {
+        shadowBlurTouched = true;
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const loadout = computePlayerLoadout(createEmptyGrid());
+    const boss = ALL_ENEMIES.find((e) => e.id === 'iron_warlord')!;
+    const combat = createCombatState(loadout, createCompanionSystem([]), 10, [boss]);
+    const enemy = {
+      ...combat.enemy!,
+      distance: 0,
+      phase: 'telegraph' as const,
+      activeMove: boss.moves.find((m) => m.animVariant === 'signature') ?? boss.moves[0],
+      phaseDurationSec: 1.0,
+      phaseElapsedSec: 0.3,
+      feintRemainingSec: 0,
+      comboStep: 1 as const,
+    };
+    const outApex: ApexScreenSnapshot = { x: 0, y: 0, xNorm: 0, yNorm: 0, valid: false };
+
+    // Phase A: Wind-up
+    drawTelegraphOverlay(mockCtx, 420, 720, enemy, {
+      bobClock: 0.5,
+      highContrast: false,
+      reducedMotion: false,
+      outApex,
+    });
+    expect(outApex.valid).toBe(true);
+    expect(outApex.x).toBeGreaterThan(0);
+
+    // Phase B: Feint freeze + High Contrast
+    drawTelegraphOverlay(
+      mockCtx,
+      420,
+      720,
+      { ...enemy, feintRemainingSec: 0.2 },
+      { bobClock: 0.5, highContrast: true, reducedMotion: false, outApex },
+    );
+
+    // Phase C: Sweet-spot starburst (remaining = 0.20s <= 0.28s)
+    drawTelegraphOverlay(
+      mockCtx,
+      420,
+      720,
+      { ...enemy, phaseElapsedSec: 0.8, feintRemainingSec: 0 },
+      { bobClock: 0.6, highContrast: true, reducedMotion: true, outApex },
+    );
+
+    // Apex Parry Starburst & Early Block Glint
+    drawApexParryFlare(
+      mockCtx,
+      720,
+      { active: true, x: outApex.x, y: outApex.y, perfect: true, heavy: true, elapsed: 0.05, duration: 0.22 },
+      false,
+    );
+    drawApexParryFlare(
+      mockCtx,
+      720,
+      { active: true, x: outApex.x, y: outApex.y, perfect: false, heavy: false, elapsed: 0.04, duration: 0.15 },
+      true,
+    );
+
+    expect(drawCalls).toBeGreaterThan(20);
+    expect(shadowBlurTouched).toBe(false);
   });
 });

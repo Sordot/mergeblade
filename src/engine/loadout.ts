@@ -30,7 +30,7 @@ export const BASE_PLAYER_ATTACK_DAMAGE = 10;
 export const BASE_PLAYER_MAX_HP = 100;
 export const BASE_PLAYER_CRIT_CHANCE = 0.05;
 export const MAX_PLAYER_CRIT_CHANCE = 0.75;
-export const BASE_DEFEND_WINDOW_SEC = 0.38;
+export const BASE_DEFEND_WINDOW_SEC = 0.28;
 
 /** Strict hard defensive timing caps (Slice 0.7). */
 export const MAX_BLOCK_WINDOW_BONUS_SEC = 0.15;
@@ -423,7 +423,8 @@ export function computePlayerLoadout(
     totalArmor += (item.stats.armor ?? 0) * efficiency;
     critChance += (item.stats.critChance ?? 0) * efficiency;
     blockWindowBonusSec += (item.stats.blockWindow ?? 0) * efficiency;
-    dodgeWindowBonusSec += (item.stats.dodgeWindow ?? 0) * efficiency;
+    // Fold any legacy dodgeWindow stats into unified Perfect Defend timing
+    blockWindowBonusSec += (item.stats.dodgeWindow ?? 0) * efficiency;
 
     if (item.stats.attackSpeed !== undefined && item.stats.attackSpeed > maxAttackSpeed) {
       maxAttackSpeed = item.stats.attackSpeed;
@@ -443,7 +444,7 @@ export function computePlayerLoadout(
           blockWindowBonusSec += affix.value;
           break;
         case 'dodgeWindow':
-          dodgeWindowBonusSec += affix.value;
+          blockWindowBonusSec += affix.value;
           break;
         case 'burnChance':
           burnChance += affix.value;

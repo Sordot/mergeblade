@@ -17,7 +17,7 @@ const THEME_SWATCHES: Readonly<Record<UiThemeId, [string, string, string]>> = {
 
 const KEYBIND_ROWS: readonly { action: KeybindAction; label: string; hint: string }[] = [
   { action: 'attack', label: 'Attack (Tap)', hint: 'Discrete melee strike (65ms buffer)' },
-  { action: 'defend', label: 'Defend (Hold / Tap)', hint: 'Hold to Block, late Tap to Dodge' },
+  { action: 'defend', label: 'Defend (Tap)', hint: 'Time your tap on the golden gleam to Perfect Defend' },
   { action: 'special', label: 'Special Skill', hint: 'Heavy weapon strike (100% charge)' },
   { action: 'ultimate', label: 'Ultimate Burst', hint: 'Finisher & armor breaker' },
   { action: 'backpack', label: 'Toggle Backpack', hint: 'Open/close bag between waves' },
@@ -176,7 +176,7 @@ export function SettingsModal() {
             <div>
               <span className="settings-row-label">High-Contrast Telegraphs</span>
               <span className="settings-row-desc">
-                Adds geometric cues (■ HOLD vs ▲ TAP), thicker rings, and text status tags
+                Adds crisp obsidian backing, thicker reticle geometry, and text status tags
                 (BRN/CHL/BLD/SHK).
               </span>
             </div>
@@ -191,7 +191,7 @@ export function SettingsModal() {
             <div>
               <span className="settings-row-label">Mobile Haptics</span>
               <span className="settings-row-desc">
-                Tactile vibration feedback on hits, parries, dodges, and Guard Crushes.
+                Tactile vibration feedback on hits, Perfect Defends, and Boss enrages.
               </span>
             </div>
             <input

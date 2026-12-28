@@ -223,9 +223,22 @@ describe('computePlayerLoadout (Spatial Economy, Synergies & Caps)', () => {
     const loadout = computePlayerLoadout(grid);
     expect(loadout.blockWindowBonusSec).toBe(MAX_BLOCK_WINDOW_BONUS_SEC);
     expect(loadout.blockWindowBonusSec).toBeLessThanOrEqual(0.15);
-    expect(loadout.dodgeWindowBonusSec).toBe(MAX_DODGE_WINDOW_BONUS_SEC);
-    expect(loadout.dodgeWindowBonusSec).toBeLessThanOrEqual(0.05);
+    expect(loadout.dodgeWindowBonusSec).toBe(0);
+    expect(loadout.dodgeWindowBonusSec).toBeLessThanOrEqual(MAX_DODGE_WINDOW_BONUS_SEC);
     expect(loadout.critChance).toBe(MAX_PLAYER_CRIT_CHANCE);
+
+    // Verify legacy dodgeWindow affixes fold into unified blockWindowBonusSec
+    let legacyDodgeGrid = createEmptyGrid();
+    legacyDodgeGrid = placeItem(
+      legacyDodgeGrid,
+      createItemInstance(ITEMS_BY_ID.ember_stone, 'epic', 'legacy_ddg', [
+        { type: 'dodgeWindow', value: 0.04, label: '+Dodge Window' },
+      ]),
+      0,
+      0,
+      0,
+    );
+    expect(computePlayerLoadout(legacyDodgeGrid).blockWindowBonusSec).toBeCloseTo(0.04, 3);
   });
 
   it('scales punishDamageMultiplier with Frost Hook adjacent to Weapon and Armor and caps cleanly', () => {

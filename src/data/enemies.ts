@@ -19,7 +19,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'quick_slash',
         name: 'Quick Slash',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.76,
         damageMultiplier: 0.9,
@@ -29,7 +29,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'backhand_feint',
         name: 'Backhand Feint',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.96,
         damageMultiplier: 1.25,
@@ -41,7 +41,8 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'lunging_shiv',
         name: 'Lunging Shiv',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.82,
         damageMultiplier: 1.15,
@@ -65,7 +66,8 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'gore_charge',
         name: 'Gore Charge',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.72,
         damageMultiplier: 1.2,
@@ -75,7 +77,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'tusk_thrash',
         name: 'Tusk Thrash',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.8,
         damageMultiplier: 0.95,
@@ -87,7 +89,8 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'snorting_trample',
         name: 'Snorting Trample',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.92,
         damageMultiplier: 1.35,
@@ -97,7 +100,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'shoulder_ram',
         name: 'Shoulder Ram',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.86,
         damageMultiplier: 1.1,
@@ -121,7 +124,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'sweeping_maul',
         name: 'Sweeping Maul',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.88,
         damageMultiplier: 1.05,
@@ -131,7 +134,7 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'delayed_crush',
         name: 'Delayed Overhead Crush',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 1.14,
         damageMultiplier: 1.55,
@@ -143,7 +146,8 @@ export const STARTER_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'tremor_slam',
         name: 'Tremor Slam',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.96,
         damageMultiplier: 1.35,
@@ -174,7 +178,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'spear_thrust',
         name: 'Spear Thrust',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.86,
         damageMultiplier: 1.0,
@@ -184,7 +188,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'phalanx_brace',
         name: 'Phalanx Brace',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.15,
@@ -195,7 +199,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'shield_bash',
         name: 'Shield Bash',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.3,
@@ -219,7 +224,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'twin_shadow_cut',
         name: 'Twin Shadow Cut',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.72,
         damageMultiplier: 0.85,
@@ -231,7 +236,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'shadow_cut_2',
         name: 'Shadow Rend',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.68,
         damageMultiplier: 0.95,
@@ -242,7 +247,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'blink_fang',
         name: 'Blink Fang',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.76,
         damageMultiplier: 1.15,
@@ -252,7 +258,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'veiled_feint_strike',
         name: 'Veiled Feint Strike',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.35,
@@ -279,7 +286,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       move: {
         id: 'bone_arrow',
         name: 'Bone Arrow',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.76,
         damageMultiplier: 0.95,
@@ -291,7 +298,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'bone_kick',
         name: 'Quick Boot Kick',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.78,
         damageMultiplier: 1.05,
@@ -301,7 +309,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'point_blank_volley',
         name: 'Point-Blank Volley',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.74,
         damageMultiplier: 0.85,
@@ -313,7 +321,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'volley_follow_up',
         name: 'Second Bolt',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.7,
         damageMultiplier: 0.95,
@@ -324,7 +332,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'piercing_snipe',
         name: 'Piercing Snipe',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 1,
         damageMultiplier: 1.35,
@@ -350,7 +359,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'toxic_lash',
         name: 'Toxic Lash',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.82,
         damageMultiplier: 1.2,
@@ -360,7 +369,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'acid_lob',
         name: 'Feinted Acid Lob',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 1,
         damageMultiplier: 1.25,
@@ -372,7 +382,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'caustic_surge',
         name: 'Caustic Surge',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.78,
         damageMultiplier: 0.95,
@@ -384,7 +394,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'caustic_splash',
         name: 'Caustic Splash',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.8,
         damageMultiplier: 1.25,
@@ -409,7 +420,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'rime_slash',
         name: 'Frost Twin-Saber',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.74,
         damageMultiplier: 0.9,
@@ -421,7 +432,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'glacial_cross',
         name: 'Glacial Cross',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.8,
         damageMultiplier: 1.25,
@@ -432,7 +444,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'ice_lance',
         name: 'Ice Lance',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.86,
         damageMultiplier: 1.15,
@@ -442,7 +454,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'glacial_sweep',
         name: 'Glacial Sweep',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.98,
         damageMultiplier: 1.35,
@@ -468,7 +481,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'molten_hammer',
         name: 'Molten Hammer',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.94,
         damageMultiplier: 1.25,
@@ -478,7 +491,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'volcanic_brace',
         name: 'Volcanic Brace',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.92,
         damageMultiplier: 1.15,
@@ -489,7 +502,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'eruption_smash',
         name: 'Eruption Smash',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.98,
         damageMultiplier: 1.45,
@@ -513,7 +527,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'winged_thrust',
         name: 'Winged Thrust',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.76,
         damageMultiplier: 1.0,
@@ -523,7 +537,7 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'valkyrie_thrust',
         name: 'Feinted Joust',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.96,
         damageMultiplier: 1.1,
@@ -537,7 +551,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'winged_sweep',
         name: 'Winged Sweep',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.82,
         damageMultiplier: 1.3,
@@ -548,7 +563,8 @@ export const ADVANCED_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'sky_dive',
         name: 'Skyward Dive',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.4,
@@ -593,7 +609,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'warlord_slam',
         name: 'Warlord Slam',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.94,
         damageMultiplier: 1.05,
@@ -603,7 +619,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'iron_twin_cleave',
         name: 'Iron Twin Cleave',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.82,
         damageMultiplier: 0.95,
@@ -615,7 +631,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'warlord_delayed_crush',
         name: 'Delayed Crush',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 1.14,
         damageMultiplier: 1.45,
@@ -627,7 +644,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'earthshaker_wave',
         name: 'Earthshaker Wave',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'alt',
         telegraphSec: 0.96,
         damageMultiplier: 1.3,
@@ -637,7 +655,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'warlord_cataclysm',
         name: 'Warlord Cataclysm',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.92,
         damageMultiplier: 1.65,
@@ -671,7 +690,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'venom_snap',
         name: 'Venom Snap',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.86,
         damageMultiplier: 1.0,
@@ -683,7 +702,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'twin_fang_strike',
         name: 'Twin Fang Strike',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.86,
         damageMultiplier: 1.3,
@@ -694,7 +714,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'mire_tail_whip',
         name: 'Mire Tail Whip',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.92,
         damageMultiplier: 1.15,
@@ -706,7 +726,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'acid_deluge',
         name: 'Acid Deluge',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.94,
         damageMultiplier: 1.35,
@@ -716,7 +737,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'hydra_toxic_lunge',
         name: 'Hydra Toxic Lunge',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.96,
         damageMultiplier: 1.65,
@@ -752,7 +774,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'molten_charge',
         name: 'Molten Charge',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.82,
         damageMultiplier: 1.2,
@@ -762,7 +785,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'cinder_sweep',
         name: 'Cinder Sweep',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.9,
         damageMultiplier: 1.15,
@@ -772,7 +795,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'slag_eruption',
         name: 'Slag Eruption',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 1.08,
         damageMultiplier: 1.45,
@@ -784,7 +808,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'magma_counter_roar',
         name: 'Volcanic Guard Slam',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.2,
@@ -795,7 +819,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'inferno_stampede',
         name: 'Inferno Stampede',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.82,
         damageMultiplier: 1.7,
@@ -835,7 +860,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'frost_halberd',
         name: 'Frost Halberd',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.92,
         damageMultiplier: 1.15,
@@ -846,7 +871,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'permafrost_cleave',
         name: 'Permafrost Cleave',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.94,
         damageMultiplier: 1.15,
@@ -858,7 +883,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'ice_shatter_combo',
         name: 'Rime Shatter',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.88,
         damageMultiplier: 1.4,
@@ -869,7 +895,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'blizzard_feint_thrust',
         name: 'Blizzard Feint Thrust',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 1.06,
         damageMultiplier: 1.35,
@@ -881,7 +908,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'glacial_shatter',
         name: 'Glacial Shatter',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.88,
         damageMultiplier: 1.75,
@@ -921,7 +949,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'citadel_breaker',
         name: 'Citadel Breaker',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 1.06,
         damageMultiplier: 1.3,
@@ -933,7 +962,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'obsidian_cleave',
         name: 'Obsidian Cleave',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'primary',
         telegraphSec: 0.9,
         damageMultiplier: 1.35,
@@ -943,7 +973,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'warden_feint_combo',
         name: 'Warden Feint Strike',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'primary',
         telegraphSec: 0.98,
         damageMultiplier: 1.2,
@@ -957,7 +987,7 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'citadel_aegis_slam',
         name: 'Aegis Counter Slam',
-        defenseType: 'block_only',
+        defenseType: 'timed_defend',
         animVariant: 'alt',
         telegraphSec: 0.94,
         damageMultiplier: 1.25,
@@ -968,7 +998,8 @@ export const BOSS_ENEMIES: readonly EnemyDefinition[] = [
       {
         id: 'abyssal_judgment',
         name: 'Abyssal Judgment',
-        defenseType: 'dodge_only',
+        defenseType: 'timed_defend',
+        heavyImpact: true,
         animVariant: 'signature',
         telegraphSec: 0.88,
         damageMultiplier: 1.75,

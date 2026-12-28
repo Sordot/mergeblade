@@ -122,8 +122,8 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     category: 'armor',
     archetype: 'chestplate',
     shape: SHAPES['1x2'],
-    baseStats: { armor: 8, maxHp: 22, dodgeWindow: 0.015 },
-    description: 'Supple boiled leather offering agile protection.',
+    baseStats: { armor: 8, maxHp: 22, blockWindow: 0.02 },
+    description: 'Supple boiled leather offering agile protection and +20ms Perfect Defend timing.',
   },
   {
     id: 'iron_chestplate',
@@ -141,7 +141,7 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     archetype: 'shield',
     shape: SHAPES['1x2'],
     baseStats: { armor: 7, maxHp: 12, blockWindow: 0.05 },
-    description: 'Iron-rimmed wooden buckler that widens Perfect Parry timing.',
+    description: 'Iron-rimmed wooden buckler that widens Perfect Defend timing by +50ms.',
   },
   {
     id: 'parry_buckler',
@@ -150,7 +150,7 @@ export const STARTER_ARMOR: readonly ItemDefinition[] = [
     archetype: 'buckler',
     shape: SHAPES['1x2'],
     baseStats: { armor: 6, maxHp: 10, blockWindow: 0.06 },
-    description: 'Agile parry shield granting +60ms Parry window and +15% Punish damage.',
+    description: 'Agile parry shield granting +60ms Perfect Defend window and +15% Punish damage.',
   },
 ] as const;
 
@@ -202,7 +202,7 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'storm_relic',
     shape: SHAPES.T,
-    baseStats: { damage: 7, critChance: 0.08, attackSpeed: 1.12, dodgeWindow: 0.02 },
+    baseStats: { damage: 7, critChance: 0.08, attackSpeed: 1.12, blockWindow: 0.025 },
     description: 'T-shaped conducting crest. +6% Crit Chance per adjacent Weapon.',
   },
   {
@@ -211,7 +211,7 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'blood_relic',
     shape: SHAPES.hook,
-    baseStats: { damage: 9, critChance: 0.1, dodgeWindow: 0.03 },
+    baseStats: { damage: 9, critChance: 0.1, blockWindow: 0.03 },
     description: 'Hooked obsidian talisman. +10.8% weapon DMG per adjacent Weapon, +15% Armor & HP per adjacent Armor.',
   },
   {
@@ -220,7 +220,7 @@ export const STARTER_RELICS: readonly ItemDefinition[] = [
     category: 'relic',
     archetype: 'chrono_prism',
     shape: SHAPES.Z,
-    baseStats: { damage: 7, critChance: 0.07, dodgeWindow: 0.025, attackSpeed: 1.1 },
+    baseStats: { damage: 7, critChance: 0.07, blockWindow: 0.03, attackSpeed: 1.1 },
     description: 'Z-shaped temporal crystal. Applies Chill & Shock; +0.15x Punish & +4% Crit per adjacent Gear.',
   },
   {

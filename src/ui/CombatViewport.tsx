@@ -96,21 +96,18 @@ export function CombatViewport() {
   const endRunToSummary = useGameStore((state) => state.endRunToSummary);
   const returnToTitle = useGameStore((state) => state.returnToTitle);
 
-  // Lightweight first-run Wave 1 onboarding cues (non-blocking & dismissible)
-  const [onboardingCue, setOnboardingCue] = useState<'block_only' | 'dodge_only' | null>(null);
-  const shownCuesRef = useRef<{ block: boolean; dodge: boolean }>({ block: false, dodge: false });
+  // Lightweight first-run Wave 1 onboarding cue (non-blocking & dismissible)
+  const [onboardingCue, setOnboardingCue] = useState<'timed_defend' | null>(null);
+  const shownCueRef = useRef(false);
 
   useEffect(() => {
     if (hasSeenTutorial || waveNumber !== 1 || status !== 'fighting') {
       setOnboardingCue(null);
       return;
     }
-    if (activeTelegraphType === 'block_only' && !shownCuesRef.current.block) {
-      shownCuesRef.current.block = true;
-      setOnboardingCue('block_only');
-    } else if (activeTelegraphType === 'dodge_only' && !shownCuesRef.current.dodge) {
-      shownCuesRef.current.dodge = true;
-      setOnboardingCue('dodge_only');
+    if (activeTelegraphType !== null && !shownCueRef.current) {
+      shownCueRef.current = true;
+      setOnboardingCue('timed_defend');
     }
   }, [hasSeenTutorial, waveNumber, status, activeTelegraphType]);
 
@@ -542,14 +539,10 @@ export function CombatViewport() {
 
             {onboardingCue && (
               <div
-                className={`onboarding-cue onboarding-cue--${onboardingCue}`}
+                className="onboarding-cue onboarding-cue--timed_defend"
                 role="status"
               >
-                <span>
-                  {onboardingCue === 'block_only'
-                    ? 'Tip: HOLD Defend to Block incoming cyan attacks!'
-                    : 'Tip: TAP Defend late to Dodge crimson unblockables!'}
-                </span>
+                <span>Tip: TAP Defend when the golden gleam snaps to Perfect Defend!</span>
                 <button
                   type="button"
                   className="onboarding-cue-dismiss"

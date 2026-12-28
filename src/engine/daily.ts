@@ -231,8 +231,9 @@ export function formatDailyShareText(
       ? topItemRarities.slice(0, 4).map((r) => RARITY_EMOJI[r]).join('')
       : RARITY_EMOJI[summary.highestRarity];
 
+  const totalPerfectDefends = summary.perfectParries + summary.perfectDodges;
   const line1 = `Mergeblade Daily ${config.dateKey} | ${biomeName}${ascTag} | Wave ${wavesDisplay}${trophy}`;
-  const line2 = `Mutator: ${config.mutator.name} | 🛡 ${summary.perfectParries} Parries ⚡ ${summary.perfectDodges} Dodges`;
+  const line2 = `Mutator: ${config.mutator.name} | 🛡 ${totalPerfectDefends} Perfect Defends`;
   const line3 = `${waveCells.join('')} ${rarityGems}`;
   return `${line1}\n${line2}\n${line3}`;
 }

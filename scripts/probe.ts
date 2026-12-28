@@ -52,10 +52,8 @@ export interface PolicyProbeResult {
   label: string;
   durationSec: number;
   kills: number;
-  normalBlocks: number;
-  perfectParries: number;
-  dodges: number;
-  guardCrushes: number;
+  earlyBlocks: number;
+  perfectDefends: number;
   punishHits: number;
   commitRejectedDefends: number;
   unblockedHits: number;
@@ -94,8 +92,8 @@ export interface BiomeRunProbeResult {
   bossShieldGained: number;
   totalShieldGained: number;
   playerEndHp: number;
-  perfectParries: number;
-  dodges: number;
+  perfectDefends: number;
+  earlyBlocks: number;
   statusTicks: number;
 }
 
@@ -143,10 +141,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
 
   let activeFightingTicks = 0;
   let walkingTicks = 0;
-  let normalBlocks = 0;
-  let perfectParries = 0;
-  let dodges = 0;
-  let guardCrushes = 0;
+  let earlyBlocks = 0;
+  let perfectDefends = 0;
   let punishHits = 0;
   let commitRejectedDefends = 0;
   let unblockedHits = 0;
@@ -154,6 +150,7 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
   const distinctMoves = new Set<string>();
 
   let sinceLastSwingSec = 999;
+  let turtleHeldKey: string | null = null;
   let decidedTelegraphKey = '';
   let humanDecision: 'perfect' | 'early_block' | 'miss' = 'perfect';
 
@@ -187,10 +184,15 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
         }
       } else if (policy === 'early_guard_turtle') {
         if (enemy && enemy.phase === 'telegraph') {
-          if (!state.player.defendHeld) {
-            state = pressPlayerDefend(state).state;
+          const telegraphKey = `${enemy.instanceId}:${enemy.attackIndex}:${enemy.comboStep}`;
+          if (turtleHeldKey !== telegraphKey) {
+            turtleHeldKey = telegraphKey;
+            if (!state.player.defendHeld) {
+              state = pressPlayerDefend(state).state;
+            }
           }
         } else {
+          turtleHeldKey = null;
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
@@ -269,20 +271,18 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
           : 999;
 
         if (policy === 'imperfect_human' && inTelegraph) {
-          const key = `${enemy.instanceId}_${enemy.attackIndex}`;
+          const key = `${enemy.instanceId}_${enemy.attackIndex}_${enemy.comboStep}`;
           if (key !== decidedTelegraphKey) {
             decidedTelegraphKey = key;
             const roll = humanRng();
-            if (roll < 0.22) {
-              // Flat missed reaction (~22% of telegraphs)
+            if (roll < 0.18) {
+              // Missed reaction (~18% of telegraphs)
               humanDecision = 'miss';
-            } else if (roll < 0.34 && enemy.currentDefenseType === 'dodge_only') {
-              // Panicked early guard on crimson unblockable (~12% -> Guard Crush!)
-              humanDecision = 'early_block';
-            } else if (roll < 0.52 && enemy.currentDefenseType === 'block_only') {
-              // Early Hold-Block on cyan (~30% -> takes 35% chip leak)
+            } else if (roll < 0.52) {
+              // Slightly early Defend press (~34% -> Early Block 60% std / 30% heavy mitigation)
               humanDecision = 'early_block';
             } else {
+              // Clean Perfect Defend inside 0.28s window (~48%)
               humanDecision = 'perfect';
             }
           }
@@ -293,15 +293,10 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
         const imminentStrike =
           inTelegraph &&
           enemy.feintRemainingSec <= 0 &&
-          remainingSec <= (humanDecision === 'early_block' ? 0.44 : 0.36);
+          remainingSec <= (humanDecision === 'early_block' ? 0.45 : 0.36);
 
         if (imminentStrike && humanDecision !== 'miss') {
-          const triggerThreshold =
-            humanDecision === 'early_block'
-              ? 0.4
-              : enemy.currentDefenseType === 'block_only'
-                ? 0.14
-                : 0.12;
+          const triggerThreshold = humanDecision === 'early_block' ? 0.39 : 0.18;
           if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
             state = pressPlayerDefend(state).state;
           }
@@ -331,14 +326,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
     for (const ev of step.events) {
       switch (ev.type) {
         case 'player_blocked':
-          if (ev.perfect) perfectParries += 1;
-          else normalBlocks += 1;
-          break;
-        case 'player_dodged':
-          dodges += 1;
-          break;
-        case 'guard_crushed':
-          guardCrushes += 1;
+          if (ev.perfect) perfectDefends += 1;
+          else earlyBlocks += 1;
           break;
         case 'player_hit':
           unblockedHits += 1;
@@ -364,10 +353,8 @@ export function runWave1PolicyProbe(policy: ProbePolicyId, seed: number = 42069)
     label: POLICY_LABELS[policy],
     durationSec: Number((activeFightingTicks / 60).toFixed(1)),
     kills: state.enemiesDefeated,
-    normalBlocks,
-    perfectParries,
-    dodges,
-    guardCrushes,
+    earlyBlocks,
+    perfectDefends,
     punishHits,
     commitRejectedDefends,
     unblockedHits,
@@ -475,6 +462,7 @@ export function runFullBiomeProbe(
 ): BiomeRunProbeResult {
   const biome = BIOMES.find((b) => b.id === biomeId) ?? BIOMES[0];
   const rng = createDeterministicRng(seed + ascension * 997);
+  const decisionRng = createDeterministicRng((seed ^ 0x51a7) + ascension * 131);
   const seqRef = { value: 1 };
 
   let grid = createEmptyGrid();
@@ -500,8 +488,8 @@ export function runFullBiomeProbe(
   let merges = 0;
   let totalKills = 0;
   let wavesCleared = 0;
-  let perfectParries = 0;
-  let dodges = 0;
+  let perfectDefends = 0;
+  let earlyBlocks = 0;
   let statusTicks = 0;
   let midBossName = '';
   let midBossCleared = false;
@@ -551,14 +539,15 @@ export function runFullBiomeProbe(
 
     const maxFrames = isBoss ? 60 * 480 : isMidBoss ? 60 * 180 : 60 * 60;
     let decidedTelegraphKey = '';
-    let readWillSucceed = true;
+    let readOutcome: 'perfect' | 'early_block' | 'miss' = 'perfect';
     let milestoneActiveFrames = 0;
 
     const recordRunEvents = (events: readonly import('../src/engine').CombatEvent[]) => {
       for (const ev of events) {
-        if (ev.type === 'player_blocked' && ev.perfect) perfectParries += 1;
-        else if (ev.type === 'player_dodged') dodges += 1;
-        else if (ev.type === 'status_tick') statusTicks += 1;
+        if (ev.type === 'player_blocked') {
+          if (ev.perfect) perfectDefends += 1;
+          else earlyBlocks += 1;
+        } else if (ev.type === 'status_tick') statusTicks += 1;
         else if (ev.type === 'boss_enraged') bossEnraged = true;
         else if (ev.type === 'enemy_telegraph_start' && isBoss) bossMovesSeen.add(ev.moveId);
         else if (ev.type === 'companion_action' && ev.action.type === 'defend') {
@@ -590,24 +579,30 @@ export function runFullBiomeProbe(
           : 999;
 
         if (inTelegraph) {
-          const key = `${enemy.instanceId}_${enemy.attackIndex}`;
+          const key = `${enemy.instanceId}_${enemy.attackIndex}_${enemy.comboStep}`;
           if (key !== decidedTelegraphKey) {
             decidedTelegraphKey = key;
-            // Skilled Read-and-React player: 88% standard, 82% feint, 78% enraged Boss
+            // Unified 0.28s+ single-button Timed Defend: skilled player lands ~86% Perfect, ~10% Early Block, ~4% Miss
             const hasFeint = Boolean(enemy.activeMove?.feintPauseSec);
-            const readRate = enemy.isEnraged ? 0.78 : hasFeint ? 0.82 : 0.88;
-            readWillSucceed = rng() < readRate;
+            const perfectRate = enemy.isEnraged ? 0.82 : hasFeint ? 0.85 : 0.88;
+            const earlyBlockCutoff = enemy.isEnraged ? 0.94 : 0.96;
+            const roll = decisionRng();
+            readOutcome =
+              roll < perfectRate ? 'perfect' : roll < earlyBlockCutoff ? 'early_block' : 'miss';
           }
         }
 
-        const stopLeadSec = Math.max(0.36, loadout.attackCommitSec + 0.14);
+        const stopLeadSec = Math.max(
+          readOutcome === 'early_block' ? 0.44 : 0.36,
+          loadout.attackCommitSec + 0.14,
+        );
         const imminentStrike =
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
         const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
 
-        if (imminentStrike && readWillSucceed) {
-          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
-          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+        if (imminentStrike && readOutcome !== 'miss') {
+          const triggerAt = readOutcome === 'early_block' ? 0.39 : 0.18;
+          if (!state.player.defendHeld && remainingSec <= triggerAt) {
             const r = pressPlayerDefend(state);
             state = r.state;
             recordRunEvents(r.events);
@@ -745,8 +740,8 @@ export function runFullBiomeProbe(
     bossShieldGained,
     totalShieldGained,
     playerEndHp,
-    perfectParries,
-    dodges,
+    perfectDefends,
+    earlyBlocks,
     statusTicks,
   };
 }
@@ -756,8 +751,7 @@ export interface ClassWave1ProbeResult {
   className: string;
   policy: 'greedy_mash' | 'read_and_react';
   kills: number;
-  perfectParries: number;
-  dodges: number;
+  perfectDefends: number;
   punishHits: number;
   specialsUsed: number;
   startingScrap: number;
@@ -817,12 +811,10 @@ export function runClassWave1Probe(
   ]);
 
   const rng = createDeterministicRng(seed);
-  const humanRng = createDeterministicRng(seed ^ 0x51a7);
   const dt = 1 / 60;
   let state = createCombatState(loadout, companions, 1, getWaveEnemyDefinitions(1));
 
-  let perfectParries = 0;
-  let dodges = 0;
+  let perfectDefends = 0;
   let punishHits = 0;
   let specialsUsed = 0;
 
@@ -852,8 +844,7 @@ export function runClassWave1Probe(
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
 
         if (imminentStrike) {
-          const triggerAt = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.08;
-          if (!state.player.defendHeld && remainingSec <= triggerAt) {
+          if (!state.player.defendHeld && remainingSec <= 0.18) {
             state = pressPlayerDefend(state).state;
           }
         } else {
@@ -886,8 +877,7 @@ export function runClassWave1Probe(
     const res = tickCombat(state, dt, rng);
     state = res.state;
     for (const ev of res.events) {
-      if (ev.type === 'player_blocked' && ev.perfect) perfectParries += 1;
-      else if (ev.type === 'player_dodged') dodges += 1;
+      if (ev.type === 'player_blocked' && ev.perfect) perfectDefends += 1;
       else if (ev.type === 'enemy_damaged' && ev.isPunish) punishHits += 1;
     }
   }
@@ -897,8 +887,7 @@ export function runClassWave1Probe(
     className: classDef.name,
     policy,
     kills: state.enemiesDefeated,
-    perfectParries,
-    dodges,
+    perfectDefends,
     punishHits,
     specialsUsed,
     startingScrap: classDef.passive.startingScrapBonus,
@@ -922,6 +911,7 @@ export function runEndlessWave20Probe(
   seed: number = 77701,
 ): { highestWaveCleared: number; milestones: EndlessMilestoneResult[] } {
   const rng = createDeterministicRng(seed);
+  const decisionRng = createDeterministicRng(seed ^ 0x71c3);
   const seqRef = { value: 1 };
   const classDef = HERO_CLASSES_BY_ID[classId];
 
@@ -979,7 +969,7 @@ export function runEndlessWave20Probe(
     let waveShieldGained = 0;
     const bossMovesSeen = new Set<string>();
     let decidedKey = '';
-    let readSucceeds = true;
+    let endlessRead: 'perfect' | 'early_block' | 'miss' = 'perfect';
 
     for (let frame = 0; frame < maxFrames; frame++) {
       if (
@@ -1000,23 +990,26 @@ export function runEndlessWave20Probe(
           : 999;
 
         if (inTelegraph) {
-          const key = `${enemy.instanceId}_${enemy.attackIndex}`;
+          const key = `${enemy.instanceId}_${enemy.attackIndex}_${enemy.comboStep}`;
           if (key !== decidedKey) {
             decidedKey = key;
-            // Skilled Endless player read rate (92% standard, 86% enraged/feint)
-            const readRate = enemy.isEnraged || enemy.activeMove?.feintPauseSec ? 0.86 : 0.92;
-            readSucceeds = rng() < readRate;
+            const perfectRate = enemy.isEnraged || enemy.activeMove?.feintPauseSec ? 0.91 : 0.94;
+            const roll = decisionRng();
+            endlessRead = roll < perfectRate ? 'perfect' : roll < 0.992 ? 'early_block' : 'miss';
           }
         }
 
-        const stopLeadSec = Math.max(0.36, loadout.attackCommitSec + 0.14);
+        const stopLeadSec = Math.max(
+          endlessRead === 'early_block' ? 0.44 : 0.36,
+          loadout.attackCommitSec + 0.14,
+        );
         const imminentStrike =
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
         const enemyCountering = enemy !== null && enemy.counterStanceRemainingSec > 0;
 
-        if (imminentStrike && readSucceeds) {
-          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
-          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+        if (imminentStrike && endlessRead !== 'miss') {
+          const triggerAt = endlessRead === 'early_block' ? 0.39 : 0.18;
+          if (!state.player.defendHeld && remainingSec <= triggerAt) {
             state = pressPlayerDefend(state).state;
           }
         } else {
@@ -1218,8 +1211,7 @@ export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1Ben
           inTelegraph && enemy.feintRemainingSec <= 0 && remainingSec <= stopLeadSec;
 
         if (imminentStrike) {
-          const triggerThreshold = enemy.currentDefenseType === 'block_only' ? 0.14 : 0.12;
-          if (!state.player.defendHeld && remainingSec <= triggerThreshold) {
+          if (!state.player.defendHeld && remainingSec <= 0.18) {
             const r = pressPlayerDefend(state);
             state = r.state;
             record(r.events);
@@ -1279,11 +1271,72 @@ export function runSixWeaponWave1Benchmark(seed: number = 42069): WeaponWave1Ben
 const isFullMode = typeof process !== 'undefined' && process.argv.includes('--full');
 const wave1Results = runAllFivePolicies();
 
+function assertProbeInvariants(
+  w1: PolicyProbeResult[],
+  weapons?: WeaponWave1BenchmarkResult[],
+  biomes?: BiomeRunProbeResult[],
+  classes?: ClassWave1ProbeResult[],
+  endless?: { highestWaveCleared: number; milestones: EndlessMilestoneResult[] },
+): void {
+  const byPolicy = new Map(w1.map((r) => [r.policy, r]));
+  for (const lethalPolicy of ['greedy_mash', 'early_guard_turtle', 'greedy_late_swinger'] as const) {
+    const res = byPolicy.get(lethalPolicy);
+    if (!res || res.finalStatus !== 'defeated') {
+      throw new Error(`Probe invariant failed: ${lethalPolicy} must be defeated on Wave 1 (got ${res?.finalStatus})`);
+    }
+  }
+  const readReact = byPolicy.get('read_and_react');
+  if (!readReact || readReact.finalStatus !== 'wave_clear' || readReact.endHp < readReact.maxHp) {
+    throw new Error(`Probe invariant failed: read_and_react must clear Wave 1 at full HP (got ${readReact?.finalStatus} ${readReact?.endHp}/${readReact?.maxHp})`);
+  }
+  const human = byPolicy.get('imperfect_human');
+  if (!human || human.finalStatus !== 'wave_clear' || human.endHp >= human.maxHp || human.earlyBlocks === 0) {
+    throw new Error(`Probe invariant failed: imperfect_human must clear Wave 1 with realistic HP wear & Early Blocks (got ${human?.finalStatus} ${human?.endHp}/${human?.maxHp}, earlyBlocks=${human?.earlyBlocks})`);
+  }
+
+  if (classes) {
+    for (const c of classes) {
+      if (c.policy === 'greedy_mash' && c.finalStatus !== 'defeated') {
+        throw new Error(`Probe invariant failed: ${c.classId} greedy_mash must die on Wave 1`);
+      }
+      if (c.policy === 'read_and_react' && (c.finalStatus !== 'wave_clear' || c.endHp < c.maxHp)) {
+        throw new Error(`Probe invariant failed: ${c.classId} read_and_react must clear Wave 1 at full HP`);
+      }
+    }
+  }
+
+  if (weapons) {
+    for (const w of weapons) {
+      if (w.finalStatus !== 'wave_clear' || w.endHp < w.maxHp) {
+        throw new Error(`Probe invariant failed: weapon ${w.weaponId} must clear Wave 1 at full HP`);
+      }
+    }
+  }
+
+  if (biomes) {
+    for (const b of biomes) {
+      if (b.mode === 'merge_and_react' && b.result !== 'run_victory') {
+        throw new Error(`Probe invariant failed: ${b.biomeId} A${b.ascension} merge_and_react must achieve run_victory (got ${b.result} on W${b.wavesCleared})`);
+      }
+      if (b.mode === 'no_merge_control' && b.result === 'run_victory') {
+        throw new Error(`Probe invariant failed: unmerged control must not clear Iron Citadel A2`);
+      }
+    }
+  }
+
+  if (endless) {
+    if (endless.highestWaveCleared < 20 || endless.milestones.some((m) => m.result !== 'cleared' || !m.finiteStatsOk)) {
+      throw new Error(`Probe invariant failed: Endless Wave 10/15/20 milestones must clear cleanly with finite stats`);
+    }
+  }
+}
+
 if (isFullMode) {
   const biomeResults = runFullBiomeBossSuite();
   const classResults = runThreeClassWave1Suite();
   const endlessResult = runEndlessWave20Probe();
   const weaponBenchmarks = runSixWeaponWave1Benchmark();
+  assertProbeInvariants(wave1Results, weaponBenchmarks, biomeResults, classResults, endlessResult);
   console.log(
     JSON.stringify(
       {
@@ -1298,5 +1351,6 @@ if (isFullMode) {
     ),
   );
 } else {
+  assertProbeInvariants(wave1Results);
   console.log(JSON.stringify(wave1Results, null, 2));
 }

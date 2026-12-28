@@ -732,40 +732,58 @@
   box-shadow: 0 0 22px rgba(56, 189, 248, 0.92), 0 0 0 4px rgba(125, 211, 252, 0.34);
 }
 
-/* Unmistakable Telegraph States Against Obsidian */
-.thumb-btn--telegraph-block {
-  border-color: var(--telegraph-block-gold);
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.92), 0 0 0 4px rgba(255, 231, 147, 0.48);
-  animation: defendPromptPulse 0.32s ease-in-out infinite alternate;
+/* Unmistakable Unified Timed-Defend States Against Obsidian */
+.thumb-btn--telegraph-charge {
+  border-color: var(--gold-core);
+  background: radial-gradient(circle at 35% 30%, #473210 0%, #201406 85%);
+  box-shadow: 0 0 18px rgba(245, 200, 76, 0.56), 0 0 0 3px rgba(255, 231, 147, 0.25);
 }
 
-.thumb-btn--telegraph-dodge {
-  border-color: var(--telegraph-dodge);
-  background: radial-gradient(circle at 35% 30%, #9f1239 0%, #450a0a 85%);
-  box-shadow: 0 0 22px rgba(251, 113, 133, 0.95), 0 0 0 4px rgba(251, 146, 60, 0.48);
-  animation: defendPromptPulse 0.32s ease-in-out infinite alternate;
-}
-
-.thumb-btn--telegraph-block .thumb-btn-sub {
-  color: var(--telegraph-block-gold);
+.thumb-btn--telegraph-charge .thumb-btn-sub {
+  color: var(--gold-gleam);
   font-weight: 900;
 }
 
-.thumb-btn--telegraph-dodge .thumb-btn-sub {
-  color: #fecaca;
-  font-weight: 900;
-}
-
-.thumb-btn--high-contrast.thumb-btn--telegraph-block {
-  border-width: 3px;
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.88);
-}
-
-.thumb-btn--high-contrast.thumb-btn--telegraph-dodge {
-  border-width: 3px;
+.thumb-btn--telegraph-heavy {
   border-color: #fb7185;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92);
+  background: radial-gradient(circle at 35% 30%, #68132c 0%, #2b0712 85%);
+  box-shadow: 0 0 20px rgba(244, 63, 94, 0.68), 0 0 0 3px rgba(251, 113, 133, 0.3);
+}
+
+.thumb-btn--telegraph-heavy .thumb-btn-sub {
+  color: #ffe4e6;
+  font-weight: 900;
+}
+
+.thumb-btn--telegraph-sweetspot {
+  border-color: #ffffff;
+  background: radial-gradient(circle at 35% 30%, #ffe793 0%, #d9971b 82%);
+  color: #08050e;
+  box-shadow: 0 0 28px rgba(255, 231, 147, 0.96), 0 0 0 4px rgba(255, 255, 255, 0.55);
+  animation: defendPromptPulse 0.24s ease-in-out infinite alternate;
+}
+
+.thumb-btn--telegraph-sweetspot .thumb-btn-title,
+.thumb-btn--telegraph-sweetspot .thumb-btn-sub {
+  color: #08050e;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  font-weight: 900;
+}
+
+.thumb-btn--high-contrast.thumb-btn--telegraph-charge {
+  border-width: 3px;
+  border-color: #ffe793;
+}
+
+.thumb-btn--high-contrast.thumb-btn--telegraph-heavy {
+  border-width: 3px;
+  border-color: #fda4af;
+}
+
+.thumb-btn--high-contrast.thumb-btn--telegraph-sweetspot {
+  border-width: 3.5px;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.95);
 }
 
 @keyframes defendPromptPulse {
@@ -906,14 +924,9 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
 }
 
-.onboarding-cue--block_only {
-  border-color: #38bdf8;
-  color: #e0f2fe;
-}
-
-.onboarding-cue--dodge_only {
-  border-color: #fb7185;
-  color: #ffe4e6;
+.onboarding-cue--timed_defend {
+  border-color: var(--gold-gleam);
+  color: #fffbeb;
 }
 
 .onboarding-cue-dismiss {

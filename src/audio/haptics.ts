@@ -67,12 +67,6 @@ export function playCombatHaptics(events: readonly CombatEvent[]): void {
           vibrateLight();
         }
         break;
-      case 'player_dodged':
-        vibrateDefendSuccess();
-        break;
-      case 'guard_crushed':
-        vibrateGuardCrush();
-        break;
       case 'combo_defended':
         vibrateDefendSuccess();
         break;

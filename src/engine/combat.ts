@@ -63,23 +63,26 @@ export const COMPANION_PUNISH_DAMAGE_MULTIPLIER = 1.25;
 export const DEFEND_COMPANION_PARRY_SHIELD_BASE = 4;
 export const HEAL_COMPANION_DODGE_CD_REDUCTION_SEC = 0.75;
 
-export const PERFECT_PARRY_BASE_WINDOW_SEC = 0.23;
-export const PERFECT_PARRY_MAX_WINDOW_SEC = 0.38;
+/** Unified Timed Defend constants (Slice 4.14). */
+export const PERFECT_DEFEND_WINDOW_SEC = 0.28;
+export const PERFECT_DEFEND_MAX_WINDOW_SEC = 0.43;
+export const EARLY_BLOCK_WINDOW_SEC = 0.48;
+export const MAX_DEFEND_STANCE_SEC = 0.5;
+export const DEFEND_WHIFF_COOLDOWN_SEC = 0.26;
+export const EARLY_BLOCK_STANDARD_MITIGATION_RATIO = 0.6;
+export const EARLY_BLOCK_HEAVY_MITIGATION_RATIO = 0.3;
+
+export const PERFECT_PARRY_BASE_WINDOW_SEC = PERFECT_DEFEND_WINDOW_SEC;
+export const PERFECT_PARRY_MAX_WINDOW_SEC = PERFECT_DEFEND_MAX_WINDOW_SEC;
 export const PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC = 0.45;
 export const PUNISH_WINDOW_DURATION_SEC = 1.5;
 export const PUNISH_DAMAGE_MULTIPLIER = 1.5;
-export const NORMAL_BLOCK_MITIGATION_RATIO = 0.65;
-export const NORMAL_BLOCK_POST_COOLDOWN_SEC = 0.12;
+export const NORMAL_BLOCK_MITIGATION_RATIO = EARLY_BLOCK_STANDARD_MITIGATION_RATIO;
+export const NORMAL_BLOCK_POST_COOLDOWN_SEC = 0;
 
-export const DODGE_WINDOW_SEC = 0.26;
-export const MAX_DODGE_WINDOW_SEC = 0.31;
-export const PERFECT_DODGE_WINDOW_SEC = 0.13;
-export const CLEAN_DODGE_POST_COOLDOWN_SEC = 0.15;
-export const GUARD_CRUSH_STAGGER_SEC = 0.35;
-export const GUARD_CRUSH_DAMAGE_MULTIPLIER = 1.25;
-export const DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC = 0.18;
-export const DEFEND_INPUT_BUFFER_SEC = 0.075;
-export const ATTACK_INPUT_BUFFER_SEC = 0.1;
+export const DEFEND_RELEASE_RECOVERY_COOLDOWN_SEC = DEFEND_WHIFF_COOLDOWN_SEC;
+export const DEFEND_INPUT_BUFFER_SEC = 0.045;
+export const ATTACK_INPUT_BUFFER_SEC = 0.065;
 
 export const PRIMARY_ATTACK_COMMIT_SEC = 0.2;
 export const SPECIAL_ATTACK_COMMIT_SEC = 0.24;
@@ -160,13 +163,13 @@ function clearHeldInputsInPlace(player: PlayerCombatRuntime): void {
   player.defendBufferRemainingSec = 0;
 }
 
-function computePerfectParryWindowSec(state: CombatState): number {
+export function computePerfectDefendWindowSec(state: CombatState): number {
   const totalWindow = roundTime(
-    PERFECT_PARRY_BASE_WINDOW_SEC +
+    PERFECT_DEFEND_WINDOW_SEC +
       state.loadout.blockWindowBonusSec +
       state.player.companionBlockWindowBonusSec,
   );
-  return Math.min(PERFECT_PARRY_MAX_WINDOW_SEC, totalWindow);
+  return Math.min(PERFECT_DEFEND_MAX_WINDOW_SEC, totalWindow);
 }
 
 function createEmptyEnemyStatuses(): EnemyStatusState {
@@ -253,6 +256,7 @@ function instantiateEnemy(
     activeMove: null,
     feintRemainingSec: 0,
     feintTriggered: false,
+    windowOpenEmitted: false,
     lastMoveId: null,
     consecutiveSameMoveCount: 0,
     statuses: createEmptyEnemyStatuses(),
@@ -1034,6 +1038,20 @@ function advancePlayerTimers(
 
   if (state.player.defendHeld) {
     state.player.defendHoldElapsedSec = roundTime(state.player.defendHoldElapsedSec + dt);
+    // Anti-turtle guard expiry: stance drops automatically after MAX_DEFEND_STANCE_SEC (0.50s)
+    // and incurs whiff recovery if no strike was defended during the stance.
+    if (state.player.defendHoldElapsedSec + TIME_EPSILON >= MAX_DEFEND_STANCE_SEC) {
+      const defendedSomething = state.player.defendDefendedThisHold;
+      state.player.defendHeld = false;
+      state.player.defendHoldElapsedSec = 0;
+      state.player.defendDefendedThisHold = false;
+      if (!defendedSomething) {
+        state.player.defendCooldownRemainingSec = Math.max(
+          state.player.defendCooldownRemainingSec,
+          DEFEND_WHIFF_COOLDOWN_SEC,
+        );
+      }
+    }
   }
 
   // Execute micro-buffered Defend on the exact tick swing commitment finishes
@@ -1109,9 +1127,12 @@ function advanceCompanions(
 }
 
 /**
- * Phase Helper 3: Resolves an enemy strike at exact sub-frame impact timing with distinct
- * `block_only` (Normal Block vs. Perfect Parry + 1.5x Punish Window) and `dodge_only`
- * (Tight 0.20s Dodge vs. Guard Crush on held/early guards).
+ * Phase Helper 3: Resolves an enemy strike at exact sub-frame impact timing using the
+ * unified Timed Defend model:
+ * - Perfect Defend (<= 0.28s + bonus): 100% negated, Punish Window, full charge, streak++
+ * - Early Block (0.28s..0.48s): 60% std / 30% heavy mitigation, no Punish, no streak
+ * - Instant Combo Reset (0ms lockout) after either Perfect Defend or Early Block
+ * - Unblocked hit if guard was not active or expired past 0.50s
  */
 function resolveEnemyStrike(
   state: CombatState,
@@ -1123,52 +1144,63 @@ function resolveEnemyStrike(
 ): void {
   const { defendHeldBeforeTick, defendHoldElapsedBeforeTick } = defendWindowSnapshot;
   const rawImpactHoldAgeSec = roundTime(defendHoldElapsedBeforeTick + subFrameOffsetSec);
-  const defendActiveAtImpact = defendHeldBeforeTick && rawImpactHoldAgeSec >= -TIME_EPSILON;
+  const defendActiveAtImpact =
+    defendHeldBeforeTick &&
+    rawImpactHoldAgeSec >= -TIME_EPSILON &&
+    rawImpactHoldAgeSec <= EARLY_BLOCK_WINDOW_SEC + TIME_EPSILON;
   const impactHoldAgeSec = Math.max(0, rawImpactHoldAgeSec);
   const scaledRawDamage = Math.max(1, Math.round(enemy.attackDamage * move.damageMultiplier));
+  const isHeavyImpact = Boolean(move.heavyImpact);
 
   let enemyRecoveryBonusSec = 0;
-  let strikeDefended = false;
+  let isPerfectDefend = false;
 
-  if (move.defenseType === 'block_only') {
-    if (defendActiveAtImpact) {
-      strikeDefended = true;
-      const perfectParryWindowSec = computePerfectParryWindowSec(state);
-      const isPerfectParry = impactHoldAgeSec <= perfectParryWindowSec + TIME_EPSILON;
+  if (defendActiveAtImpact) {
+    const perfectDefendWindowSec = computePerfectDefendWindowSec(state);
+    isPerfectDefend = impactHoldAgeSec <= perfectDefendWindowSec + TIME_EPSILON;
 
-      state.player.defendDefendedThisHold = true;
+    // Instant Combo Reset: clear active stance & recovery lockout so 2-hit combos stay responsive
+    state.player.defendHeld = false;
+    state.player.defendHoldElapsedSec = 0;
+    state.player.defendDefendedThisHold = false;
+    state.player.defendCooldownRemainingSec = 0;
 
-      if (isPerfectParry) {
-        // Perfect Parry: 100% mitigation, enemy stagger bonus, 1.5s Punish Window, cracks Armored Poise
-        enemyRecoveryBonusSec = PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC;
-        state.player.punishWindowRemainingSec = PUNISH_WINDOW_DURATION_SEC;
-        state.player.defendCooldownRemainingSec = 0;
-        state.player.specialCharge = clampCharge(state.player.specialCharge + 32);
-        state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 22);
+    if (isPerfectDefend) {
+      // Perfect Defend: 100% mitigation, enemy stagger bonus, 1.5s Punish Window, cracks Armored Poise
+      enemyRecoveryBonusSec = PERFECT_PARRY_ENEMY_STAGGER_BONUS_SEC;
+      state.player.punishWindowRemainingSec = PUNISH_WINDOW_DURATION_SEC;
 
-        if (enemy.armorIntact) {
-          enemy.armorIntact = false;
-          events.push({
-            type: 'armor_cracked',
-            enemyInstanceId: enemy.instanceId,
-            enemyName: enemy.name,
-            by: 'parry',
-          });
-        }
+      const chargeBonusRatio = state.loadout.perfectDodgeSpecialChargeBonusRatio ?? 0;
+      const specialGain = Math.round(32 * (1 + chargeBonusRatio));
+      state.player.specialCharge = clampCharge(state.player.specialCharge + specialGain);
+      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 22);
 
+      if (enemy.armorIntact) {
+        enemy.armorIntact = false;
         events.push({
-          type: 'player_blocked',
-          perfect: true,
-          rawDamage: scaledRawDamage,
-          damageTaken: 0,
-          mitigatedDamage: scaledRawDamage,
-          counterDamage: 0,
-          punishWindowSec: PUNISH_WINDOW_DURATION_SEC,
+          type: 'armor_cracked',
+          enemyInstanceId: enemy.instanceId,
+          enemyName: enemy.name,
+          by: 'parry',
         });
+      }
 
-        // Defend companion active synergy: bonus shield scaled by level on Perfect Parry (÷5 via scaleShieldGain)
-        for (const entry of state.companions.companions) {
-          if (entry.companion.type !== 'defend') continue;
+      events.push({
+        type: 'player_blocked',
+        perfect: true,
+        ...(isHeavyImpact ? { heavyImpact: true } : {}),
+        rawDamage: scaledRawDamage,
+        damageTaken: 0,
+        mitigatedDamage: scaledRawDamage,
+        counterDamage: 0,
+        punishWindowSec: PUNISH_WINDOW_DURATION_SEC,
+      });
+
+      // Active companion synergies on Perfect Defend:
+      // - Defend companions grant Parry shield (÷5 via scaleShieldGain)
+      // - Heal companions accelerate heal cooldown by 0.75s
+      for (const entry of state.companions.companions) {
+        if (entry.companion.type === 'defend') {
           const rawParryShield =
             DEFEND_COMPANION_PARRY_SHIELD_BASE * (1 + (entry.companion.level - 1) * 0.35);
           const parryShield = scaleShieldGain(rawParryShield);
@@ -1187,171 +1219,46 @@ function resolveEnemyStrike(
               durationSec: 0,
             },
           });
-        }
-      } else {
-        // Normal Block: 65% mitigation (35% base chip leak, further reduced by player Armor),
-        // moderate charge, 0.12s post-block cooldown.
-        const rawChipDamage = Math.max(
-          0,
-          Math.round(scaledRawDamage * (1 - NORMAL_BLOCK_MITIGATION_RATIO)),
-        );
-
-        let damageTaken = 0;
-        let effectiveChip = 0;
-        if (rawChipDamage > 0) {
-          const chipRes = applyDamageToPlayerInPlace(
-            state.player,
-            rawChipDamage,
-            state.loadout.armorMitigation,
-          );
-          effectiveChip = chipRes.mitigatedDamage;
-          damageTaken = chipRes.hpDamage;
-        }
-        const mitigatedDamage = Math.max(0, scaledRawDamage - effectiveChip);
-
-        state.player.defendCooldownRemainingSec = Math.max(
-          state.player.defendCooldownRemainingSec,
-          NORMAL_BLOCK_POST_COOLDOWN_SEC,
-        );
-        state.player.specialCharge = clampCharge(state.player.specialCharge + 18);
-        state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
-
-        events.push({
-          type: 'player_blocked',
-          perfect: false,
-          rawDamage: scaledRawDamage,
-          damageTaken,
-          mitigatedDamage,
-          counterDamage: 0,
-        });
-
-        if (state.player.hp <= 0) {
-          clearHeldInputsInPlace(state.player);
-          state.status = 'defeated';
-          events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
-        }
-      }
-    } else {
-      // Unblocked hit
-      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
-        state.player,
-        scaledRawDamage,
-        state.loadout.armorMitigation,
-      );
-
-      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
-      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
-
-      events.push({
-        type: 'player_hit',
-        rawDamage: scaledRawDamage,
-        mitigatedDamage,
-        shieldAbsorbed,
-        hpDamage,
-      });
-
-      if (state.player.hp <= 0) {
-        clearHeldInputsInPlace(state.player);
-        state.status = 'defeated';
-        events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
-      }
-    }
-  } else {
-    // dodge_only (Unblockable) — tight 0.20s base + capped loadout dodge bonus (<= 0.25s total)
-    const effectiveDodgeWindowSec = Math.min(
-      MAX_DODGE_WINDOW_SEC,
-      roundTime(DODGE_WINDOW_SEC + state.loadout.dodgeWindowBonusSec),
-    );
-    if (defendActiveAtImpact && impactHoldAgeSec <= effectiveDodgeWindowSec + TIME_EPSILON) {
-      strikeDefended = true;
-      // Tight Dodge (0.20s window; <= 0.10s is Perfect Dodge)
-      const isPerfectDodge = impactHoldAgeSec <= PERFECT_DODGE_WINDOW_SEC + TIME_EPSILON;
-
-      // Discrete burst evasion: clear held guard stance
-      state.player.defendHeld = false;
-      state.player.defendHoldElapsedSec = 0;
-      state.player.defendDefendedThisHold = false;
-      state.player.defendCooldownRemainingSec = isPerfectDodge
-        ? 0
-        : CLEAN_DODGE_POST_COOLDOWN_SEC;
-
-      const baseSpecialGain = isPerfectDodge ? 25 : 15;
-      const dodgeSpecialGain = isPerfectDodge
-        ? Math.round(
-            baseSpecialGain * (1 + (state.loadout.perfectDodgeSpecialChargeBonusRatio ?? 0)),
-          )
-        : baseSpecialGain;
-      state.player.specialCharge = clampCharge(state.player.specialCharge + dodgeSpecialGain);
-      state.player.ultimateCharge = clampCharge(
-        state.player.ultimateCharge + (isPerfectDodge ? 15 : 10),
-      );
-
-      events.push({
-        type: 'player_dodged',
-        perfect: isPerfectDodge,
-        evadedDamage: scaledRawDamage,
-      });
-
-      // Heal companion active synergy: Perfect Dodge accelerates heal cooldown by 0.75s
-      if (isPerfectDodge) {
-        for (const entry of state.companions.companions) {
-          if (entry.companion.type !== 'heal') continue;
+        } else if (entry.companion.type === 'heal') {
           entry.cooldownRemainingSec = Math.max(
             0,
             roundTime(entry.cooldownRemainingSec - HEAL_COMPANION_DODGE_CD_REDUCTION_SEC),
           );
         }
       }
-    } else if (defendActiveAtImpact) {
-      // Guard Crush: early/held guard shattered by unblockable attack for 1.25x damage
-      const guardCrushRawDamage = Math.max(
-        1,
-        Math.round(scaledRawDamage * GUARD_CRUSH_DAMAGE_MULTIPLIER),
-      );
-      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
-        state.player,
-        guardCrushRawDamage,
-        state.loadout.armorMitigation,
-      );
-
-      state.player.defendHeld = false;
-      state.player.defendHoldElapsedSec = 0;
-      state.player.defendDefendedThisHold = false;
-      state.player.guardCrushRemainingSec = GUARD_CRUSH_STAGGER_SEC;
-
-      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
-      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
-
-      events.push({
-        type: 'guard_crushed',
-        damage: mitigatedDamage,
-        shieldAbsorbed,
-        hpDamage,
-        moveName: move.name,
-      });
-
-      if (state.player.hp <= 0) {
-        clearHeldInputsInPlace(state.player);
-        state.status = 'defeated';
-        events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
-      }
     } else {
-      // Uncontested hit
-      const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
-        state.player,
-        scaledRawDamage,
-        state.loadout.armorMitigation,
-      );
+      // Forgiving Early Block (0.28s..0.48s): 60% std / 30% heavy mitigation (further reduced by Armor),
+      // no Punish Window, resets defenseStreak, 0ms combo recovery lockout.
+      const mitigationRatio = isHeavyImpact
+        ? EARLY_BLOCK_HEAVY_MITIGATION_RATIO
+        : EARLY_BLOCK_STANDARD_MITIGATION_RATIO;
+      const rawChipDamage = Math.max(0, Math.round(scaledRawDamage * (1 - mitigationRatio)));
 
-      state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
-      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+      let damageTaken = 0;
+      let effectiveChip = 0;
+      if (rawChipDamage > 0) {
+        const chipRes = applyDamageToPlayerInPlace(
+          state.player,
+          rawChipDamage,
+          state.loadout.armorMitigation,
+        );
+        effectiveChip = chipRes.mitigatedDamage;
+        damageTaken = chipRes.hpDamage;
+      }
+      const mitigatedDamage = Math.max(0, scaledRawDamage - effectiveChip);
+
+      state.player.specialCharge = clampCharge(state.player.specialCharge + 16);
+      state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 10);
 
       events.push({
-        type: 'player_hit',
+        type: 'player_blocked',
+        perfect: false,
+        earlyBlock: true,
+        ...(isHeavyImpact ? { heavyImpact: true } : {}),
         rawDamage: scaledRawDamage,
+        damageTaken,
         mitigatedDamage,
-        shieldAbsorbed,
-        hpDamage,
+        counterDamage: 0,
       });
 
       if (state.player.hp <= 0) {
@@ -1360,21 +1267,45 @@ function resolveEnemyStrike(
         events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
       }
     }
+  } else {
+    // Unblocked hit (no active stance, or stance expired past 0.50s)
+    const { mitigatedDamage, shieldAbsorbed, hpDamage } = applyDamageToPlayerInPlace(
+      state.player,
+      scaledRawDamage,
+      state.loadout.armorMitigation,
+    );
+
+    state.player.specialCharge = clampCharge(state.player.specialCharge + 10);
+    state.player.ultimateCharge = clampCharge(state.player.ultimateCharge + 12);
+
+    events.push({
+      type: 'player_hit',
+      rawDamage: scaledRawDamage,
+      mitigatedDamage,
+      shieldAbsorbed,
+      hpDamage,
+    });
+
+    if (state.player.hp <= 0) {
+      clearHeldInputsInPlace(state.player);
+      state.status = 'defeated';
+      events.push({ type: 'player_defeated', waveNumber: state.waveNumber });
+    }
   }
 
-  // Update defense streak & evaluate 2-hit Combo Mastery bonus
-  if (state.status === 'fighting') {
-    state.player.defenseStreak = strikeDefended ? state.player.defenseStreak + 1 : 0;
+  // Update defense streak (strictly increments on Perfect Defend; resets on Early Block or unblocked hit)
+  if (state.status === 'fighting' && isPerfectDefend) {
+    state.player.defenseStreak += 1;
   } else {
     state.player.defenseStreak = 0;
   }
 
   if (enemy.comboStep === 1) {
-    enemy.comboFirstHitDefended = strikeDefended;
+    enemy.comboFirstHitDefended = isPerfectDefend;
   } else if (
     enemy.comboStep === 2 &&
     enemy.comboFirstHitDefended &&
-    strikeDefended &&
+    isPerfectDefend &&
     state.status === 'fighting'
   ) {
     state.player.specialCharge = clampCharge(
@@ -1501,6 +1432,7 @@ function startEnemyTelegraphInPlace(
   enemy.phaseDurationSec = effectiveTelegraphSec;
   enemy.feintRemainingSec = 0;
   enemy.feintTriggered = false;
+  enemy.windowOpenEmitted = false;
   enemy.counterStanceRemainingSec = 0;
   enemy.comboStep = resolvedComboStep;
   if (resolvedComboStep !== 2) {
@@ -1523,6 +1455,7 @@ function startEnemyTelegraphInPlace(
     moveId: chosenMove.id,
     moveName: chosenMove.name,
     defenseType: chosenMove.defenseType,
+    ...(chosenMove.heavyImpact ? { heavyImpact: true } : {}),
     ...(chosenMove.animVariant ? { animVariant: chosenMove.animVariant } : {}),
     telegraphSec: effectiveTelegraphSec,
     durationSec: effectiveTelegraphSec,
@@ -1633,6 +1566,12 @@ function advanceEnemy(
           remainingStep = Math.max(0, roundTime(remainingStep - preFeintDt));
           enemy.feintTriggered = true;
           enemy.feintRemainingSec = activeMove.feintPauseSec;
+          events.push({
+            type: 'enemy_feint_start',
+            moveId: activeMove.id,
+            moveName: activeMove.name,
+            feintPauseSec: activeMove.feintPauseSec,
+          });
 
           if (remainingStep > TIME_EPSILON) {
             const pauseConsumed = Math.min(enemy.feintRemainingSec, remainingStep);
@@ -1645,7 +1584,7 @@ function advanceEnemy(
         }
       }
 
-      // 3. Advance active wind-up and resolve strike with frame-exact impact offset
+      // 3. Advance active wind-up, emit sweet-spot window-open cue once, and resolve strike
       if (remainingStep > TIME_EPSILON) {
         const timeConsumedBeforeAdvance = roundTime(dt - remainingStep);
         const timeUntilStrike = Math.max(
@@ -1664,6 +1603,19 @@ function advanceEnemy(
             strikeOffsetInFrame,
             events,
           );
+        } else if (!enemy.windowOpenEmitted && enemy.feintRemainingSec <= TIME_EPSILON) {
+          const remainingToStrike = roundTime(enemy.phaseDurationSec - enemy.phaseElapsedSec);
+          const perfectWindowSec = computePerfectDefendWindowSec(state);
+          if (remainingToStrike <= perfectWindowSec + TIME_EPSILON) {
+            enemy.windowOpenEmitted = true;
+            events.push({
+              type: 'enemy_window_open',
+              moveId: activeMove.id,
+              moveName: activeMove.name,
+              windowSec: perfectWindowSec,
+              ...(activeMove.heavyImpact ? { heavyImpact: true } : {}),
+            });
+          }
         }
       }
       break;

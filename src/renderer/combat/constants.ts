@@ -298,14 +298,15 @@ export const TELEGRAPH_TUNING = {
   targetRadius: 12,
   /** Closing Timing Ring start offset (12 + 26 = 38px outer start converging onto 12px). */
   outerExpandRadius: 26,
-  sweetSpotBlockSec: 0.23,
-  sweetSpotBlockMaxSec: 0.38,
-  sweetSpotDodgeSec: 0.26,
-  sweetSpotDodgeMaxSec: 0.31,
-  /** One-shot binary window-open snap pulse (1.12x over 45ms, disabled under reducedMotion). */
-  windowOpenSnapDurationSec: 0.045,
-  windowOpenSnapScale: 1.12,
-  windowOpenFlashDurationSec: 0.045,
+  /** Unified Perfect Defend timing window (0.28s base, 0.43s hard cap). */
+  sweetSpotDefendSec: 0.28,
+  sweetSpotDefendMaxSec: 0.43,
+  sweetSpotBlockSec: 0.28,
+  sweetSpotBlockMaxSec: 0.43,
+  /** One-shot binary window-open snap pulse (1.16x over 55ms, disabled under reducedMotion). */
+  windowOpenSnapDurationSec: 0.055,
+  windowOpenSnapScale: 1.16,
+  windowOpenFlashDurationSec: 0.055,
   highContrastScaleMult: 1.15,
   highContrastStrokeMult: 1.35,
   /** Subtle feint tension tremor cap (<= 1.0px). */

@@ -85,8 +85,7 @@ describe('Seeded Daily Road Engine (daily.ts)', () => {
 
     expect(winText).toContain('Mergeblade Daily 2026-12-25');
     expect(winText).toContain('Wave 10/10 🏆');
-    expect(winText).toContain('14 Parries');
-    expect(winText).toContain('11 Dodges');
+    expect(winText).toContain('25 Perfect Defends');
     expect(winText).toContain('🟩🟩🟩🟩⭐🟩🟩🟩🟩👑');
     expect(winText).toContain('🟨🟪🟦');
   });

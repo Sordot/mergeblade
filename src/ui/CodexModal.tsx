@@ -294,18 +294,19 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
                               {enemy.approachShot.move.name}
                             </span>
                             <div className="codex-move-tags">
-                              <span
-                                className={`codex-move-pill codex-move-pill--${enemy.approachShot.move.defenseType}`}
-                              >
-                                {enemy.approachShot.move.defenseType === 'block_only'
-                                  ? '■ BLOCK ONLY'
-                                  : '▲ DODGE ONLY'}
-                              </span>
                               <span className="codex-move-meta">
                                 {enemy.approachShot.move.telegraphSec.toFixed(2)}s •{' '}
                                 {enemy.approachShot.move.damageMultiplier}×
                               </span>
                               <span className="codex-tag codex-tag--mode">RANGED</span>
+                              {enemy.approachShot.move.telegraphSec <= 0.78 && (
+                                <span className="codex-move-pill codex-move-pill--fast">FAST</span>
+                              )}
+                              {enemy.approachShot.move.heavyImpact && (
+                                <span className="codex-move-pill codex-move-pill--heavy">
+                                  HEAVY
+                                </span>
+                              )}
                             </div>
                           </div>
                         )}
@@ -313,14 +314,20 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
                           <div key={move.id} className="codex-move-row">
                             <span className="codex-move-name">{move.name}</span>
                             <div className="codex-move-tags">
-                              <span
-                                className={`codex-move-pill codex-move-pill--${move.defenseType}`}
-                              >
-                                {move.defenseType === 'block_only' ? '■ BLOCK ONLY' : '▲ DODGE ONLY'}
-                              </span>
                               <span className="codex-move-meta">
                                 {move.telegraphSec.toFixed(2)}s • {move.damageMultiplier}×
                               </span>
+                              {move.telegraphSec <= 0.78 && (
+                                <span className="codex-move-pill codex-move-pill--fast">FAST</span>
+                              )}
+                              {move.heavyImpact && (
+                                <span className="codex-move-pill codex-move-pill--heavy">
+                                  HEAVY
+                                </span>
+                              )}
+                              {move.animVariant === 'signature' && (
+                                <span className="codex-tag codex-tag--boss">SIGNATURE</span>
+                              )}
                               {move.followUpMoveId && (
                                 <span className="codex-tag codex-tag--mode">COMBO</span>
                               )}
@@ -382,8 +389,7 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
                       </div>
                       <div className="codex-history-sub">
                         <span>{dateLabel}</span>
-                        <span>🛡 {entry.perfectParries} Parries</span>
-                        <span>⚡ {entry.perfectDodges} Dodges</span>
+                        <span>🛡 {entry.perfectParries + entry.perfectDodges} Perfect Defends</span>
                         <span className={`summary-rarity--${entry.highestRarity}`}>
                           {entry.highestRarity.toUpperCase()}
                         </span>

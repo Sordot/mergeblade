@@ -54,7 +54,12 @@ import {
   recordHitstopFrozenMs,
 } from './combat/perfStats';
 import { drawPerspectiveRoad, drawSkyAndHorizon } from './combat/roadRenderer';
-import { drawTelegraphOverlay } from './combat/telegraphRenderer';
+import {
+  drawApexParryFlare,
+  drawTelegraphOverlay,
+  type ApexParryFlareState,
+  type ApexScreenSnapshot,
+} from './combat/telegraphRenderer';
 import type {
   AmbientParticle,
   BossSignatureVfxState,
@@ -126,6 +131,24 @@ export class CombatCanvasRenderer {
     hpBarTopY: 0,
     valid: false,
   };
+  private readonly lastStrikeApex: ApexScreenSnapshot = {
+    x: 0,
+    y: 0,
+    xNorm: 0.5,
+    yNorm: 0.52,
+    valid: false,
+  };
+  private readonly apexParryFlare: ApexParryFlareState = {
+    active: false,
+    x: 0,
+    y: 0,
+    perfect: true,
+    heavy: false,
+    elapsed: 0,
+    duration: 0.22,
+  };
+  private lastViewportW = 640;
+  private lastViewportH = 640;
 
   public resetVfx(): void {
     this.hitstopRemainingSec = 0;
@@ -144,6 +167,9 @@ export class CombatCanvasRenderer {
     this.enemyStaggerAnimRemainingSec = 0;
     this.bossSignatureVfx.active = false;
     this.bossSignatureVfx.elapsed = 0;
+    this.lastStrikeApex.valid = false;
+    this.apexParryFlare.active = false;
+    this.apexParryFlare.elapsed = 0;
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.weaponAnimPunish = false;
     this.screenFlash = null;
@@ -328,27 +354,48 @@ export class CombatCanvasRenderer {
             this.triggerHitstop(HITSTOP_TUNING.perfectParry, true);
           }
           this.screenFlash = {
-            color: event.perfect ? '#fde047' : '#38bdf8',
+            color: event.perfect ? '#fde047' : '#94a3b8',
             style: 'edge',
             elapsed: 0,
-            duration: event.perfect ? 0.34 : 0.26,
-            maxAlpha: event.perfect ? 0.58 : 0.46,
+            duration: event.perfect ? 0.34 : 0.24,
+            maxAlpha: event.perfect ? 0.56 : 0.36,
           };
-          spawnBurstParticles(
-            this.particles,
-            0.5,
-            0.55,
-            event.perfect ? '#fde047' : '#38bdf8',
-            event.perfect ? 18 : 10,
-          );
+
+          const burstXNorm = this.lastStrikeApex.valid ? this.lastStrikeApex.xNorm : 0.5;
+          const burstYNorm = this.lastStrikeApex.valid ? this.lastStrikeApex.yNorm : 0.52;
+          const flareX = this.lastStrikeApex.valid
+            ? this.lastStrikeApex.x
+            : this.lastViewportW * 0.5;
+          const flareY = this.lastStrikeApex.valid
+            ? this.lastStrikeApex.y
+            : this.lastViewportH * 0.52;
+
+          this.apexParryFlare.active = true;
+          this.apexParryFlare.x = flareX;
+          this.apexParryFlare.y = flareY;
+          this.apexParryFlare.perfect = event.perfect;
+          this.apexParryFlare.heavy = Boolean(event.heavyImpact);
+          this.apexParryFlare.elapsed = 0;
+          this.apexParryFlare.duration = event.perfect ? 0.22 : 0.15;
+
+          if (event.perfect) {
+            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#fde047', 16);
+            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#ffffff', 8);
+          } else {
+            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#cbd5e1', 8);
+            if (event.heavyImpact) {
+              spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#fda4af', 5);
+            }
+          }
+
           setVerdictBanner(
             this.floatingTextState,
-            event.perfect ? 'PERFECT PARRY!' : 'BLOCK',
-            event.perfect ? '#ffe793' : '#67e8f9',
-            event.perfect ? '#f5c84c' : '#38bdf8',
-            event.perfect ? 'rgba(68, 43, 9, 0.72)' : 'rgba(12, 34, 58, 0.72)',
+            event.perfect ? 'PERFECT!' : 'EARLY BLOCK',
+            event.perfect ? '#ffe793' : '#e2e8f0',
+            event.perfect ? '#f5c84c' : '#94a3b8',
+            event.perfect ? 'rgba(68, 43, 9, 0.78)' : 'rgba(22, 16, 36, 0.78)',
             event.perfect ? 2 : 1,
-            event.perfect ? 0.74 : 0.6,
+            event.perfect ? 0.74 : 0.58,
           );
           if (!event.perfect && event.damageTaken > 0) {
             spawnCoalescedFlankTick(
@@ -360,87 +407,6 @@ export class CombatCanvasRenderer {
               event.damageTaken,
               '#fb7185',
               'standard',
-            );
-          }
-          break;
-        }
-
-        case 'player_dodged': {
-          this.latchEnemyStrikeAnim();
-          this.weaponAnim = { kind: 'dodge', elapsed: 0, duration: 0.28 };
-          if (event.perfect) {
-            this.triggerHitstop(HITSTOP_TUNING.perfectDodge);
-          }
-          this.screenFlash = {
-            color: '#fb7185',
-            style: 'edge',
-            elapsed: 0,
-            duration: 0.25,
-            maxAlpha: 0.44,
-          };
-          spawnBurstParticles(
-            this.particles,
-            0.5,
-            0.52,
-            event.perfect ? '#fef08a' : '#67e8f9',
-            10,
-          );
-          setVerdictBanner(
-            this.floatingTextState,
-            event.perfect ? 'PERFECT DODGE!' : 'DODGE!',
-            event.perfect ? '#ffe793' : '#67e8f9',
-            event.perfect ? '#f5c84c' : '#38bdf8',
-            'rgba(17, 11, 28, 0.78)',
-            2,
-            0.68,
-          );
-          break;
-        }
-
-        case 'guard_crushed': {
-          this.latchEnemyStrikeAnim();
-          this.triggerHitstop(HITSTOP_TUNING.guardCrush, true);
-          this.triggerShake(SHAKE_TUNING.guardCrushPx, SHAKE_TUNING.majorDurationSec);
-          this.screenFlash = {
-            color: '#ef4444',
-            style: 'vignette',
-            elapsed: 0,
-            duration: 0.42,
-            maxAlpha: 0.72,
-          };
-          spawnBurstParticles(this.particles, 0.5, 0.56, '#f87171', 14);
-          spawnBurstParticles(this.particles, 0.5, 0.56, '#fbbf24', 8);
-          setVerdictBanner(
-            this.floatingTextState,
-            'GUARD CRUSH!',
-            '#fb7185',
-            '#ef4444',
-            'rgba(69, 10, 18, 0.82)',
-            3,
-            0.78,
-          );
-          if (event.hpDamage > 0) {
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'player_hit_right',
-              'player_hp',
-              '-',
-              '',
-              event.hpDamage,
-              '#fb7185',
-              'standard',
-            );
-          }
-          if (event.shieldAbsorbed > 0) {
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'player_hit_right',
-              'player_shd',
-              'SHD -',
-              '',
-              event.shieldAbsorbed,
-              '#67e8f9',
-              'micro',
             );
           }
           break;
@@ -843,6 +809,13 @@ export class CombatCanvasRenderer {
       }
     }
 
+    if (this.apexParryFlare.active) {
+      this.apexParryFlare.elapsed += vfxDt;
+      if (this.apexParryFlare.elapsed >= this.apexParryFlare.duration) {
+        this.apexParryFlare.active = false;
+      }
+    }
+
     updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
     updateHitParticles(this.particles, vfxDt);
   }
@@ -857,6 +830,8 @@ export class CombatCanvasRenderer {
     const cssW = canvas.clientWidth;
     const cssH = canvas.clientHeight;
     if (cssW <= 0 || cssH <= 0) return;
+    this.lastViewportW = cssW;
+    this.lastViewportH = cssH;
 
     const palette = biomePalette ?? DEFAULT_BIOME_PALETTE;
     const biomeId: BiomeId = options?.biomeId ?? 'twilight_road';
@@ -930,7 +905,6 @@ export class CombatCanvasRenderer {
         enemyStrikeAnimVariant: this.lastEnemyStrikeAnimVariant,
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
         blockWindowBonusSec: effectiveBlockBonusSec,
-        dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
         ghostHp: this.enemyGhostHp,
         isPunishActive: combat.enemy.hp > 0 && combat.player.punishWindowRemainingSec > 0,
         punishMultiplier: combat.loadout.punishDamageMultiplier,
@@ -939,22 +913,29 @@ export class CombatCanvasRenderer {
         outBounds: this.renderedEnemyBounds,
       });
 
-      // 4. Compact strike-apex quick-time reticle & decoupled upper action pill
+      // 4. Obsidian-Gold Blade-Lock strike-apex reticle & rhythmic fill-to-gold-zone beat bar
       if (combat.enemy.phase === 'telegraph') {
         drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
           bobClock: this.bobClock,
           highContrast,
           reducedMotion,
           blockWindowBonusSec: effectiveBlockBonusSec,
-          dodgeWindowBonusSec: combat.loadout.dodgeWindowBonusSec,
           enemyBounds: this.renderedEnemyBounds,
+          outApex: this.lastStrikeApex,
         });
       }
+    } else {
+      this.lastStrikeApex.valid = false;
     }
 
     // 4b. Stateless zero-blur Boss signature smash/spell impact overlay (280ms)
     if (this.bossSignatureVfx.active) {
       drawBossSignatureImpactVfx(ctx, cssW, cssH, this.bossSignatureVfx, reducedMotion);
+    }
+
+    // 4c. Stateless zero-blur strike-apex Parry Starburst / Early Block steel glint
+    if (this.apexParryFlare.active) {
+      drawApexParryFlare(ctx, cssH, this.apexParryFlare, reducedMotion);
     }
 
     // 5. First-person foreground weapon rig & tapered slash trail

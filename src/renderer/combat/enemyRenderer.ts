@@ -37,7 +37,6 @@ export interface DrawEnemyParams {
   enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
   blockWindowBonusSec: number;
-  dodgeWindowBonusSec: number;
   ghostHp: EnemyGhostHpState;
   isPunishActive: boolean;
   punishMultiplier: number;
@@ -217,7 +216,6 @@ export function drawEnemy(
     enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
     blockWindowBonusSec,
-    dodgeWindowBonusSec,
     ghostHp,
     isPunishActive,
     punishMultiplier,
@@ -359,16 +357,10 @@ export function drawEnemy(
   let feintJitterX = 0;
 
   if (enemySprite) {
-    const sweetSpotSec =
-      enemy.currentDefenseType === 'block_only'
-        ? Math.min(
-            TELEGRAPH_TUNING.sweetSpotBlockMaxSec,
-            TELEGRAPH_TUNING.sweetSpotBlockSec + blockWindowBonusSec,
-          )
-        : Math.min(
-            TELEGRAPH_TUNING.sweetSpotDodgeMaxSec,
-            TELEGRAPH_TUNING.sweetSpotDodgeSec + dodgeWindowBonusSec,
-          );
+    const sweetSpotSec = Math.min(
+      TELEGRAPH_TUNING.sweetSpotDefendMaxSec,
+      TELEGRAPH_TUNING.sweetSpotDefendSec + blockWindowBonusSec,
+    );
     const { tag, frameIndex } = selectEnemySpriteFrame({
       enemy,
       tags: enemySprite.tags,

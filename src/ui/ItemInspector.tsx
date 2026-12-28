@@ -20,9 +20,8 @@ export function formatAffixLabel(affix: BonusAffix): string {
     case 'critChance':
       return `+${Math.round(affix.value * 1000) / 10}% CRIT`;
     case 'blockWindow':
-      return `+${Math.round(affix.value * 1000)}ms BLK`;
     case 'dodgeWindow':
-      return `+${Math.round(affix.value * 1000)}ms DDG`;
+      return `+${Math.round(affix.value * 1000)}ms DEF`;
     case 'burnChance':
       return `+${Math.round(affix.value * 100)}% BURN`;
     case 'chillChance':
@@ -58,11 +57,11 @@ export function formatStatChips(item: ItemInstance): string[] {
   if (item.stats.critChance !== undefined) {
     chips.push(`CRIT ${Math.round(item.stats.critChance * 1000) / 10}%`);
   }
-  if (item.stats.blockWindow !== undefined) {
-    chips.push(`BLK +${Math.round(item.stats.blockWindow * 1000)}ms`);
-  }
-  if (item.stats.dodgeWindow !== undefined) {
-    chips.push(`DDG +${Math.round(item.stats.dodgeWindow * 1000)}ms`);
+  const defendWindowMs = Math.round(
+    ((item.stats.blockWindow ?? 0) + (item.stats.dodgeWindow ?? 0)) * 1000,
+  );
+  if (defendWindowMs > 0) {
+    chips.push(`DEF +${defendWindowMs}ms`);
   }
   if (item.stats.attackSpeed !== undefined) chips.push(`SPD ${item.stats.attackSpeed}x`);
   return chips;

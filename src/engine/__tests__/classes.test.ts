@@ -36,7 +36,7 @@ describe('Playable Hero Classes (Slice 2.5)', () => {
     expect(HERO_CLASSES_BY_ID.vanguard.starterCompanionId).toBe('ember_fox');
   });
 
-  it('applies Vanguard Iron Guard (+10% Max HP, +0.03s Parry window) while strictly obeying the 0.15s hard cap', () => {
+  it('applies Vanguard Iron Guard (+10% Max HP, +0.05s Perfect Defend window) while strictly obeying the 0.15s hard cap', () => {
     let grid = createEmptyGrid();
     grid = placeItem(
       grid,
@@ -57,7 +57,7 @@ describe('Playable Hero Classes (Slice 2.5)', () => {
     const vanguard = computePlayerLoadout(grid, 'vanguard');
 
     expect(vanguard.maxHp).toBe(Math.round(baseline.maxHp * 1.1));
-    expect(vanguard.blockWindowBonusSec).toBeCloseTo(baseline.blockWindowBonusSec + 0.03, 3);
+    expect(vanguard.blockWindowBonusSec).toBeCloseTo(baseline.blockWindowBonusSec + 0.05, 3);
 
     // Hard cap compliance when stacked with huge blockWindow affixes
     let stacked = createEmptyGrid();
@@ -77,7 +77,7 @@ describe('Playable Hero Classes (Slice 2.5)', () => {
     expect(cappedVanguard.blockWindowBonusSec).toBeLessThanOrEqual(0.15);
   });
 
-  it('applies Skirmisher Shadowstep (+8% Crit capped at 0.75, +20% Special charge on Perfect Dodge)', () => {
+  it('applies Skirmisher Shadowstep (+8% Crit capped at 0.75, +20% Special charge on Perfect Defend)', () => {
     const empty = createEmptyGrid();
     const baseline = computePlayerLoadout(empty);
     const skirmisher = computePlayerLoadout(empty, 'skirmisher');
@@ -100,38 +100,39 @@ describe('Playable Hero Classes (Slice 2.5)', () => {
     }
     expect(computePlayerLoadout(critGrid, 'skirmisher').critChance).toBe(MAX_PLAYER_CRIT_CHANCE);
 
-    // Live combat verification: Perfect Dodge grants 30 Special charge for Skirmisher vs 25 baseline
-    const boar = ENEMIES_BY_ID.dire_boar; // opener gore_charge is dodge_only (0.65s telegraph)
-    const runDodge = (loadout: ReturnType<typeof computePlayerLoadout>) => {
+    // Live combat verification: Perfect Defend grants 38 Special charge for Skirmisher (Math.round(32 * 1.2)) vs 32 baseline
+    const boar = ENEMIES_BY_ID.dire_boar;
+    const runPerfectDefend = (loadout: ReturnType<typeof computePlayerLoadout>) => {
       let state = createCombatState(loadout, createCompanionSystem([]), 1, [boar]);
       state = spawnCombatEnemy(state, boar, 0);
-      // Advance into gore_charge telegraph
       let guard = 0;
       while (state.enemy?.phase !== 'telegraph' && guard < 30) {
         state = tickCombat(state, 0.05, () => 0.1).state;
         guard += 1;
       }
       expect(state.enemy?.phase).toBe('telegraph');
-      expect(state.enemy?.currentDefenseType).toBe('dodge_only');
-      // Advance to ~0.06s before impact (inside 0.10s Perfect Dodge window)
+      expect(state.enemy?.currentDefenseType).toBe('timed_defend');
+      // Advance inside the 0.28s Perfect Defend window (~0.12s before impact)
       while (
         state.enemy?.phase === 'telegraph' &&
-        state.enemy.phaseDurationSec - state.enemy.phaseElapsedSec > 0.07
+        state.enemy.phaseDurationSec - state.enemy.phaseElapsedSec > 0.13
       ) {
         const rem = state.enemy.phaseDurationSec - state.enemy.phaseElapsedSec;
-        const step = Math.min(0.05, Math.max(0.01, rem - 0.06));
+        const step = Math.min(0.05, Math.max(0.01, rem - 0.12));
         state = tickCombat(state, step, () => 0.1).state;
       }
       state = pressPlayerDefend(state).state;
-      const res = tickCombat(state, 0.08, () => 0.1);
-      expect(res.events.some((e) => e.type === 'player_dodged' && e.perfect)).toBe(true);
-      return res.state.player.specialCharge;
+      const step1 = tickCombat(state, 0.08, () => 0.1);
+      const step2 = tickCombat(step1.state, 0.08, () => 0.1);
+      const allEvents = [...step1.events, ...step2.events];
+      expect(allEvents.some((e) => e.type === 'player_blocked' && e.perfect)).toBe(true);
+      return step2.state.player.specialCharge;
     };
 
-    const baseSpecial = runDodge(baseline);
-    const skirmSpecial = runDodge(skirmisher);
-    expect(baseSpecial).toBe(25);
-    expect(skirmSpecial).toBe(30);
+    const baseSpecial = runPerfectDefend(baseline);
+    const skirmSpecial = runPerfectDefend(skirmisher);
+    expect(baseSpecial).toBe(32);
+    expect(skirmSpecial).toBe(Math.round(32 * 1.2));
   });
 
   it('applies Runesmith Master Crafter (+25 starting Scrap, +15% Salvage) and unlocks via Twilight Road clear or 1 Key', () => {

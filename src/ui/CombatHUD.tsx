@@ -1,6 +1,10 @@
 import { memo, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { MAX_CHARGE } from '../engine';
+import {
+  MAX_CHARGE,
+  PERFECT_DEFEND_MAX_WINDOW_SEC,
+  PERFECT_DEFEND_WINDOW_SEC,
+} from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { formatKeybindLabel } from '../store/persistence';
 
@@ -22,14 +26,16 @@ export const CombatHUD = memo(function CombatHUD() {
     isBagOpen,
     inMelee,
     attackCdRatio,
-    isGuardCrushed,
     isPunishActive,
     punishMultiplier,
     defendHeld,
     defendOnCooldown,
     defenseStreak,
     isAttackCommitted,
-    telegraphType,
+    isTelegraphing,
+    isTelegraphFeinting,
+    isSweetSpot,
+    isHeavyTelegraph,
     specialCharge,
     ultimateCharge,
     weaponArchetype,
@@ -48,20 +54,36 @@ export const CombatHUD = memo(function CombatHUD() {
       // Quantize continuous attack cooldown sweep to ~15Hz buckets (zero re-renders when idle at 0)
       const quantizedCdRatio = rawCdRatio <= 0 ? 0 : Math.ceil(rawCdRatio * 8) / 8;
 
+      const telegraphActive = enemy !== null && enemy.phase === 'telegraph';
+      const telegraphFeinting = telegraphActive && enemy.feintRemainingSec > 0;
+      const remainingSec = telegraphActive
+        ? Math.max(0, enemy.phaseDurationSec - enemy.phaseElapsedSec)
+        : Infinity;
+      const perfectWindow = Math.min(
+        PERFECT_DEFEND_MAX_WINDOW_SEC,
+        PERFECT_DEFEND_WINDOW_SEC +
+          loadout.blockWindowBonusSec +
+          player.companionBlockWindowBonusSec,
+      );
+      const sweetSpotActive =
+        telegraphActive && !telegraphFeinting && remainingSec <= perfectWindow;
+
       return {
         status: combat.status,
         isCombatPaused: state.isCombatPaused,
         isBagOpen: state.isBagOpen,
         inMelee: enemy !== null && enemy.distance <= 0.001,
         attackCdRatio: quantizedCdRatio,
-        isGuardCrushed: player.guardCrushRemainingSec > 0,
         isPunishActive: player.punishWindowRemainingSec > 0,
         punishMultiplier: loadout.punishDamageMultiplier,
         defendHeld: player.defendHeld,
         defendOnCooldown: player.defendCooldownRemainingSec > 0 && !player.defendHeld,
         defenseStreak: player.defenseStreak,
         isAttackCommitted: player.attackCommitRemainingSec > 0,
-        telegraphType: enemy?.phase === 'telegraph' ? enemy.currentDefenseType : null,
+        isTelegraphing: telegraphActive,
+        isTelegraphFeinting: telegraphFeinting,
+        isSweetSpot: sweetSpotActive,
+        isHeavyTelegraph: telegraphActive && Boolean(enemy.activeMove?.heavyImpact),
         specialCharge: player.specialCharge,
         ultimateCharge: player.ultimateCharge,
         weaponArchetype: loadout.weaponArchetype,
@@ -83,13 +105,13 @@ export const CombatHUD = memo(function CombatHUD() {
   const controlsLocked = isCombatPaused || status !== 'fighting';
   const isBagLocked = status === 'fighting' || status === 'wave_outro';
   const defendDisabled =
-    controlsLocked || isGuardCrushed || (!defendHeld && (defendOnCooldown || isAttackCommitted));
-  const attackDisabled = controlsLocked || isGuardCrushed || defendHeld;
+    controlsLocked || (!defendHeld && (defendOnCooldown || isAttackCommitted));
+  const attackDisabled = controlsLocked || defendHeld;
 
   const specialReady =
-    !controlsLocked && !isGuardCrushed && !defendHeld && inMelee && specialCharge >= MAX_CHARGE;
+    !controlsLocked && !defendHeld && inMelee && specialCharge >= MAX_CHARGE;
   const ultimateReady =
-    !controlsLocked && !isGuardCrushed && !defendHeld && inMelee && ultimateCharge >= MAX_CHARGE;
+    !controlsLocked && !defendHeld && inMelee && ultimateCharge >= MAX_CHARGE;
 
   const handleActionPointerDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -100,19 +122,21 @@ export const CombatHUD = memo(function CombatHUD() {
     action();
   };
 
-  let defendSubLabel = 'Block / Dodge';
-  if (isGuardCrushed) {
-    defendSubLabel = 'CRUSHED';
-  } else if (defendHeld) {
+  let defendTitle = 'DEFEND';
+  let defendSubLabel = 'TAP';
+  if (defendHeld) {
     defendSubLabel = 'GUARDING';
-  } else if (telegraphType === 'block_only') {
-    defendSubLabel = highContrastTelegraphs ? '■ HOLD BLOCK' : 'HOLD BLOCK';
-  } else if (telegraphType === 'dodge_only') {
-    defendSubLabel = highContrastTelegraphs ? '▲ TAP DODGE!' : 'TAP DODGE!';
   } else if (isAttackCommitted) {
     defendSubLabel = 'SWINGING';
   } else if (defendOnCooldown) {
     defendSubLabel = 'RECOVER';
+  } else if (isSweetSpot) {
+    defendTitle = 'DEFEND!';
+    defendSubLabel = highContrastTelegraphs ? '◆ NOW!' : 'NOW!';
+  } else if (isTelegraphFeinting) {
+    defendSubLabel = 'WAIT...';
+  } else if (isTelegraphing) {
+    defendSubLabel = isHeavyTelegraph ? 'HEAVY...' : 'READY...';
   }
 
   const specialChargeDeg = Math.round(Math.min(100, specialCharge) * 3.6);
@@ -144,10 +168,13 @@ export const CombatHUD = memo(function CombatHUD() {
               'thumb-btn',
               'thumb-btn--primary',
               'thumb-btn--defend',
-              isGuardCrushed ? 'thumb-btn--crushed' : '',
               defendHeld ? 'thumb-btn--defend-active' : '',
-              !isGuardCrushed && telegraphType === 'block_only' ? 'thumb-btn--telegraph-block' : '',
-              !isGuardCrushed && telegraphType === 'dodge_only' ? 'thumb-btn--telegraph-dodge' : '',
+              !defendHeld && isSweetSpot ? 'thumb-btn--telegraph-sweetspot' : '',
+              !defendHeld && !isSweetSpot && isTelegraphing
+                ? isHeavyTelegraph
+                  ? 'thumb-btn--telegraph-heavy'
+                  : 'thumb-btn--telegraph-charge'
+                : '',
               highContrastTelegraphs ? 'thumb-btn--high-contrast' : '',
               defendOnCooldown || isAttackCommitted ? 'thumb-btn--cooling' : '',
             ]
@@ -160,7 +187,7 @@ export const CombatHUD = memo(function CombatHUD() {
             onPointerLeave={() => releaseDefend()}
           >
             <kbd className="keycap-badge">{formatKeybindLabel(keybinds.defend)}</kbd>
-            <span className="thumb-btn-title">DEFEND</span>
+            <span className="thumb-btn-title">{defendTitle}</span>
             <span className="thumb-btn-sub">{defendSubLabel}</span>
           </button>
         </div>

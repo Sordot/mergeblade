@@ -171,16 +171,14 @@ export function RunSummaryModal() {
             <span className="summary-stat-val">{roll(runStats.enemiesDefeated)}</span>
           </div>
           <div className="summary-stat-box">
-            <span className="summary-stat-label">Perfect Parries</span>
-            <span className="summary-stat-val">{roll(runStats.perfectParries)}</span>
+            <span className="summary-stat-label">Perfect Defends</span>
+            <span className="summary-stat-val">
+              {roll(runStats.perfectParries + runStats.perfectDodges)}
+            </span>
           </div>
           <div className="summary-stat-box">
-            <span className="summary-stat-label">Perfect Dodges</span>
-            <span className="summary-stat-val">{roll(runStats.perfectDodges)}</span>
-          </div>
-          <div className="summary-stat-box">
-            <span className="summary-stat-label">Guard Crushes</span>
-            <span className="summary-stat-val">{roll(runStats.guardCrushes)}</span>
+            <span className="summary-stat-label">Legendaries Forged</span>
+            <span className="summary-stat-val">{roll(runStats.legendariesForged)}</span>
           </div>
           <div className="summary-stat-box">
             <span className="summary-stat-label">Highest Rarity</span>

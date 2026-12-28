@@ -320,7 +320,7 @@ export interface PlayerCombatStats {
   statusProfile: PlayerStatusProfile;
 }
 
-export type DefenseType = 'block_only' | 'dodge_only';
+export type DefenseType = 'timed_defend';
 
 export type EnemyArchetype =
   | 'bandit'
@@ -393,6 +393,8 @@ export interface EnemyMove {
   id: string;
   name: string;
   defenseType: DefenseType;
+  /** True for heavy/signature threats where Early Block only mitigates 30% instead of 60%. */
+  heavyImpact?: boolean;
   /** Sprite animation strip used for this move (`'primary'`, `'alt'`, or Boss `'signature'`). */
   animVariant?: EnemyAttackAnimVariant;
   /** Active telegraph wind-up duration in seconds (excluding optional feint pause). */
@@ -525,6 +527,8 @@ export interface ActiveEnemy {
   feintRemainingSec: number;
   /** True once the active move's feint pause has already triggered. */
   feintTriggered: boolean;
+  /** True once the active telegraph's Perfect Defend sweet-spot window-open cue has emitted. */
+  windowOpenEmitted: boolean;
   /** Most recently selected move ID for deterministic anti-repeat tracking. */
   lastMoveId: string | null;
   /** Consecutive times `lastMoveId` was chosen. */
@@ -627,6 +631,8 @@ export type CombatEvent =
   | {
       type: 'player_blocked';
       perfect: boolean;
+      earlyBlock?: boolean;
+      heavyImpact?: boolean;
       rawDamage: number;
       damageTaken: number;
       mitigatedDamage: number;
@@ -634,16 +640,17 @@ export type CombatEvent =
       punishWindowSec?: number;
     }
   | {
-      type: 'player_dodged';
-      perfect: boolean;
-      evadedDamage: number;
+      type: 'enemy_feint_start';
+      moveId: string;
+      moveName: string;
+      feintPauseSec: number;
     }
   | {
-      type: 'guard_crushed';
-      damage: number;
-      shieldAbsorbed: number;
-      hpDamage: number;
+      type: 'enemy_window_open';
+      moveId: string;
       moveName: string;
+      windowSec: number;
+      heavyImpact?: boolean;
     }
   | {
       type: 'combo_defended';
@@ -682,6 +689,7 @@ export type CombatEvent =
       moveId: string;
       moveName: string;
       defenseType: DefenseType;
+      heavyImpact?: boolean;
       animVariant?: EnemyAttackAnimVariant;
       telegraphSec: number;
       durationSec: number;
