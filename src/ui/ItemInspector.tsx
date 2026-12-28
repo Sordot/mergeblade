@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import {
   REROLL_AFFIX_BASE_COST,
+  canMergeItems,
   getAscensionModifiers,
   getCampBonuses,
   getDiscountedForgeCost,
@@ -12,6 +13,7 @@ import {
   type ItemInstance,
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
+import { formatConciseSynergyRule } from './backpackVisualHelpers';
 
 export function formatAffixLabel(affix: BonusAffix): string {
   switch (affix.type) {
@@ -112,6 +114,10 @@ export const ItemInspector = memo(function ItemInspector() {
     loadout,
   );
   const hasActiveSynergy = synergyInfo.activeConnections.length > 0;
+  const hasMergeTwinOnGrid = Object.values(grid.items).some(
+    (placed) =>
+      placed.instanceId !== resolvedItem.instanceId && canMergeItems(resolvedItem, placed),
+  );
 
   return (
     <section className="item-inspector" aria-label="Selected item details">
@@ -122,6 +128,11 @@ export const ItemInspector = memo(function ItemInspector() {
             <span className={`rarity-tag rarity--${resolvedItem.rarity}`}>
               {resolvedItem.rarity}
             </span>
+            {hasMergeTwinOnGrid && (
+              <span className="inspector-merge-pill" title="Identical twin on grid — drop to upgrade!">
+                ✦ MERGE
+              </span>
+            )}
           </div>
         </div>
 
@@ -178,7 +189,7 @@ export const ItemInspector = memo(function ItemInspector() {
         ))}
       </div>
 
-      {/* Dedicated Bidirectional ⚡ Synergy Block (Active Links vs Inactive Hint) */}
+      {/* Dedicated Bidirectional ⚡ Electric-Cyan Synergy Block */}
       <div
         className={`synergy-callout-box ${
           hasActiveSynergy ? 'synergy-callout-box--active' : 'synergy-callout-box--inactive'
@@ -187,7 +198,7 @@ export const ItemInspector = memo(function ItemInspector() {
       >
         <div className="synergy-callout-head">
           <span className="synergy-callout-title">
-            ⚡ Synergy{hasActiveSynergy ? ` (${synergyInfo.activeConnections.length} Active)` : ' — Inactive'}
+            ⚡ SYNERGY{hasActiveSynergy ? ` • ${synergyInfo.activeConnections.length} ACTIVE` : ''}
           </span>
           <span className="synergy-rule-badge">{synergyInfo.ruleBadge}</span>
         </div>
@@ -198,12 +209,12 @@ export const ItemInspector = memo(function ItemInspector() {
               <span key={`${conn.partnerId}_${idx}`} className="synergy-chip">
                 {conn.direction === 'grants'
                   ? `⚡ ↔ ${conn.partnerName}: ${conn.label}`
-                  : `⚡ Buffed by ${conn.partnerName}: ${conn.label}`}
+                  : `⚡ ${conn.partnerName}: ${conn.label}`}
               </span>
             ))}
           </div>
         ) : (
-          <p className="synergy-callout-desc">{synergyInfo.ruleDescription}</p>
+          <p className="synergy-callout-desc">⚡ {formatConciseSynergyRule(resolvedItem)}</p>
         )}
       </div>
     </section>

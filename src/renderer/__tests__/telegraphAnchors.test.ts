@@ -183,12 +183,14 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     expect(reset.telegraphRingEaseExponent).toBe(1.0);
   });
 
-  it('renders unified 0.28s Obsidian-Gold Blade-Lock reticle across wind-up, feint hold, sweet-spot starburst, and apex parry flare with zero shadowBlur', () => {
+  it('renders sole strike-apex reticle across wind-up, feint, and sweet-spot with zero overhead pill/text, reclaimed top clearance, and zero shadowBlur', () => {
     expect(TELEGRAPH_TUNING.sweetSpotDefendSec).toBe(0.28);
     expect(TELEGRAPH_TUNING.sweetSpotDefendMaxSec).toBe(0.43);
 
     let shadowBlurTouched = false;
     let drawCalls = 0;
+    let fillTextCalls = 0;
+    let roundRectCalls = 0;
     const mockCtx = {
       save: () => {},
       restore: () => {},
@@ -198,7 +200,9 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
       moveTo: () => {},
       lineTo: () => {},
       arc: () => {},
-      roundRect: () => {},
+      roundRect: () => {
+        roundRectCalls += 1;
+      },
       stroke: () => {
         drawCalls += 1;
       },
@@ -213,6 +217,7 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
       },
       fillText: () => {
         drawCalls += 1;
+        fillTextCalls += 1;
       },
       strokeText: () => {},
       measureText: (t: string) => ({ width: t.length * 6 }),
@@ -222,7 +227,7 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     } as unknown as CanvasRenderingContext2D;
 
     const loadout = computePlayerLoadout(createEmptyGrid());
-    const boss = ALL_ENEMIES.find((e) => e.id === 'iron_warlord')!;
+    const boss = ALL_ENEMIES.find((e) => e.id === 'obsidian_warden')!;
     const combat = createCombatState(loadout, createCompanionSystem([]), 10, [boss]);
     const enemy = {
       ...combat.enemy!,
@@ -236,44 +241,87 @@ describe('Strike-Apex Telegraph Anchors (Slice 4.8)', () => {
     };
     const outApex: ApexScreenSnapshot = { x: 0, y: 0, xNorm: 0, yNorm: 0, valid: false };
 
-    // Phase A: Wind-up
-    drawTelegraphOverlay(mockCtx, 420, 720, enemy, {
+    // Realistic 640px melee bounds for Obsidian Warden (overhead py=5..6 weapon tip sits cleanly below HP/Status bar)
+    const wardenBounds = {
+      x: 119,
+      y: 269.6,
+      width: 182,
+      height: 182,
+      centerX: 210,
+      scale: 1,
+      hpBarTopY: 215.6,
+      hudBottomY: 245.6, // Even with active status pills beneath the HP bar!
+      valid: true,
+    };
+
+    // Phase A: Wind-up — tall overhead weapon apex sits directly on true sprite tip without clamping
+    drawTelegraphOverlay(mockCtx, 420, 640, enemy, {
       bobClock: 0.5,
       highContrast: false,
       reducedMotion: false,
+      enemyBounds: wardenBounds,
       outApex,
     });
     expect(outApex.valid).toBe(true);
-    expect(outApex.x).toBeGreaterThan(0);
+    const expectedRawApexY = 269.6 + ((getStrikeApexAnchor('obsidian_warden', enemy.activeMove.id, enemy.activeMove.animVariant).py + 0.5) / 64) * 182;
+    expect(outApex.y).toBeCloseTo(expectedRawApexY, 3);
 
     // Phase B: Feint freeze + High Contrast
     drawTelegraphOverlay(
       mockCtx,
       420,
-      720,
+      640,
       { ...enemy, feintRemainingSec: 0.2 },
-      { bobClock: 0.5, highContrast: true, reducedMotion: false, outApex },
+      {
+        bobClock: 0.5,
+        highContrast: true,
+        reducedMotion: false,
+        enemyBounds: wardenBounds,
+        outApex,
+      },
     );
 
     // Phase C: Sweet-spot starburst (remaining = 0.20s <= 0.28s)
     drawTelegraphOverlay(
       mockCtx,
       420,
-      720,
+      640,
       { ...enemy, phaseElapsedSec: 0.8, feintRemainingSec: 0 },
-      { bobClock: 0.6, highContrast: true, reducedMotion: true, outApex },
+      {
+        bobClock: 0.6,
+        highContrast: true,
+        reducedMotion: true,
+        enemyBounds: wardenBounds,
+        outApex,
+      },
     );
+
+    // Confirm zero floating overhead wait/defend pills or text captions rendered
+    expect(fillTextCalls).toBe(0);
+    expect(roundRectCalls).toBe(0);
+
+    // Dev-only showApexDebug toggle still renders debug coordinate label cleanly
+    updateFeelOverrides({ showApexDebug: true });
+    drawTelegraphOverlay(mockCtx, 420, 640, enemy, {
+      bobClock: 0.6,
+      highContrast: false,
+      reducedMotion: false,
+      enemyBounds: wardenBounds,
+      outApex,
+    });
+    expect(fillTextCalls).toBe(1);
+    resetFeelOverrides();
 
     // Apex Parry Starburst & Early Block Glint
     drawApexParryFlare(
       mockCtx,
-      720,
+      640,
       { active: true, x: outApex.x, y: outApex.y, perfect: true, heavy: true, elapsed: 0.05, duration: 0.22 },
       false,
     );
     drawApexParryFlare(
       mockCtx,
-      720,
+      640,
       { active: true, x: outApex.x, y: outApex.y, perfect: false, heavy: false, elapsed: 0.04, duration: 0.15 },
       true,
     );

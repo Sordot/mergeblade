@@ -925,7 +925,7 @@ export class CombatCanvasRenderer {
         outBounds: this.renderedEnemyBounds,
       });
 
-      // 4. Obsidian-Gold Blade-Lock strike-apex reticle & rhythmic fill-to-gold-zone beat bar
+      // 4. Obsidian-Gold Blade-Lock strike-apex attack indicator (sole on-canvas telegraph cue)
       if (combat.enemy.phase === 'telegraph') {
         drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
           bobClock: this.bobClock,

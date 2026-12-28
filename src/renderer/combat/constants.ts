@@ -301,24 +301,12 @@ export const TELEGRAPH_TUNING = {
   /** Unified Perfect Defend timing window (0.28s base, 0.43s hard cap). */
   sweetSpotDefendSec: 0.28,
   sweetSpotDefendMaxSec: 0.43,
-  sweetSpotBlockSec: 0.28,
-  sweetSpotBlockMaxSec: 0.43,
   /** One-shot binary window-open snap pulse (1.16x over 55ms, disabled under reducedMotion). */
   windowOpenSnapDurationSec: 0.055,
   windowOpenSnapScale: 1.16,
-  windowOpenFlashDurationSec: 0.055,
   highContrastScaleMult: 1.15,
-  highContrastStrokeMult: 1.35,
   /** Subtle feint tension tremor cap (<= 1.0px). */
   feintShudderAmp: 0.65,
-  colors: {
-    blockRing: '#38bdf8',
-    blockAccent: '#ffe793',
-    dodgeRing: '#fb7185',
-    dodgeAccent: '#fecdd3',
-    feintRing: '#fbbf24',
-    feintAccent: '#fef08a',
-  },
 } as const;
 
 export const FLOATING_TEXT_TUNING = {

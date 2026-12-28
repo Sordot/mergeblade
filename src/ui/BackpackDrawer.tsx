@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { spriteAtlas } from '../assets/sprites';
 import { sfx } from '../audio/sfx';
 import {
   BUY_COMPANION_BOX_BASE_COST,
@@ -30,9 +31,15 @@ import {
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { BackpackGrid } from './BackpackGrid';
-import { ItemInspector, formatAffixLabel, formatStatChips } from './ItemInspector';
-import { LootTray } from './LootTray';
+import { ItemInspector, formatAffixLabel } from './ItemInspector';
+import { LootTray, MiniPolyomino } from './LootTray';
 import { RouteStrip } from './RouteStrip';
+import {
+  buildTooltipPrimaryStats,
+  computeHoveredItemBoardInsights,
+  formatConciseSynergyRule,
+  getItemSetTags,
+} from './backpackVisualHelpers';
 
 const DRAG_THRESHOLD_PX = 6;
 
@@ -249,6 +256,7 @@ function computeGridDropPreview(
 export function BackpackDrawer() {
   const grid = useGameStore((state) => state.grid);
   const loadout = useGameStore((state) => state.loadout);
+  const trayRotations = useGameStore((state) => state.trayRotations);
   const selectedClassId = useGameStore((state) => state.selectedClassId);
   const scrap = useGameStore((state) => state.scrap);
   const meta = useGameStore((state) => state.meta);
@@ -312,8 +320,8 @@ export function BackpackDrawer() {
 
   const tooltipRef = useRef<HTMLElement | null>(null);
   const [tooltipSize, setTooltipSize] = useState<{ width: number; height: number }>({
-    width: 248,
-    height: 176,
+    width: 280,
+    height: 198,
   });
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const dragRef = useRef<DragSession | null>(null);
@@ -536,6 +544,7 @@ export function BackpackDrawer() {
       event.currentTarget.setPointerCapture(event.pointerId);
 
       cancelGhostRaf();
+      setHoveredItem(null);
       const cellSizePx = captureGridRectAndCellSize();
       const motion = dragMotionRef.current;
       motion.startX = event.clientX;
@@ -569,6 +578,7 @@ export function BackpackDrawer() {
       event.currentTarget.setPointerCapture(event.pointerId);
 
       cancelGhostRaf();
+      setHoveredItem(null);
       const cellSizePx = captureGridRectAndCellSize();
       const motion = dragMotionRef.current;
       motion.startX = event.clientX;
@@ -821,19 +831,32 @@ export function BackpackDrawer() {
     return rotateShapeByDegrees(dragSession.item.shape, dragSession.rotation);
   }, [dragSession]);
 
+  const hoverBoardInsights = useMemo(
+    () =>
+      hoveredItem && !dragSession?.isDragging && isBagOpen
+        ? computeHoveredItemBoardInsights(grid, hoveredItem.item, hoveredItem.source)
+        : null,
+    [hoveredItem, dragSession?.isDragging, isBagOpen, grid],
+  );
+
   const hoverTooltipData = useMemo(() => {
     if (!hoveredItem || dragSession?.isDragging || !isBagOpen) return null;
-    const item =
-      hoveredItem.source === 'grid'
-        ? (grid.items[hoveredItem.item.instanceId] ?? hoveredItem.item)
-        : hoveredItem.item;
+    const placedOnGrid =
+      hoveredItem.source === 'grid' ? grid.items[hoveredItem.item.instanceId] : undefined;
+    const item = placedOnGrid ?? hoveredItem.item;
+    const itemRotation: Rotation =
+      placedOnGrid?.rotation ?? trayRotations[item.instanceId] ?? 0;
     const synergyInfo = getItemSynergyInfo(
       item,
       hoveredItem.source === 'grid' ? grid : undefined,
       loadout,
     );
+    const primaryStats = buildTooltipPrimaryStats(item);
+    const conciseRule = formatConciseSynergyRule(item);
+    const setTags = getItemSetTags(item, grid);
+
     const MARGIN = 12;
-    const GAP = 12;
+    const GAP = 14;
     const viewW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const viewH = typeof window !== 'undefined' ? window.innerHeight : 800;
     const tooltipW = tooltipSize.width;
@@ -845,33 +868,55 @@ export function BackpackDrawer() {
       bottom: hoveredItem.y + 16,
     };
 
-    // Smart horizontal edge clamping: flip left when near right edge or hovering inside right-docked grid
-    const fitsLeft = anchor.left - tooltipW - GAP >= MARGIN;
-    const overflowsRight = anchor.right + GAP + tooltipW > viewW - MARGIN;
     let rawLeft: number;
-    if (overflowsRight || (hoveredItem.source === 'grid' && fitsLeft)) {
-      rawLeft = fitsLeft ? anchor.left - tooltipW - GAP : anchor.right - tooltipW;
-    } else {
-      rawLeft = anchor.right + GAP;
-    }
-    const left = Math.max(MARGIN, Math.min(Math.max(MARGIN, viewW - tooltipW - MARGIN), rawLeft));
+    let rawTop: number;
 
-    // Smart vertical edge clamping: flip upward above bottom Loot Tray cards or whenever bottom would clip
-    const overflowsBottom = anchor.top + tooltipH > viewH - MARGIN;
-    const rawTop =
-      hoveredItem.source === 'tray' || overflowsBottom
-        ? anchor.top - tooltipH - 10
-        : anchor.top - 6;
+    if (hoveredItem.source === 'tray') {
+      // Center cleanly above the hovered Loot Tray card so neighbor cards & grid stay visible
+      const cardCenterX = (anchor.left + anchor.right) * 0.5;
+      rawLeft = cardCenterX - tooltipW * 0.5;
+      rawTop = anchor.top - tooltipH - GAP;
+      if (rawTop < MARGIN) {
+        rawTop = anchor.bottom + GAP;
+      }
+    } else {
+      // Grid items: anchor to the left of the item (flipping right if left lacks space)
+      const fitsLeft = anchor.left - tooltipW - GAP >= MARGIN;
+      rawLeft = fitsLeft ? anchor.left - tooltipW - GAP : anchor.right + GAP;
+      rawTop = anchor.top - 8;
+    }
+
+    const left = Math.max(MARGIN, Math.min(Math.max(MARGIN, viewW - tooltipW - MARGIN), rawLeft));
     const top = Math.max(MARGIN, Math.min(Math.max(MARGIN, viewH - tooltipH - MARGIN), rawTop));
 
+    const mergeTwinCount = hoverBoardInsights?.mergeTwinIds.size ?? 0;
+    const synergyPartnerCount = hoverBoardInsights?.synergyPartnerIds.size ?? 0;
+    const openTargetCellCount = hoverBoardInsights?.synergyTargetCells.size ?? 0;
+
     return {
+      source: hoveredItem.source,
       item,
-      statChips: formatStatChips(item),
+      itemRotation,
+      primaryStats,
+      conciseRule,
+      setTags,
       synergyInfo,
+      mergeTwinCount,
+      synergyPartnerCount,
+      openTargetCellCount,
       left,
       top,
     };
-  }, [hoveredItem, dragSession?.isDragging, isBagOpen, grid, loadout, tooltipSize]);
+  }, [
+    hoveredItem,
+    dragSession?.isDragging,
+    isBagOpen,
+    grid,
+    trayRotations,
+    loadout,
+    tooltipSize,
+    hoverBoardInsights,
+  ]);
 
   const hoveredIdentity = hoveredItem
     ? `${hoveredItem.source}:${hoveredItem.item.instanceId}:${hoveredItem.item.rarity}:${hoveredItem.item.bonusAffixes.length}`
@@ -1199,69 +1244,135 @@ export function BackpackDrawer() {
         )}
       </section>
 
-      {/* Desktop Hover Tooltip with Dedicated ⚡ Synergy Block & Viewport Edge Clamping */}
+      {/* Modern Chunky Obsidian Slab Tooltip (1:1 Gold Merge vs Electric-Cyan Synergy) */}
       {hoverTooltipData && (
         <aside
           ref={tooltipRef}
-          className="item-hover-tooltip"
+          key={`${hoverTooltipData.source}_${hoverTooltipData.item.instanceId}`}
+          className={`item-hover-tooltip item-hover-tooltip--${hoverTooltipData.item.rarity}`}
           style={{ left: `${hoverTooltipData.left}px`, top: `${hoverTooltipData.top}px` }}
           role="tooltip"
         >
+          {/* 1. Header Row: Recessed 36x36 Icon Socket, Bold Name + Rarity/Category, Mini Polyomino */}
           <div className="tooltip-header">
-            <span className="tooltip-name">{hoverTooltipData.item.name}</span>
-            <span className={`rarity-tag rarity--${hoverTooltipData.item.rarity}`}>
-              {hoverTooltipData.item.rarity}
-            </span>
-          </div>
+            <div className="tooltip-icon-socket">
+              {spriteAtlas.getItemIconUrl(hoverTooltipData.item.archetype) ? (
+                <img
+                  src={spriteAtlas.getItemIconUrl(hoverTooltipData.item.archetype)!}
+                  alt=""
+                  className="tooltip-item-sprite"
+                  draggable={false}
+                />
+              ) : (
+                <span className="tooltip-icon-fallback">
+                  {getArchetypeShortCode(hoverTooltipData.item.archetype)}
+                </span>
+              )}
+            </div>
 
-          <div className="inspector-stats-row">
-            {hoverTooltipData.statChips.map((chip) => (
-              <span key={chip} className="stat-chip">
-                {chip}
-              </span>
-            ))}
-            {hoverTooltipData.item.bonusAffixes.map((affix, idx) => (
-              <span key={`${affix.type}_${idx}`} className="affix-chip">
-                ✦ {formatAffixLabel(affix)}
-              </span>
-            ))}
-          </div>
-
-          <div
-            className={`synergy-callout-box ${
-              hoverTooltipData.synergyInfo.activeConnections.length > 0
-                ? 'synergy-callout-box--active'
-                : 'synergy-callout-box--inactive'
-            }`}
-          >
-            <div className="synergy-callout-head">
-              <span className="synergy-callout-title">
-                ⚡ Synergy
-                {hoverTooltipData.synergyInfo.activeConnections.length > 0
-                  ? ` (${hoverTooltipData.synergyInfo.activeConnections.length} Active)`
-                  : ' — Inactive'}
-              </span>
-              <span className="synergy-rule-badge">
-                {hoverTooltipData.synergyInfo.ruleBadge}
+            <div className="tooltip-title-col">
+              <span className="tooltip-name">{hoverTooltipData.item.name}</span>
+              <span className="tooltip-subline">
+                {hoverTooltipData.item.rarity.toUpperCase()}{' '}
+                {hoverTooltipData.item.category.toUpperCase()}
               </span>
             </div>
 
-            {hoverTooltipData.synergyInfo.activeConnections.length > 0 ? (
-              <div className="synergy-links-list">
-                {hoverTooltipData.synergyInfo.activeConnections.map((conn, idx) => (
-                  <span key={`${conn.partnerId}_${idx}`} className="synergy-chip">
-                    {conn.direction === 'grants'
-                      ? `⚡ ↔ ${conn.partnerName}: ${conn.label}`
-                      : `⚡ Buffed by ${conn.partnerName}: ${conn.label}`}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="synergy-callout-desc">
-                {hoverTooltipData.synergyInfo.ruleDescription}
-              </p>
-            )}
+            <div className="tooltip-shape-socket" title="Polyomino footprint">
+              <MiniPolyomino
+                item={hoverTooltipData.item}
+                rotation={hoverTooltipData.itemRotation}
+                cellPx={7}
+              />
+            </div>
           </div>
+
+          {/* 2. Primary Stat Strip (tabular-nums, >= 12px) */}
+          {hoverTooltipData.primaryStats.length > 0 && (
+            <div className="tooltip-stat-grid">
+              {hoverTooltipData.primaryStats.map((st) => (
+                <div
+                  key={st.label}
+                  className={`tooltip-stat-cell ${
+                    st.accent ? `tooltip-stat-cell--${st.accent}` : ''
+                  }`}
+                >
+                  <span className="tooltip-stat-kicker">{st.label}</span>
+                  <span className="tooltip-stat-val">{st.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Rolled Epic/Legendary Affixes & 2-Piece Set Progress Tags (>= 12px) */}
+          {(hoverTooltipData.item.bonusAffixes.length > 0 ||
+            hoverTooltipData.setTags.length > 0) && (
+            <div className="tooltip-tags-row">
+              {hoverTooltipData.item.bonusAffixes.map((affix, idx) => (
+                <span key={`${affix.type}_${idx}`} className="tooltip-affix-pill">
+                  ✦ {formatAffixLabel(affix)}
+                </span>
+              ))}
+              {hoverTooltipData.setTags.map((setTag) => (
+                <span
+                  key={setTag.label}
+                  className={`tooltip-set-pill ${
+                    setTag.isComplete ? 'tooltip-set-pill--complete' : ''
+                  }`}
+                >
+                  {setTag.isComplete ? '★ ' : ''}
+                  {setTag.label} ({Math.min(setTag.currentCount, setTag.targetCount)}/
+                  {setTag.targetCount})
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* 3. Dedicated Electric-Cyan ⚡ Synergy Rule Box */}
+          <div className="tooltip-synergy-box">
+            <div className="tooltip-synergy-rule-row">
+              <span className="tooltip-synergy-rule-text">
+                ⚡ {hoverTooltipData.conciseRule}
+              </span>
+              {hoverTooltipData.source === 'grid' &&
+                hoverTooltipData.synergyInfo.activeConnections.length > 0 && (
+                  <span className="tooltip-synergy-active-pill">
+                    ⚡ {hoverTooltipData.synergyInfo.activeConnections.length} ACTIVE
+                  </span>
+                )}
+            </div>
+
+            {hoverTooltipData.source === 'grid' &&
+              hoverTooltipData.synergyInfo.activeConnections.length > 0 && (
+                <div className="tooltip-synergy-active-list">
+                  {hoverTooltipData.synergyInfo.activeConnections.map((conn, idx) => (
+                    <span key={`${conn.partnerId}_${idx}`} className="tooltip-synergy-link-chip">
+                      ↔ {conn.partnerName}: {conn.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+          </div>
+
+          {/* 4. Live Grid-Context Footer (Loot Tray Hover Only — Omitted When Empty) */}
+          {hoverTooltipData.source === 'tray' &&
+            (hoverTooltipData.mergeTwinCount > 0 ||
+              hoverTooltipData.synergyPartnerCount > 0) && (
+              <div className="tooltip-grid-context-footer">
+                {hoverTooltipData.mergeTwinCount > 0 && (
+                  <div className="tooltip-context-bar tooltip-context-bar--merge">
+                    ✦ MERGE TWIN ON GRID — DROP TO UPGRADE
+                  </div>
+                )}
+                {hoverTooltipData.synergyPartnerCount > 0 && (
+                  <div className="tooltip-context-bar tooltip-context-bar--synergy">
+                    ⚡ {hoverTooltipData.synergyPartnerCount} SYNERGY{' '}
+                    {hoverTooltipData.synergyPartnerCount === 1 ? 'PARTNER' : 'PARTNERS'} ON GRID
+                    {hoverTooltipData.openTargetCellCount > 0 ? ' — GLOWING SLOTS OPEN' : ''}
+                  </div>
+                )}
+              </div>
+            )}
         </aside>
       )}
 

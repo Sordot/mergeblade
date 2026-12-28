@@ -25,12 +25,14 @@ interface LootTrayProps {
   onHoverItem?: (info: HoveredItemInfo | null) => void;
 }
 
-const MiniPolyomino = memo(function MiniPolyomino({
+export const MiniPolyomino = memo(function MiniPolyomino({
   item,
   rotation,
+  cellPx = 6.5,
 }: {
   item: ItemInstance;
   rotation: Rotation;
+  cellPx?: number;
 }) {
   const oriented = rotateShapeByDegrees(item.shape, rotation);
   const { rows, cols } = getShapeDimensions(oriented);
@@ -47,8 +49,8 @@ const MiniPolyomino = memo(function MiniPolyomino({
     <div
       className="mini-shape-grid"
       style={{
-        gridTemplateColumns: `repeat(${cols}, 6.5px)`,
-        gridTemplateRows: `repeat(${rows}, 6.5px)`,
+        gridTemplateColumns: `repeat(${cols}, ${cellPx}px)`,
+        gridTemplateRows: `repeat(${rows}, ${cellPx}px)`,
       }}
       aria-hidden="true"
     >
@@ -56,6 +58,7 @@ const MiniPolyomino = memo(function MiniPolyomino({
         <span
           key={idx}
           className={`mini-shape-cell ${filled ? '' : 'mini-shape-cell--empty'}`}
+          style={{ width: `${cellPx}px`, height: `${cellPx}px` }}
         />
       ))}
     </div>

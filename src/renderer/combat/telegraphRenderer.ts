@@ -73,13 +73,13 @@ function traceDiamondPath(
 }
 
 /**
- * Ground-Up Obsidian-Gold Blade-Lock Attack Indicator (Slice 4.14):
+ * Ground-Up Obsidian-Gold Blade-Lock Attack Indicator (Sole On-Canvas Telegraph Cue):
  * - Anchored strictly at pixel-accurate weapon/spell apex from `telegraphAnchors.ts`
- * - Hollow interior aperture keeps 17f/22f enemy weapon gleams crystal clear
+ * - Hollow interior aperture keeps 17f/22f enemy weapon gleams & silhouettes crystal clear
  * - Phase A (Wind-Up): 4 converging Obsidian-Gold blade-jaws + dual sweeping timing arcs closing linearly
- * - Phase B (Feint Hold): halted amber tension lock with horizontal clamp bars (`WAIT...`)
+ * - Phase B (Feint Hold): halted amber tension lock with horizontal clamp bars
  * - Phase C (Sweet Spot <= 0.28s + bonus): dramatic snap into a blazing pure-white & shining-gold
- *   4-point blade-glint starburst crown + expanding shock-diamond ring (`DEFEND!`)
+ *   4-point blade-glint starburst crown + expanding shock-diamond ring
  * - Heavy / Boss Signature Flair: crimson-gold outer threat fins without splitting input semantics
  */
 export function drawTelegraphOverlay(
@@ -100,13 +100,11 @@ export function drawTelegraphOverlay(
   const refScale = getRefScale(h);
 
   let spriteRect: SpriteRectBounds;
-  let spriteCenterX: number;
   let spriteScale: number;
   let hudBottomY: number;
 
   if (enemyBounds && enemyBounds.valid) {
     spriteRect = enemyBounds;
-    spriteCenterX = enemyBounds.centerX;
     spriteScale = enemyBounds.scale;
     hudBottomY = enemyBounds.hudBottomY;
   } else {
@@ -117,9 +115,11 @@ export function drawTelegraphOverlay(
     FALLBACK_SPRITE_RECT.width = drawSize * anchor.scale;
     FALLBACK_SPRITE_RECT.height = drawSize * anchor.scale;
     spriteRect = FALLBACK_SPRITE_RECT;
-    spriteCenterX = anchor.x;
     spriteScale = anchor.scale;
-    hudBottomY = Math.max(58 * refScale, anchor.footY - (enemy.isBoss ? 204 : 178) * anchor.scale);
+    hudBottomY = Math.max(
+      58 * refScale,
+      anchor.footY - (enemy.isBoss ? 217 : enemy.isMidBoss ? 201 : 187) * anchor.scale,
+    );
   }
 
   const duration = Math.max(0.01, enemy.phaseDurationSec);
@@ -151,17 +151,17 @@ export function drawTelegraphOverlay(
   const easedProgress = Math.pow(approachProgress, feel.telegraphRingEaseExponent);
   const jawRadius = targetR + (1 - easedProgress) * travelSpan;
 
-  // Resolve pixel-accurate weapon/spell strike apex clamped cleanly inside viewport & HUD
+  // Resolve pixel-accurate weapon/spell strike apex clamped strictly below Enemy HP/Status bar (+8px margin)
   const moveId = enemy.activeMove?.id ?? null;
   VIEWPORT_BOUNDS_SCRATCH.width = w;
   VIEWPORT_BOUNDS_SCRATCH.height = h;
-  VIEWPORT_BOUNDS_SCRATCH.hudSafeTopY = Math.max(46 * refScale, hudBottomY + 2 * refScale);
+  VIEWPORT_BOUNDS_SCRATCH.hudSafeTopY = Math.max(46 * refScale, hudBottomY);
   const apex = resolveEnemyStrikeApex(
     enemy.definitionId,
     moveId,
     spriteRect,
     VIEWPORT_BOUNDS_SCRATCH,
-    targetR + 8 * reticleScale,
+    targetR,
     RESOLVED_APEX_SCRATCH,
     enemy.activeMove?.animVariant,
   );
@@ -506,26 +506,7 @@ export function drawTelegraphOverlay(
   }
 
   // ---------------------------------------------------------------------------
-  // B. RHYTHMIC SECONDARY FILL-TO-GOLD-ZONE BEAT BAR (below Enemy HP bar)
-  // ---------------------------------------------------------------------------
-  const windowThresholdFrac = Math.max(0.08, Math.min(0.92, 1 - sweetSpotThresholdSec / duration));
-  drawRhythmicBeatHeader(
-    ctx,
-    w,
-    spriteCenterX,
-    hudBottomY,
-    refScale,
-    enemy,
-    isHeavy,
-    isFeinting,
-    isSweetSpot,
-    totalProgress,
-    windowThresholdFrac,
-    highContrast,
-  );
-
-  // ---------------------------------------------------------------------------
-  // C. DEV-ONLY STRIKE-APEX DEBUG CROSSHAIR (?dev=1 -> Feel Tuner -> Apex Debug)
+  // B. DEV-ONLY STRIKE-APEX DEBUG CROSSHAIR (?dev=1 -> Feel Tuner -> Apex Debug)
   // ---------------------------------------------------------------------------
   if (feel.showApexDebug) {
     drawApexDebugOverlay(
@@ -692,207 +673,6 @@ function drawHighContrastCrest(
   }
 
   ctx.restore();
-}
-
-/**
- * Renders the rhythmic secondary Fill-to-Gold-Zone Beat Bar directly below the Enemy HP bar:
- * - State copy: INCOMING (or HEAVY • INCOMING / SHOT • INCOMING) -> WAIT... -> blazing DEFEND!
- * - Linked diamond combo pips (◆ ◇) on 2-hit combos
- * - Linear progress bar driving right into a pre-shaded Shining-Gold Sweet-Spot Zone
- */
-function drawRhythmicBeatHeader(
-  ctx: CanvasRenderingContext2D,
-  viewportW: number,
-  centerX: number,
-  hudBottomY: number,
-  refScale: number,
-  enemy: ActiveEnemy,
-  isHeavy: boolean,
-  isFeinting: boolean,
-  isSweetSpot: boolean,
-  totalProgress: number,
-  windowThresholdFrac: number,
-  highContrast: boolean,
-): void {
-  const isCombo = !enemy.isFiringApproachShot && (enemy.comboStep === 1 || enemy.comboStep === 2);
-  const isApproachShot = enemy.isFiringApproachShot;
-
-  let actionLabel: string;
-  if (isFeinting) {
-    actionLabel = highContrast ? '═ WAIT...' : 'WAIT...';
-  } else if (isSweetSpot) {
-    actionLabel = highContrast ? '◆ DEFEND!' : 'DEFEND!';
-  } else if (isApproachShot) {
-    actionLabel = 'SHOT • INCOMING';
-  } else if (isHeavy) {
-    actionLabel = 'HEAVY • INCOMING';
-  } else {
-    actionLabel = 'INCOMING';
-  }
-
-  const comboExtraW = isCombo ? 38 * refScale : 0;
-  const baseW = isApproachShot || (isHeavy && !isSweetSpot && !isFeinting) ? 136 : 108;
-  const pillW = Math.min(viewportW - 24, baseW * refScale + comboExtraW);
-  const pillH = 25 * refScale;
-  const clampedX = Math.max(pillW * 0.5 + 10, Math.min(viewportW - pillW * 0.5 - 10, centerX));
-  const pillCenterY = Math.max(62 * refScale, hudBottomY + pillH * 0.5 + 3 * refScale);
-
-  ctx.save();
-  ctx.translate(clampedX, pillCenterY);
-
-  // Solid obsidian outer backing frame
-  ctx.fillStyle = OBSIDIAN_BACKING;
-  ctx.beginPath();
-  ctx.roundRect(
-    -pillW * 0.5 - 2 * refScale,
-    -pillH * 0.5 - 2 * refScale,
-    pillW + 4 * refScale,
-    pillH + 4 * refScale,
-    8 * refScale,
-  );
-  ctx.fill();
-
-  const litGoldBanner = isSweetSpot && !highContrast;
-  ctx.fillStyle = highContrast
-    ? OBSIDIAN_BACKING
-    : isFeinting
-      ? 'rgba(113, 52, 10, 0.95)'
-      : litGoldBanner
-        ? '#f5c84c'
-        : isHeavy
-          ? 'rgba(54, 10, 24, 0.95)'
-          : 'rgba(24, 16, 40, 0.95)';
-  ctx.strokeStyle = isFeinting
-    ? AMBER_FEINT
-    : isSweetSpot
-      ? '#ffffff'
-      : isHeavy
-        ? CRIMSON_HEAVY
-        : GOLD_CORE;
-  ctx.lineWidth = (highContrast ? 2.8 : isSweetSpot ? 2.4 : 1.7) * refScale;
-  ctx.beginPath();
-  ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 6 * refScale);
-  ctx.fill();
-  ctx.stroke();
-
-  // Action copy above the embedded fill-to-gold-zone beat bar
-  const textOffsetX = isCombo ? -14 * refScale : 0;
-  const textOffsetY = -2.2 * refScale;
-  ctx.font = `900 ${Math.round((isSweetSpot ? 11.5 : 10.2) * refScale)}px system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  if (litGoldBanner) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.fillText(actionLabel, textOffsetX, textOffsetY + 0.9 * refScale);
-    ctx.fillStyle = OBSIDIAN_BACKING;
-    ctx.fillText(actionLabel, textOffsetX, textOffsetY);
-  } else {
-    ctx.fillStyle = OBSIDIAN_BACKING;
-    ctx.fillText(actionLabel, textOffsetX + 1.0 * refScale, textOffsetY + 1.0 * refScale);
-    ctx.fillStyle = isFeinting
-      ? AMBER_LIGHT
-      : isSweetSpot
-        ? '#ffffff'
-        : isHeavy
-          ? '#ffe4e6'
-          : GOLD_GLEAM;
-    ctx.fillText(actionLabel, textOffsetX, textOffsetY);
-  }
-
-  // Linked diamond combo pips (◆ — ◇) on 2-hit combos
-  if (isCombo) {
-    const pip1X = pillW * 0.5 - 22 * refScale;
-    const pip2X = pillW * 0.5 - 10 * refScale;
-    const pipR = 3.2 * refScale;
-
-    ctx.strokeStyle = litGoldBanner ? OBSIDIAN_BACKING : '#c084fc';
-    ctx.lineWidth = 1.4 * refScale;
-    ctx.beginPath();
-    ctx.moveTo(pip1X + pipR, textOffsetY);
-    ctx.lineTo(pip2X - pipR, textOffsetY);
-    ctx.stroke();
-
-    ctx.fillStyle = litGoldBanner ? OBSIDIAN_BACKING : GOLD_GLEAM;
-    ctx.strokeStyle = litGoldBanner ? '#ffffff' : OBSIDIAN_BACKING;
-    ctx.lineWidth = 1.1 * refScale;
-    traceDiamondPath(ctx, pip1X, textOffsetY, pipR);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle =
-      enemy.comboStep === 2
-        ? litGoldBanner
-          ? OBSIDIAN_BACKING
-          : GOLD_GLEAM
-        : 'rgba(17, 11, 28, 0.95)';
-    ctx.strokeStyle =
-      enemy.comboStep === 2
-        ? litGoldBanner
-          ? '#ffffff'
-          : OBSIDIAN_BACKING
-        : '#e879f9';
-    ctx.lineWidth = 1.2 * refScale;
-    traceDiamondPath(ctx, pip2X, textOffsetY, pipR);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Embedded 3.4px Fill-to-Gold-Zone Rhythmic Beat Bar
-  const barInsetX = 6 * refScale;
-  const barW = pillW - barInsetX * 2;
-  const barH = Math.max(2.6, 3.4 * refScale);
-  const barLeft = -pillW * 0.5 + barInsetX;
-  const barTop = pillH * 0.5 - barH - 2.2 * refScale;
-  const goldZoneX = barLeft + barW * windowThresholdFrac;
-  const goldZoneW = Math.max(2, barLeft + barW - goldZoneX);
-
-  // Dark obsidian track
-  ctx.fillStyle = 'rgba(8, 5, 14, 0.9)';
-  ctx.fillRect(barLeft, barTop, barW, barH);
-
-  // Pre-shaded 0.28s Shining-Gold Sweet-Spot Target Zone on the right end
-  ctx.fillStyle = isSweetSpot ? '#ffffff' : 'rgba(245, 200, 76, 0.36)';
-  ctx.fillRect(goldZoneX, barTop, goldZoneW, barH);
-
-  // Linear beat fill sweeping left -> right into the gold zone
-  ctx.fillStyle = isFeinting
-    ? AMBER_FEINT
-    : isSweetSpot
-      ? '#ffffff'
-      : isHeavy
-        ? CRIMSON_HEAVY
-        : GOLD_CORE;
-  ctx.fillRect(barLeft, barTop, barW * totalProgress, barH);
-
-  // Crisp bright threshold gate tick marking exact start of the Perfect Defend zone
-  ctx.fillStyle = litGoldBanner ? OBSIDIAN_BACKING : '#ffffff';
-  ctx.fillRect(
-    goldZoneX - 0.85 * refScale,
-    barTop - 1.4 * refScale,
-    1.7 * refScale,
-    barH + 2.8 * refScale,
-  );
-
-  ctx.restore();
-
-  // Move-name caption cleanly below the header pill
-  const moveName = enemy.activeMove?.name;
-  if (moveName) {
-    const moveLabel = moveName.toUpperCase();
-    const moveY = pillCenterY + pillH * 0.5 + 8.8 * refScale;
-    ctx.font = `800 ${Math.round(9.0 * refScale)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.fillStyle = OBSIDIAN_BACKING;
-    ctx.fillText(moveLabel, clampedX + 1.0 * refScale, moveY + 1.0 * refScale);
-    ctx.lineWidth = 3.2 * refScale;
-    ctx.strokeStyle = OBSIDIAN_BACKING;
-    ctx.strokeText(moveLabel, clampedX, moveY);
-    ctx.fillStyle = isFeinting ? AMBER_LIGHT : isSweetSpot ? GOLD_GLEAM : '#e2e8f0';
-    ctx.fillText(moveLabel, clampedX, moveY);
-  }
 }
 
 function drawApexDebugOverlay(
