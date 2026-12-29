@@ -47,6 +47,7 @@ import {
   resetHitParticlePool,
   spawnBurstParticles,
   spawnForegroundClashSparks,
+  spawnStreakEdgeMote,
   spawnWeaponTipMote,
   updateAmbientParticles,
   updateHitParticles,
@@ -58,6 +59,13 @@ import {
   recordHitstopFrozenMs,
 } from './combat/perfStats';
 import { drawPerspectiveRoad, drawSkyAndHorizon } from './combat/roadRenderer';
+import {
+  advanceStreakMomentum,
+  createStreakMomentumState,
+  drawStreakMomentumFrame,
+  resetStreakMomentumState,
+  syncStreakMomentum,
+} from './combat/streakMomentum';
 import {
   drawApexParryFlare,
   drawTelegraphOverlay,
@@ -74,6 +82,7 @@ import type {
   ForegroundGuardState,
   RenderedEnemyBounds,
   ScreenFlashState,
+  StreakMomentumState,
   WeaponAnimState,
 } from './combat/types';
 import {
@@ -125,9 +134,11 @@ export class CombatCanvasRenderer {
   private lastWeaponArchetype: WeaponVisualArchetype = 'sword';
   private lastEquippedRarity: Rarity | null = null;
   private lastDefenseStreak = 0;
+  private streakEdgeMoteParity = false;
   private guardBrokenGraceSec = 0;
   private wasDefendHeldLastFrame = false;
   private readonly foregroundGuard: ForegroundGuardState = createForegroundGuardState();
+  private readonly streakMomentum: StreakMomentumState = createStreakMomentumState();
   private reducedMotionActive = false;
   private screenFlash: ScreenFlashState | null = null;
   private dyingEnemy: DyingEnemyVfx | null = null;
@@ -197,9 +208,11 @@ export class CombatCanvasRenderer {
     this.swingCounter = 0;
     this.epicMoteAccumSec = 0;
     this.lastDefenseStreak = 0;
+    this.streakEdgeMoteParity = false;
     this.guardBrokenGraceSec = 0;
     this.wasDefendHeldLastFrame = false;
     resetForegroundGuardState(this.foregroundGuard);
+    resetStreakMomentumState(this.streakMomentum);
     this.screenFlash = null;
     this.dyingEnemy = null;
     this.enemyGhostHp = {
@@ -353,6 +366,12 @@ export class CombatCanvasRenderer {
               spawnBurstParticles(this.particles, 0.5, 0.45, '#c084fc', 5);
             } else if (event.weaponArchetype === 'warhammer') {
               spawnBurstParticles(this.particles, 0.5, 0.54, '#cbd5e1', 5);
+            }
+
+            // Streak-empowered gold hit sparks (+3 at 3x, +6 at 5x+) inside fixed particle pool
+            if (this.lastDefenseStreak >= 3) {
+              const streakSparkCount = this.lastDefenseStreak >= 5 ? 6 : 3;
+              spawnBurstParticles(this.particles, 0.5, 0.47, '#ffe793', streakSparkCount);
             }
           }
           break;
@@ -979,6 +998,11 @@ export class CombatCanvasRenderer {
       }
     }
 
+    if (advanceStreakMomentum(this.streakMomentum, vfxDt, this.reducedMotionActive)) {
+      this.streakEdgeMoteParity = !this.streakEdgeMoteParity;
+      spawnStreakEdgeMote(this.particles, this.streakEdgeMoteParity ? 'left' : 'right');
+    }
+
     updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
     updateHitParticles(this.particles, vfxDt);
   }
@@ -1068,6 +1092,7 @@ export class CombatCanvasRenderer {
     this.activeEnemyArchetype = combat.enemy ? combat.enemy.archetype : null;
     this.lastEquippedRarity = combat.loadout.weaponRarity;
     this.lastDefenseStreak = combat.player.defenseStreak;
+    syncStreakMomentum(this.streakMomentum, combat.player.defenseStreak);
 
     // Sync read-only foreground guard stance, anti-turtle expiry decay & whiff recovery dip
     const defendHeld = combat.player.defendHeld;
@@ -1151,7 +1176,19 @@ export class CombatCanvasRenderer {
       enemyTargetX,
       enemyTargetY,
       guardState: this.foregroundGuard,
+      defenseStreak: combat.player.defenseStreak,
     });
+
+    // 4b. Outer-corner Obsidian & Gold Defense Streak momentum framing (3x / 5x+ & 280ms cool-down)
+    // Drawn strictly BEFORE drawTelegraphOverlay & confined to outer <= 12% edges
+    drawStreakMomentumFrame(
+      ctx,
+      cssW,
+      cssH,
+      this.streakMomentum,
+      this.sheenClockSec,
+      reducedMotion,
+    );
 
     // 5. Obsidian-Gold Blade-Lock strike-apex attack indicator (sole on-canvas telegraph cue)
     if (combat.enemy && combat.enemy.phase === 'telegraph') {

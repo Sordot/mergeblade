@@ -425,7 +425,11 @@ export const CombatHUD = memo(function CombatHUD() {
                 <span
                   key={defenseStreak}
                   className={`defense-streak-badge ${
-                    defenseStreak >= 5 ? 'defense-streak-badge--high' : ''
+                    defenseStreak >= 5
+                      ? 'defense-streak-badge--untouchable'
+                      : defenseStreak >= 3
+                        ? 'defense-streak-badge--streak'
+                        : ''
                   }`}
                   role="status"
                   aria-live="polite"

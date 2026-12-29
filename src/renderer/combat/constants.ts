@@ -383,6 +383,22 @@ export const GUARD_CLASH_TUNING = {
   streakBoostThreshold: 3,
 } as const;
 
+export const STREAK_MOMENTUM_TUNING = {
+  tier1MinStreak: 3,
+  tier2MinStreak: 5,
+  /** Smooth desaturation + fade-out duration when dropping from `>= 3` to `0`. */
+  breakFadeDurationSec: 0.28,
+  /** Maximum outer viewport margin occupied by corner framing (keeps central >= 76% clear). */
+  maxOuterEdgeFrac: 0.12,
+  /** Subtle low-alpha stepped outer edge bar ceilings (zero per-frame gradients). */
+  tier1EdgeAlpha: 0.085,
+  tier2EdgeAlpha: 0.145,
+  /** Ultra-sparse rising gold dust mote cadence at Tier 2 (`<= 2/sec`, disabled under reducedMotion). */
+  edgeMoteIntervalSec: 0.56,
+  /** Smoothed visual intensity ramp rate (1/s). */
+  intensityRampRate: 5.5,
+} as const;
+
 /**
  * Computes a viewport-height-based reference scale (capped cleanly for large displays)
  * so enemy size, road perspective, telegraph rings, and weapon rig preserve strict

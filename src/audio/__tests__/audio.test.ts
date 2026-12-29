@@ -188,6 +188,10 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       sfx.playBlock(false, 0, false);
       sfx.playBlock(false, 0, true);
       sfx.playGuardShatter();
+      sfx.playStreakMilestone(1);
+      sfx.playStreakMilestone(2);
+      sfx.playStreakBreak();
+      sfx.playAttack('basic', true, true, 'sword', 5);
       sfx.playCombatEvents(sampleEvents, 4);
       sfx.playHoverTick();
       sfx.playGridSnap();
@@ -609,6 +613,141 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
 
     flushVoices();
     expect(clashSfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+  });
+
+  it('plays streak milestones (3x & 5x), streak-empowered counter bite, and 3x+ streak-break dampener while respecting voice cap & buffer reuse', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+
+    const makeParam = () => ({
+      value: 1,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const streakSfx = new ProceduralSfxEngine();
+    streakSfx.setMuted(false);
+    streakSfx.setVolume(0.75);
+    streakSfx.bindContextForTest(mockCtx);
+
+    const flushVoices = () => {
+      for (const n of createdNodes) {
+        if (n.onended) n.onended();
+      }
+    };
+
+    // 1. Milestone Tier 1 (2 voices) & Tier 2 (3 voices)
+    streakSfx.playStreakMilestone(1);
+    expect(streakSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    streakSfx.playStreakMilestone(2);
+    expect(streakSfx.getActiveVoiceCount()).toBe(3);
+    flushVoices();
+
+    // 2. Empowered counterattack adds +1 metallic glint voice at streak >= 3 on Crit/Punish
+    streakSfx.playAttack('basic', true, false, 'sword', 0);
+    const baseVoices = streakSfx.getActiveVoiceCount();
+    flushVoices();
+
+    streakSfx.playAttack('basic', true, false, 'sword', 5);
+    expect(streakSfx.getActiveVoiceCount()).toBe(baseVoices + 1);
+    flushVoices();
+
+    // 3. Streak break dampener (2 voices)
+    streakSfx.playStreakBreak();
+    expect(streakSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    // 4. Event-driven progression through 1 -> 3 (milestone 1) -> 5 (milestone 2) -> raw hit (break)
+    const perfectEvent: CombatEvent = {
+      type: 'player_blocked',
+      perfect: true,
+      rawDamage: 20,
+      damageTaken: 0,
+      mitigatedDamage: 20,
+      counterDamage: 0,
+      punishWindowSec: 1.5,
+    };
+    for (let s = 1; s <= 5; s++) {
+      streakSfx.playCombatEvents([perfectEvent], s);
+      expect(streakSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+      flushVoices();
+    }
+    streakSfx.playCombatEvents(
+      [{ type: 'player_hit', rawDamage: 20, mitigatedDamage: 2, shieldAbsorbed: 0, hpDamage: 18 }],
+      0,
+    );
+    expect(streakSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    expect(createdBuffers).toHaveLength(2);
+
+    flushVoices();
+    expect(streakSfx.getActiveVoiceCount()).toBe(0);
     expect(createdNodes.every((n) => n.disconnected)).toBe(true);
   });
 });

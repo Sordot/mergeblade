@@ -113,6 +113,7 @@ export class ProceduralSfxEngine {
   private readonly duckListeners = new Set<FanfareDuckListener>();
   private jitterCursor = 0;
   private fallbackStreak = 0;
+  private lastTrackedStreak = 0;
   private pendingSignatureStrike = false;
   private pendingGuardOutcome = false;
   private lastGuardRaiseMs = 0;
@@ -494,6 +495,7 @@ export class ProceduralSfxEngine {
     crit: boolean,
     punish: boolean,
     weaponArchetype: WeaponVisualArchetype = 'sword',
+    defenseStreak: number = 0,
   ): void {
     this.withActiveContext((ctx, now, master) => {
       const jitter = kind === 'basic' ? this.nextJitter(0.05) : this.nextJitter(0.025);
@@ -529,6 +531,52 @@ export class ProceduralSfxEngine {
         this.playFilteredNoise(ctx, now, 0.09, 'highpass', 1600 * pitchBoost * filterJitter, 1.1, 0.14 * master, 'white', 1);
         this.playTone(ctx, now, 0.085, 420 * pitchBoost, 220 * pitchBoost, 'triangle', 0.11 * master, 1);
       }
+
+      // Empowered streak counter bite: subtle bright metallic harmonic glint on Crit/Punish at 3x+ streak
+      if (defenseStreak >= 3 && (crit || punish)) {
+        const glintPitch = defenseStreak >= 5 ? 1.12 : 1.0;
+        this.playTone(
+          ctx,
+          now + 0.01,
+          0.075,
+          1318.51 * glintPitch,
+          1760 * glintPitch,
+          'sine',
+          (defenseStreak >= 5 ? 0.095 : 0.075) * master,
+          1,
+        );
+      }
+    });
+  }
+
+  /**
+   * Harmonic threshold accent played once when entering `3x STREAK` (`tier = 1`)
+   * or `5x+ UNTOUCHABLE` (`tier = 2`), tucked cleanly behind the parry clash.
+   */
+  public playStreakMilestone(tier: 1 | 2): void {
+    this.withActiveContext((ctx, now, master) => {
+      if (tier === 1) {
+        // Crisp rising golden 2-note fifth shimmer (~160ms)
+        this.playTone(ctx, now + 0.035, 0.11, 783.99, 783.99, 'sine', 0.085 * master, 2);
+        this.playTone(ctx, now + 0.075, 0.12, 1174.66, 1174.66, 'triangle', 0.09 * master, 2);
+      } else {
+        // Radiant dark-fantasy 3-note octave-fifth chord swell (~240ms)
+        this.playTone(ctx, now + 0.03, 0.21, 587.33, 587.33, 'triangle', 0.095 * master, 3);
+        this.playTone(ctx, now + 0.06, 0.2, 880.0, 880.0, 'sine', 0.1 * master, 3);
+        this.playTone(ctx, now + 0.09, 0.19, 1174.66, 1179.0, 'sine', 0.105 * master, 3);
+      }
+    });
+  }
+
+  /**
+   * Restrained descending muted steel/obsidian dampener (~140ms) triggered strictly
+   * when dropping from a `>= 3` Defense Streak back to `0`.
+   */
+  public playStreakBreak(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.03);
+      this.playFilteredNoise(ctx, now, 0.12, 'lowpass', 620 * j, 1.1, 0.085 * master, 'pink', 2);
+      this.playTone(ctx, now, 0.14, 280 * j, 130 * j, 'triangle', 0.095 * master, 2);
     });
   }
 
@@ -1128,7 +1176,13 @@ export class ProceduralSfxEngine {
       switch (event.type) {
         case 'player_attack':
           if (event.hit) {
-            this.playAttack(event.kind, event.crit, Boolean(event.isPunish), event.weaponArchetype);
+            this.playAttack(
+              event.kind,
+              event.crit,
+              Boolean(event.isPunish),
+              event.weaponArchetype,
+              explicitDefenseStreak ?? this.lastTrackedStreak,
+            );
           }
           break;
         case 'player_defend_start':
@@ -1143,13 +1197,25 @@ export class ProceduralSfxEngine {
           break;
         case 'player_blocked': {
           this.pendingGuardOutcome = false;
+          const prevTracked = this.lastTrackedStreak;
           if (event.perfect) {
             this.fallbackStreak += 1;
+            const nextStreak = explicitDefenseStreak ?? this.fallbackStreak;
+            this.lastTrackedStreak = nextStreak;
+            this.playBlock(true, nextStreak, Boolean(event.heavyImpact));
+            if (prevTracked < 3 && nextStreak >= 3) {
+              this.playStreakMilestone(1);
+            } else if (prevTracked < 5 && nextStreak >= 5) {
+              this.playStreakMilestone(2);
+            }
           } else {
             this.fallbackStreak = 0;
+            this.lastTrackedStreak = 0;
+            this.playBlock(false, 0, Boolean(event.heavyImpact));
+            if (prevTracked >= 3) {
+              this.playStreakBreak();
+            }
           }
-          const streak = explicitDefenseStreak ?? this.fallbackStreak;
-          this.playBlock(event.perfect, streak, Boolean(event.heavyImpact));
           if (this.pendingSignatureStrike) {
             this.pendingSignatureStrike = false;
             this.playBossSignatureImpact();
@@ -1159,15 +1225,23 @@ export class ProceduralSfxEngine {
         case 'combo_defended':
           this.playComboDefended();
           break;
-        case 'counter_reflected':
+        case 'counter_reflected': {
+          const hadHighStreak = this.lastTrackedStreak >= 3;
           this.fallbackStreak = 0;
+          this.lastTrackedStreak = 0;
           this.playCounterReflected();
+          if (hadHighStreak) {
+            this.playStreakBreak();
+          }
           break;
+        }
         case 'counter_shattered':
           this.playArmorCracked();
           break;
         case 'player_hit': {
+          const hadHighStreak = this.lastTrackedStreak >= 3;
           this.fallbackStreak = 0;
+          this.lastTrackedStreak = 0;
           const isGuardShatter =
             this.pendingGuardOutcome && Date.now() - this.lastGuardRaiseMs <= 850;
           this.pendingGuardOutcome = false;
@@ -1175,6 +1249,9 @@ export class ProceduralSfxEngine {
             this.playGuardShatter();
           } else {
             this.playPlayerHit();
+          }
+          if (hadHighStreak) {
+            this.playStreakBreak();
           }
           if (this.pendingSignatureStrike) {
             this.pendingSignatureStrike = false;
@@ -1184,6 +1261,7 @@ export class ProceduralSfxEngine {
         }
         case 'player_defeated':
           this.fallbackStreak = 0;
+          this.lastTrackedStreak = 0;
           this.pendingSignatureStrike = false;
           this.pendingGuardOutcome = false;
           this.playDefeatStinger();

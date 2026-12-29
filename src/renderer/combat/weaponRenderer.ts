@@ -505,6 +505,8 @@ export interface DrawWeaponParams {
   enemyTargetY?: number;
   /** Optional read-only foreground guard & clash state machine snapshot. */
   guardState?: Readonly<ForegroundGuardState>;
+  /** Current read-only `combat.player.defenseStreak` for 3x/5x+ empowered slash & impact accents. */
+  defenseStreak?: number;
 }
 
 export interface ComputedWeaponPose {
@@ -1162,6 +1164,8 @@ function drawWeaponAttackTrail(
   const trailT = Math.min(1, (t - activeStart) / Math.max(0.05, 1 - activeStart));
   const reducedMotion = Boolean(params.reducedMotion);
   const punishActive = Boolean(params.isPunishWindowActive || params.weaponAnimPunish);
+  const streak = params.defenseStreak ?? 0;
+  const streakTier = streak >= 5 ? 2 : streak >= 3 ? 1 : 0;
   const slashAlpha = (1 - trailT) * (reducedMotion ? 0.72 : 0.92);
   if (slashAlpha <= 0.02) return;
 
@@ -1179,7 +1183,10 @@ function drawWeaponAttackTrail(
         ? '#60a5fa'
         : sheen.slashRibbonColor;
   const coreEdgeColor =
-    punishActive || sheen.obsidianFramedGoldCore ? '#ffe793' : sheen.slashEdgeColor;
+    punishActive || streakTier >= 1 || sheen.obsidianFramedGoldCore
+      ? '#ffe793'
+      : sheen.slashEdgeColor;
+  const drawPeakSpeedArc = streakTier >= 2 && (punishActive || Boolean(params.isCrit));
 
   const baseW =
     (weaponAnim.kind === 'ultimate'
@@ -1245,6 +1252,16 @@ function drawWeaponAttackTrail(
       ctx.moveTo(x0 - 6 * parity * refScale, y0 + 3 * refScale);
       ctx.quadraticCurveTo(targetX, targetY - 8 * refScale, x1, y1);
       ctx.stroke();
+
+      if (drawPeakSpeedArc) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = slashAlpha * 0.98;
+        ctx.lineWidth = 1.5 * refScale;
+        ctx.beginPath();
+        ctx.moveTo(x0 - 3 * parity * refScale, y0 - 2 * refScale);
+        ctx.quadraticCurveTo(targetX, targetY - 11 * refScale, x1, y1 - 2 * refScale);
+        ctx.stroke();
+      }
       break;
     }
 
@@ -1283,6 +1300,21 @@ function drawWeaponAttackTrail(
         endAngle,
       );
       ctx.stroke();
+
+      if (drawPeakSpeedArc) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = slashAlpha * 0.98;
+        ctx.lineWidth = 1.5 * refScale;
+        ctx.beginPath();
+        ctx.arc(
+          targetX,
+          targetY + 8 * refScale,
+          arcR - baseW * 0.22,
+          startAngle + 0.16,
+          endAngle,
+        );
+        ctx.stroke();
+      }
       break;
     }
 
@@ -1313,6 +1345,15 @@ function drawWeaponAttackTrail(
       ctx.beginPath();
       ctx.arc(pivotX, pivotY, arcR + baseW * 0.24, startAngle + 0.12, endAngle);
       ctx.stroke();
+
+      if (drawPeakSpeedArc) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = slashAlpha * 0.98;
+        ctx.lineWidth = 1.5 * refScale;
+        ctx.beginPath();
+        ctx.arc(pivotX, pivotY, arcR - baseW * 0.24, startAngle + 0.14, endAngle);
+        ctx.stroke();
+      }
 
       const biteAngle = endAngle - 0.06;
       const bx = pivotX + Math.cos(biteAngle) * arcR;
@@ -1360,6 +1401,16 @@ function drawWeaponAttackTrail(
       ctx.moveTo(targetX + 8 * refScale, topY + 12 * refScale);
       ctx.lineTo(targetX, impactY);
       ctx.stroke();
+
+      if (drawPeakSpeedArc) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = slashAlpha * 0.98;
+        ctx.lineWidth = 1.5 * refScale;
+        ctx.beginPath();
+        ctx.moveTo(targetX + 4 * refScale, topY + 8 * refScale);
+        ctx.lineTo(targetX, impactY);
+        ctx.stroke();
+      }
 
       const ringR = (22 + trailT * 62) * refScale;
       ctx.strokeStyle = '#08050e';
@@ -1430,6 +1481,21 @@ function drawWeaponAttackTrail(
         endAngle,
       );
       ctx.stroke();
+
+      if (drawPeakSpeedArc) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = slashAlpha * 0.98;
+        ctx.lineWidth = 1.5 * refScale;
+        ctx.beginPath();
+        ctx.arc(
+          targetX,
+          targetY + 10 * refScale,
+          arcR - baseW * 0.28,
+          startAngle + 0.14,
+          endAngle,
+        );
+        ctx.stroke();
+      }
       break;
     }
 
@@ -1481,6 +1547,16 @@ function drawWeaponAttackTrail(
         ctx.moveTo(tailX, tailY);
         ctx.lineTo(boltX, boltY);
         ctx.stroke();
+
+        if (drawPeakSpeedArc) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.globalAlpha = slashAlpha * 0.98;
+          ctx.lineWidth = 1.5 * refScale;
+          ctx.beginPath();
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(boltX, boltY);
+          ctx.stroke();
+        }
 
         ctx.save();
         ctx.translate(boltX, boltY);
@@ -1534,15 +1610,15 @@ function drawWeaponAttackTrail(
     }
   }
 
-  if (params.isCrit && params.didHit && trailT < 0.55) {
+  if ((params.isCrit || (streakTier >= 2 && punishActive)) && params.didHit && trailT < 0.55) {
     const critAlpha = (1 - trailT / 0.55) * (reducedMotion ? 0.75 : 0.96);
-    const flareR = (18 + trailT * 12) * refScale;
+    const flareR = (18 + (streakTier >= 2 ? 4 : 0) + trailT * 12) * refScale;
     ctx.fillStyle = '#08050e';
     ctx.globalAlpha = critAlpha * 0.86;
     drawFourPointStar(ctx, targetX, targetY, flareR + 2.5 * refScale, 4.4 * refScale);
     ctx.fill();
 
-    ctx.fillStyle = '#ffe793';
+    ctx.fillStyle = streakTier >= 2 ? '#fffbeb' : '#ffe793';
     ctx.globalAlpha = critAlpha;
     drawFourPointStar(ctx, targetX, targetY, flareR, 2.8 * refScale);
     ctx.fill();

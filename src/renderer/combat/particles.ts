@@ -287,6 +287,37 @@ export function spawnForegroundClashSparks(
   }
 }
 
+/**
+ * Emits a single ultra-sparse rising gold dust mote strictly inside the outer left/right
+ * 10% screen margins during `5x+ UNTOUCHABLE` streaks (reusing the fixed `HitParticlePool`).
+ */
+export function spawnStreakEdgeMote(
+  pool: HitParticlePool,
+  side: 'left' | 'right',
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
+
+  let slot: HitParticle;
+  if (pool.activeCount < capacity) {
+    slot = pool.items[pool.activeCount];
+    pool.activeCount += 1;
+  } else {
+    slot = pool.items[pool.overwriteCursor % capacity];
+    pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+  }
+
+  const marginOffset = 0.025 + Math.random() * 0.055;
+  slot.xNorm = side === 'left' ? marginOffset : 1 - marginOffset;
+  slot.yNorm = 0.68 + Math.random() * 0.22;
+  slot.vxNorm = (side === 'left' ? 1 : -1) * (0.004 + Math.random() * 0.006);
+  slot.vyNorm = -0.07 - Math.random() * 0.04;
+  slot.size = 1.5;
+  slot.color = Math.random() > 0.4 ? '#ffe793' : '#f5c84c';
+  slot.elapsed = 0;
+  slot.duration = 0.9 + Math.random() * 0.35;
+}
+
 export function updateHitParticles(pool: HitParticlePool, vfxDt: number): void {
   const items = pool.items;
   let i = 0;

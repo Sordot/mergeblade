@@ -109,6 +109,21 @@ export interface ForegroundGuardState {
   clashStreak: number;
 }
 
+export type StreakMomentumTier = 0 | 1 | 2;
+
+/**
+ * Mutable zero-allocation state for Defense Streak momentum framing (`3x STREAK` & `5x+ UNTOUCHABLE`)
+ * and smooth `280ms` cool-down extinguishment when a `>= 3` streak breaks.
+ */
+export interface StreakMomentumState {
+  prevStreak: number;
+  activeTier: StreakMomentumTier;
+  peakTier: StreakMomentumTier;
+  visualIntensity: number;
+  breakFadeRemainingSec: number;
+  edgeMoteAccumSec: number;
+}
+
 export interface ScreenFlashState {
   color: string;
   style: 'vignette' | 'edge';
