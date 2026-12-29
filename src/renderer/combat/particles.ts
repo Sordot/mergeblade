@@ -318,6 +318,55 @@ export function spawnStreakEdgeMote(
   slot.duration = 0.9 + Math.random() * 0.35;
 }
 
+/**
+ * Spawns dark-crimson Bleed slash droplets bursting outward or dripping from an
+ * afflicted enemy's flanks into the fixed `HitParticlePool` (zero heap allocation).
+ */
+export function spawnBleedDroplets(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  count: number,
+  dripOnly: boolean = false,
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0 || count <= 0) return;
+
+  for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+    }
+
+    if (dripOnly) {
+      const side = i % 2 === 0 ? -1 : 1;
+      slot.xNorm = xNorm + side * (0.04 + Math.random() * 0.035);
+      slot.yNorm = yNorm + (Math.random() - 0.5) * 0.05;
+      slot.vxNorm = side * 0.015;
+      slot.vyNorm = 0.06 + Math.random() * 0.06;
+      slot.size = 2.1 + Math.random() * 0.9;
+      slot.color = i % 2 === 0 ? '#e11d48' : '#fb7185';
+      slot.elapsed = 0;
+      slot.duration = 0.36 + Math.random() * 0.14;
+    } else {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const speed = 0.16 + Math.random() * 0.22;
+      slot.xNorm = xNorm;
+      slot.yNorm = yNorm;
+      slot.vxNorm = Math.cos(angle) * speed;
+      slot.vyNorm = Math.sin(angle) * speed - 0.05;
+      slot.size = 2.3 + Math.random() * 1.4;
+      slot.color = i % 3 === 0 ? '#fda4af' : i % 2 === 0 ? '#e11d48' : '#9f1239';
+      slot.elapsed = 0;
+      slot.duration = 0.3 + Math.random() * 0.16;
+    }
+  }
+}
+
 export function updateHitParticles(pool: HitParticlePool, vfxDt: number): void {
   const items = pool.items;
   let i = 0;

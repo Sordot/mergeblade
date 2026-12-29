@@ -22,6 +22,10 @@ export const HERO_CLASSES: readonly HeroClassDefinition[] = [
       startingScrapBonus: 0,
       salvageScrapMultiplier: 1.0,
     },
+    ultimate: {
+      name: 'Bastion Knockdown',
+      description: 'Smash enemy poise, interrupt attacks, and stun.',
+    },
   },
   {
     id: 'skirmisher',
@@ -41,6 +45,10 @@ export const HERO_CLASSES: readonly HeroClassDefinition[] = [
       perfectDodgeSpecialChargeBonusRatio: 0.2,
       startingScrapBonus: 0,
       salvageScrapMultiplier: 1.0,
+    },
+    ultimate: {
+      name: 'Shadow Flurry',
+      description: '5 rapid strikes; every hit applies a stack of Bleed.',
     },
   },
   {
@@ -63,6 +71,10 @@ export const HERO_CLASSES: readonly HeroClassDefinition[] = [
       perfectDodgeSpecialChargeBonusRatio: 0,
       startingScrapBonus: 25,
       salvageScrapMultiplier: 1.15,
+    },
+    ultimate: {
+      name: 'Lightning Strike',
+      description: 'Bolt that boosts damage taken (+25%) and slows enemy attack cadence.',
     },
   },
 ] as const;

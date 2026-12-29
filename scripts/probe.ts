@@ -761,6 +761,7 @@ export interface ClassWave1ProbeResult {
   perfectDefends: number;
   punishHits: number;
   specialsUsed: number;
+  ultimatesUsed: number;
   startingScrap: number;
   endHp: number;
   maxHp: number;
@@ -824,6 +825,7 @@ export function runClassWave1Probe(
   let perfectDefends = 0;
   let punishHits = 0;
   let specialsUsed = 0;
+  let ultimatesUsed = 0;
 
   for (let frame = 0; frame < 60 * 45; frame++) {
     if (state.status === 'wave_clear' || state.status === 'defeated') break;
@@ -858,7 +860,13 @@ export function runClassWave1Probe(
           if (state.player.defendHeld) {
             state = releasePlayerDefend(state).state;
           }
-          if (enemy && enemy.distance <= 0 && state.player.specialCharge >= 100) {
+          if (enemy && enemy.distance <= 0 && state.player.ultimateCharge >= 100) {
+            const ult = triggerPlayerUltimate(state, rng);
+            state = ult.state;
+            if (ult.events.some((e) => e.type === 'ultimate_cast')) {
+              ultimatesUsed += 1;
+            }
+          } else if (enemy && enemy.distance <= 0 && state.player.specialCharge >= 100) {
             const sp = triggerPlayerSpecial(state, rng);
             state = sp.state;
             if (sp.events.some((e) => e.type === 'player_attack' && e.kind === 'special' && e.hit)) {
@@ -897,6 +905,7 @@ export function runClassWave1Probe(
     perfectDefends,
     punishHits,
     specialsUsed,
+    ultimatesUsed,
     startingScrap: classDef.passive.startingScrapBonus,
     endHp: state.player.hp,
     maxHp: state.player.maxHp,

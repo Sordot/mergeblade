@@ -9,6 +9,17 @@ import type {
   WeaponVisualArchetype,
 } from '../engine';
 import {
+  createAbilityVfxState,
+  drawAbilityVfxOverlay,
+  drawEnemyUltimateDebuffVisuals,
+  resetAbilityVfxState,
+  triggerFlurrySlashVfx,
+  triggerUltimateCastVfx,
+  triggerWeaponSpecialVfx,
+  updateAbilityVfxState,
+  type AbilityVfxState,
+} from './combat/abilityVfxRenderer';
+import {
   CAMERA_TUNING,
   DEFAULT_BIOME_PALETTE,
   getFeelConfig,
@@ -45,6 +56,7 @@ import {
   drawBiomeWeather,
   drawHitParticles,
   resetHitParticlePool,
+  spawnBleedDroplets,
   spawnBurstParticles,
   spawnForegroundClashSparks,
   spawnStreakEdgeMote,
@@ -116,6 +128,7 @@ export class CombatCanvasRenderer {
   private lastEnemyTelegraphAnimVariant: EnemyAttackAnimVariant = 'primary';
   private lastEnemyStrikeAnimVariant: EnemyAttackAnimVariant = 'primary';
   private activeEnemyArchetype: EnemyArchetype | null = null;
+  private activeEnemyBleeding = false;
   private enemyStaggerAnimRemainingSec = 0;
   private readonly bossSignatureVfx: BossSignatureVfxState = {
     active: false,
@@ -123,6 +136,7 @@ export class CombatCanvasRenderer {
     elapsed: 0,
     duration: TIMING_TUNING.bossSignatureVfxDurationSec,
   };
+  private readonly abilityVfx: AbilityVfxState = createAbilityVfxState();
   private bobClock = 0;
   private sheenClockSec = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
@@ -198,6 +212,8 @@ export class CombatCanvasRenderer {
     this.enemyStaggerAnimRemainingSec = 0;
     this.bossSignatureVfx.active = false;
     this.bossSignatureVfx.elapsed = 0;
+    this.activeEnemyBleeding = false;
+    resetAbilityVfxState(this.abilityVfx);
     this.lastStrikeApex.valid = false;
     this.apexParryFlare.active = false;
     this.apexParryFlare.elapsed = 0;
@@ -261,24 +277,33 @@ export class CombatCanvasRenderer {
             const shakeScale = profile.cameraShakeScale;
 
             if (event.kind === 'ultimate') {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.ultimate, critHitstopSec));
-              this.triggerShake(
-                SHAKE_TUNING.ultimateBasePx * shakeScale,
-                SHAKE_TUNING.majorDurationSec,
+              // Class-specific ultimate_cast / flurry_hit events drive floating numbers & bursts
+              const hasRichUlt = events.some(
+                (e) => e.type === 'ultimate_cast' || e.type === 'flurry_hit',
               );
-              spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 14);
-              spawnDamageNumber(
-                this.floatingTextState,
-                `⚡ ${event.damage}!`,
-                '#ffe793',
-                'major',
-              );
+              if (!hasRichUlt) {
+                this.triggerHitstop(Math.max(HITSTOP_TUNING.ultimate, critHitstopSec));
+                this.triggerShake(
+                  SHAKE_TUNING.ultimateBasePx * shakeScale,
+                  SHAKE_TUNING.majorDurationSec,
+                );
+                spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 14);
+                spawnDamageNumber(
+                  this.floatingTextState,
+                  `⚡ ${event.damage}!`,
+                  '#ffe793',
+                  'major',
+                );
+              }
             } else if (event.kind === 'special') {
               this.triggerHitstop(Math.max(HITSTOP_TUNING.special, critHitstopSec));
               this.triggerShake(
                 SHAKE_TUNING.specialBasePx * shakeScale,
                 SHAKE_TUNING.normalDurationSec,
               );
+              if (!events.some((e) => e.type === 'special_cast')) {
+                triggerWeaponSpecialVfx(this.abilityVfx, event.weaponArchetype, event.crit);
+              }
               spawnBurstParticles(
                 this.particles,
                 0.5,
@@ -287,13 +312,15 @@ export class CombatCanvasRenderer {
                   ? '#fde047'
                   : event.weaponArchetype === 'arcane_staff'
                     ? '#c084fc'
-                    : '#60a5fa',
-                11,
+                    : event.weaponArchetype === 'dagger'
+                      ? '#34d399'
+                      : '#f5c84c',
+                12,
               );
               spawnDamageNumber(
                 this.floatingTextState,
                 `⚡ ${event.damage}!`,
-                event.isPunish ? '#f5c84c' : '#e9d5ff',
+                event.isPunish ? '#f5c84c' : '#ffe793',
                 'major',
               );
             } else if (event.isPunish) {
@@ -374,6 +401,87 @@ export class CombatCanvasRenderer {
               spawnBurstParticles(this.particles, 0.5, 0.47, '#ffe793', streakSparkCount);
             }
           }
+          break;
+        }
+
+        case 'special_cast': {
+          triggerWeaponSpecialVfx(this.abilityVfx, event.weaponArchetype, event.isCrit);
+          break;
+        }
+
+        case 'ultimate_cast': {
+          triggerUltimateCastVfx(this.abilityVfx, event.heroClassId);
+          if (event.heroClassId === 'vanguard') {
+            this.triggerHitstop(HITSTOP_TUNING.ultimate, true);
+            this.triggerShake(SHAKE_TUNING.ultimateBasePx * 1.2, 0.11);
+            spawnBurstParticles(this.particles, 0.5, 0.58, '#ffe793', 10);
+            spawnBurstParticles(this.particles, 0.5, 0.6, '#94a3b8', 7);
+            spawnDamageNumber(
+              this.floatingTextState,
+              `★ ${event.damage}!`,
+              '#ffe793',
+              'major',
+            );
+            setVerdictBanner(
+              this.floatingTextState,
+              'BASTION KNOCKDOWN!',
+              '#ffe793',
+              '#f5c84c',
+              'rgba(68, 43, 9, 0.88)',
+              2,
+              0.76,
+            );
+          } else if (event.heroClassId === 'skirmisher') {
+            setVerdictBanner(
+              this.floatingTextState,
+              'SHADOW FLURRY!',
+              '#f5d0fe',
+              '#c084fc',
+              'rgba(46, 16, 101, 0.88)',
+              2,
+              0.74,
+            );
+          } else if (event.heroClassId === 'runesmith') {
+            this.triggerHitstop(HITSTOP_TUNING.ultimate, true);
+            this.triggerShake(SHAKE_TUNING.ultimateBasePx, SHAKE_TUNING.majorDurationSec);
+            spawnBurstParticles(this.particles, 0.5, 0.46, '#38bdf8', 9);
+            spawnBurstParticles(this.particles, 0.5, 0.48, '#ffe793', 7);
+            spawnDamageNumber(
+              this.floatingTextState,
+              `⚡ ${event.damage}!`,
+              '#67e8f9',
+              'major',
+            );
+            setVerdictBanner(
+              this.floatingTextState,
+              'LIGHTNING SUNDER!',
+              '#ffe793',
+              '#38bdf8',
+              'rgba(12, 54, 82, 0.9)',
+              2,
+              0.76,
+            );
+          }
+          break;
+        }
+
+        case 'flurry_hit': {
+          triggerFlurrySlashVfx(this.abilityVfx, event.hitIndex, event.crit);
+          this.enemyFlashRemainingSec = 0.065;
+          this.enemyHitAnimRemainingSec = 0.065;
+          this.enemyRecoilRemainingSec = 0.065;
+          this.enemyRecoilStrength = event.hitIndex >= 4 ? 1.2 : 0.72;
+          if (event.hitIndex >= 4) {
+            this.triggerHitstop(HITSTOP_TUNING.crit);
+            this.triggerShake(SHAKE_TUNING.critPunishBasePx, SHAKE_TUNING.normalDurationSec);
+          }
+          spawnBleedDroplets(this.particles, 0.5, 0.48, 6, false);
+          spawnDamageNumber(
+            this.floatingTextState,
+            `🩸 -${event.damage}`,
+            event.crit ? '#ffe793' : '#fda4af',
+            event.hitIndex >= 4 || event.crit ? 'crit' : 'standard',
+          );
           break;
         }
 
@@ -998,6 +1106,17 @@ export class CombatCanvasRenderer {
       }
     }
 
+    if (
+      updateAbilityVfxState(
+        this.abilityVfx,
+        vfxDt,
+        this.activeEnemyBleeding,
+        this.reducedMotionActive,
+      )
+    ) {
+      spawnBleedDroplets(this.particles, 0.5, 0.49, 2, true);
+    }
+
     if (advanceStreakMomentum(this.streakMomentum, vfxDt, this.reducedMotionActive)) {
       this.streakEdgeMoteParity = !this.streakEdgeMoteParity;
       spawnStreakEdgeMote(this.particles, this.streakEdgeMoteParity ? 'left' : 'right');
@@ -1090,6 +1209,9 @@ export class CombatCanvasRenderer {
     // 3b. Active enemy scaled along perspective road
     this.renderedEnemyBounds.valid = false;
     this.activeEnemyArchetype = combat.enemy ? combat.enemy.archetype : null;
+    this.activeEnemyBleeding = Boolean(
+      combat.enemy && combat.enemy.hp > 0 && combat.enemy.statuses.bleedStacks > 0,
+    );
     this.lastEquippedRarity = combat.loadout.weaponRarity;
     this.lastDefenseStreak = combat.player.defenseStreak;
     syncStreakMomentum(this.streakMomentum, combat.player.defenseStreak);
@@ -1134,6 +1256,7 @@ export class CombatCanvasRenderer {
         enemyStrikeAnimRemainingSec: this.enemyStrikeAnimRemainingSec,
         enemyStrikeAnimVariant: this.lastEnemyStrikeAnimVariant,
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
+        knockdownSquashRemainingSec: this.abilityVfx.knockdownSquashRemainingSec,
         blockWindowBonusSec: effectiveBlockBonusSec,
         ghostHp: this.enemyGhostHp,
         isPunishActive: isLivePunishActive,
@@ -1146,10 +1269,32 @@ export class CombatCanvasRenderer {
       this.lastStrikeApex.valid = false;
     }
 
-    // 3c. Stateless zero-blur Boss signature smash/spell impact overlay (280ms)
+    // 3c. Persistent enemy Stun halo & Runesmith Sunder crackle + Boss signature impact VFX
+    if (combat.enemy && (combat.enemy.stunRemainingSec > 0 || combat.enemy.sunderRemainingSec > 0)) {
+      drawEnemyUltimateDebuffVisuals(
+        ctx,
+        cssW,
+        cssH,
+        combat.enemy,
+        this.renderedEnemyBounds,
+        this.sheenClockSec,
+        reducedMotion,
+      );
+    }
     if (this.bossSignatureVfx.active) {
       drawBossSignatureImpactVfx(ctx, cssW, cssH, this.bossSignatureVfx, reducedMotion);
     }
+
+    // 3d. Bespoke Class Ultimate & Weapon Special overlays (drawn strictly BEFORE drawTelegraphOverlay)
+    drawAbilityVfxOverlay(
+      ctx,
+      cssW,
+      cssH,
+      this.abilityVfx,
+      combat.enemy,
+      this.renderedEnemyBounds,
+      reducedMotion,
+    );
 
     // 4. First-person foreground weapon rig, bespoke slash/arcane trails & rarity sheen
     // Drawn strictly BEFORE drawTelegraphOverlay so swings never occlude incoming Defend reticles

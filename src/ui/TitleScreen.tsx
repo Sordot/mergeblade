@@ -32,6 +32,12 @@ const CLASS_PLAIN_PERKS: Readonly<Record<HeroClassId, string>> = {
   runesmith: '+25 Scrap & +15% Salvage',
 };
 
+const CLASS_PLAIN_ULTIMATES: Readonly<Record<HeroClassId, string>> = {
+  vanguard: 'ULT: Knockdown & Stun',
+  skirmisher: 'ULT: 5-Hit Bleed Flurry',
+  runesmith: 'ULT: +25% DMG & Slow Bolt',
+};
+
 export function TitleScreen() {
   const meta = useGameStore((state) => state.meta);
   const savedRun = useGameStore((state) => state.savedRun);
@@ -261,7 +267,15 @@ export function TitleScreen() {
                       )}
                     </div>
 
-                    <p className="hero-class-perk">{CLASS_PLAIN_PERKS[heroClass.id]}</p>
+                    <div className="hero-class-copy">
+                      <p className="hero-class-perk">{CLASS_PLAIN_PERKS[heroClass.id]}</p>
+                      <p
+                        className="hero-class-ult"
+                        title={`${heroClass.ultimate.name} — ${heroClass.ultimate.description}`}
+                      >
+                        {CLASS_PLAIN_ULTIMATES[heroClass.id]}
+                      </p>
+                    </div>
                   </div>
                 );
               })}

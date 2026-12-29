@@ -192,6 +192,13 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       sfx.playStreakMilestone(2);
       sfx.playStreakBreak();
       sfx.playAttack('basic', true, true, 'sword', 5);
+      sfx.playUltimateVanguard();
+      sfx.playUltimateSkirmisherCast();
+      for (let i = 0; i < 5; i++) sfx.playFlurrySlash(i);
+      sfx.playUltimateRunesmith();
+      for (const w of ['dagger', 'sword', 'axe', 'warhammer', 'greatsword', 'arcane_staff'] as const) {
+        sfx.playWeaponSpecial(w);
+      }
       sfx.playCombatEvents(sampleEvents, 4);
       sfx.playHoverTick();
       sfx.playGridSnap();
@@ -749,5 +756,148 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     flushVoices();
     expect(streakSfx.getActiveVoiceCount()).toBe(0);
     expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+  });
+
+  it('plays all 3 Class Ultimates (with -8 dB fanfare ducking), 5 pitch-climbing Flurry slashes, and 6 Weapon Specials within the 12-voice cap & 2-buffer pool', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const duckDurations: number[] = [];
+
+    const makeParam = () => ({
+      value: 1,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const abilitySfx = new ProceduralSfxEngine();
+    abilitySfx.setMuted(false);
+    abilitySfx.setVolume(0.8);
+    abilitySfx.bindContextForTest(mockCtx);
+    const unsubDuck = abilitySfx.onFanfareDuck((sec) => duckDurations.push(sec));
+
+    // Fire all 3 Class Ultimates via playCombatEvents + all 5 Flurry slashes + all 6 Weapon Specials
+    abilitySfx.playCombatEvents([
+      {
+        type: 'ultimate_cast',
+        heroClassId: 'vanguard',
+        abilityName: 'Bastion Knockdown',
+        weaponArchetype: 'sword',
+        damage: 90,
+        crit: false,
+        isPunish: false,
+        shieldGain: 7,
+      },
+      {
+        type: 'ultimate_cast',
+        heroClassId: 'skirmisher',
+        abilityName: 'Shadow Flurry',
+        weaponArchetype: 'dagger',
+        damage: 32,
+        crit: true,
+        isPunish: false,
+        shieldGain: 5,
+      },
+      {
+        type: 'ultimate_cast',
+        heroClassId: 'runesmith',
+        abilityName: 'Lightning Strike',
+        weaponArchetype: 'warhammer',
+        damage: 112,
+        crit: false,
+        isPunish: false,
+        shieldGain: 5,
+      },
+    ]);
+    expect(duckDurations).toHaveLength(3);
+    expect(abilitySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    for (let hitIdx = 0; hitIdx < 5; hitIdx++) {
+      abilitySfx.playFlurrySlash(hitIdx);
+      expect(abilitySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    }
+
+    for (const w of [
+      'rogue_dagger',
+      'iron_sword',
+      'woodcutter_axe',
+      'iron_warhammer',
+      'obsidian_greatsword',
+      'arcane_staff',
+    ]) {
+      abilitySfx.playWeaponSpecial(w);
+      expect(abilitySfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    }
+
+    expect(createdBuffers).toHaveLength(2);
+    for (const n of createdNodes) {
+      if (n.onended) n.onended();
+    }
+    expect(abilitySfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+    unsubDuck();
   });
 });

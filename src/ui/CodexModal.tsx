@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ENEMY_SPRITE_MANIFEST, spriteAtlas } from '../assets/sprites';
 import { BIOMES_BY_ID } from '../data/biomes';
-import { HERO_CLASSES_BY_ID } from '../data/classes';
+import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../data/classes';
 import { ALL_ENEMIES } from '../data/enemies';
 import { STARTER_ARMOR, STARTER_ITEMS, STARTER_RELICS, STARTER_WEAPONS } from '../data/items';
 import {
@@ -226,6 +226,19 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
               {renderGearGroup('Weapons (1×2 & 1×3)', STARTER_WEAPONS)}
               {renderGearGroup('Armor (1×2)', STARTER_ARMOR)}
               {renderGearGroup('Polyomino Synergy Relics', STARTER_RELICS)}
+
+              <div className="codex-group">
+                <h3 className="codex-group-title">Hero Class Ultimates</h3>
+                <div className="codex-sets-list">
+                  {HERO_CLASSES.map((hc) => (
+                    <div key={hc.id} className="codex-set-row">
+                      <span className="codex-set-name">⚡ {hc.name}</span>
+                      <span className="codex-set-members">{hc.ultimate.name}</span>
+                      <span className="codex-set-effect">{hc.ultimate.description}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
               <div className="codex-group">
                 <h3 className="codex-group-title">2-Piece Archetype Set Bonuses</h3>

@@ -63,6 +63,7 @@ export interface EnemyStatusState {
   chillRemainingSec: number;
   bleedStacks: number;
   bleedRemainingSec: number;
+  bleedTickAccumSec: number;
   shockStacks: number;
   shockRemainingSec: number;
 }
@@ -266,6 +267,11 @@ export interface HeroClassPassive {
   salvageScrapMultiplier: number;
 }
 
+export interface HeroClassUltimateInfo {
+  name: string;
+  description: string;
+}
+
 export interface HeroClassDefinition {
   id: HeroClassId;
   name: string;
@@ -278,6 +284,7 @@ export interface HeroClassDefinition {
   unlockRequiresBiomeId?: BiomeId;
   unlockKeyCost?: number;
   passive: HeroClassPassive;
+  ultimate: HeroClassUltimateInfo;
 }
 
 export interface SynergyLink {
@@ -314,6 +321,7 @@ export interface PlayerCombatStats {
   chargeGainMultiplier: number;
   weaponArchetype: WeaponVisualArchetype;
   primaryWeaponArchetype: WeaponVisualArchetype;
+  primaryWeaponId?: string;
   weaponRarity: Rarity | null;
   activeSynergies: readonly SynergyLink[];
   activeSetBonuses: readonly SetBonusInfo[];
@@ -533,6 +541,14 @@ export interface ActiveEnemy {
   lastMoveId: string | null;
   /** Consecutive times `lastMoveId` was chosen. */
   consecutiveSameMoveCount: number;
+  /** Remaining Vanguard Bastion Knockdown stun duration (`> 0` prevents new attacks/timers). */
+  stunRemainingSec: number;
+  /** Remaining Runesmith Gilded Lightning sunder/slow debuff duration (`> 0` boosts incoming DMG & slows inter-attack cadence). */
+  sunderRemainingSec: number;
+  /** Multiplier on incoming damage while `sunderRemainingSec > 0` (`1.25` when active, `1.0` otherwise). */
+  sunderDamageTakenMult: number;
+  /** Multiplier on inter-attack idle/recovery time while `sunderRemainingSec > 0` (`1.35` when active, `1.0` otherwise). */
+  sunderAttackIntervalMult: number;
   /** Active elemental debuffs (burn, chill, bleed, shock). */
   statuses: EnemyStatusState;
 }
@@ -559,6 +575,14 @@ export interface PlayerCombatRuntime {
   specialCharge: number;
   ultimateCharge: number;
   defenseStreak: number;
+  /** Remaining queued Skirmisher Shadow Flurry strikes (`0` when inactive). */
+  flurryHitsRemaining: number;
+  /** 0-based index (`0..4`) of the next queued Shadow Flurry strike. */
+  flurryNextHitIndex: number;
+  /** Countdown (s) until the next queued Shadow Flurry strike resolves. */
+  flurryTimerRemainingSec: number;
+  /** Target enemy `instanceId` locked when Shadow Flurry began (cancels cleanly on KO). */
+  flurryTargetEnemyId: string | null;
 }
 
 export type PlayerCombatState = PlayerCombatRuntime;
@@ -588,6 +612,15 @@ export interface CombatState {
   companions: CompanionSystemState;
 }
 
+export type SpecialBonusEffect =
+  | 'twin_rend'
+  | 'crescent_wave'
+  | 'cleave_rend'
+  | 'earth_shock'
+  | 'obsidian_cleave'
+  | 'tri_rune_barrage'
+  | 'iron_impact';
+
 export type CombatEvent =
   | {
       type: 'player_attack';
@@ -597,6 +630,44 @@ export type CombatEvent =
       crit: boolean;
       isPunish?: boolean;
       shieldGain?: number;
+      weaponArchetype: WeaponVisualArchetype;
+    }
+  | {
+      type: 'special_cast';
+      weaponId: string;
+      weaponArchetype: WeaponVisualArchetype;
+      heroClassId: HeroClassId;
+      damage: number;
+      isCrit: boolean;
+      isPunish: boolean;
+      bonusEffect: SpecialBonusEffect;
+    }
+  | {
+      type: 'ultimate_cast';
+      heroClassId: HeroClassId;
+      abilityName: string;
+      weaponArchetype: WeaponVisualArchetype;
+      damage: number;
+      crit: boolean;
+      isPunish: boolean;
+      shieldGain: number;
+      poiseBroken?: boolean;
+      stunDurationSec?: number;
+      flurryTotalHits?: number;
+      debuffDurationSec?: number;
+      damageTakenMult?: number;
+      attackIntervalMult?: number;
+    }
+  | {
+      type: 'flurry_hit';
+      source: 'ultimate_flurry';
+      hitIndex: number;
+      totalHits: number;
+      damage: number;
+      crit: boolean;
+      isPunish: boolean;
+      bleedStacksApplied: number;
+      totalBleedStacks: number;
       weaponArchetype: WeaponVisualArchetype;
     }
   | {

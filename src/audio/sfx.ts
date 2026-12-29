@@ -580,6 +580,151 @@ export class ProceduralSfxEngine {
     });
   }
 
+  /**
+   * Vanguard Ultimate (*Bastion Knockdown*): deep sub-bass anvil-earth impact +
+   * obsidian poise-shatter crack + ringing stun bell overtone, with -8 dB BGM ducking.
+   */
+  public playUltimateVanguard(): void {
+    this.emitFanfareDuck(0.66);
+    this.withActiveContext((ctx, now, master) => {
+      // Sub-bass anvil-earth impact
+      this.playTone(ctx, now, 0.32, 96, 38, 'sine', 0.24 * master, 3);
+      this.playTone(ctx, now, 0.24, 164, 58, 'sawtooth', 0.2 * master, 3);
+      // Obsidian poise-shatter crack
+      this.playFilteredNoise(ctx, now, 0.16, 'bandpass', 780, 1.3, 0.22 * master, 'pink', 3);
+      // Ringing stun bell overtone
+      this.playTone(ctx, now + 0.045, 0.34, 880, 876, 'sine', 0.12 * master, 3);
+      this.playTone(ctx, now + 0.075, 0.3, 1318.51, 1314, 'triangle', 0.095 * master, 2);
+    });
+  }
+
+  /**
+   * Skirmisher Ultimate (*Shadow Flurry*) cast opener: tight shadowy veil whoosh
+   * with -8 dB BGM ducking before the 5 rapid blade slashes slice through.
+   */
+  public playUltimateSkirmisherCast(): void {
+    this.emitFanfareDuck(0.64);
+    this.withActiveContext((ctx, now, master) => {
+      this.playFilteredNoise(ctx, now, 0.18, 'bandpass', 920, 1.5, 0.18 * master, 'pink', 3);
+      this.playTone(ctx, now, 0.16, 220, 130.81, 'triangle', 0.15 * master, 3);
+    });
+  }
+
+  /**
+   * Per-hit Skirmisher Shadow Flurry slash & bleed-nick transient (`hitIndex = 0..4`),
+   * climbing smoothly in pitch up to the 5th horizontal finisher.
+   */
+  public playFlurrySlash(hitIndex: number = 0): void {
+    this.withActiveContext((ctx, now, master) => {
+      const clampedIdx = Math.max(0, Math.min(4, Math.floor(hitIndex)));
+      const isFinisher = clampedIdx >= 4;
+      const pitch = 1 + clampedIdx * 0.095;
+      const prio: 1 | 2 | 3 = isFinisher ? 3 : 2;
+
+      this.playFilteredNoise(
+        ctx,
+        now,
+        isFinisher ? 0.09 : 0.055,
+        'highpass',
+        2550 * pitch,
+        1.6,
+        (isFinisher ? 0.18 : 0.13) * master,
+        'white',
+        prio,
+      );
+      this.playTone(
+        ctx,
+        now,
+        isFinisher ? 0.11 : 0.062,
+        740 * pitch,
+        (isFinisher ? 360 : 460) * pitch,
+        isFinisher ? 'sawtooth' : 'triangle',
+        (isFinisher ? 0.16 : 0.115) * master,
+        prio,
+      );
+    });
+  }
+
+  /**
+   * Runesmith Ultimate (*Gilded Lightning Strike*): crisp high-voltage rune-lock chime ->
+   * sharp bandpass thunderclap crackle + resonant electric hum tail, with -8 dB BGM ducking.
+   */
+  public playUltimateRunesmith(): void {
+    this.emitFanfareDuck(0.68);
+    this.withActiveContext((ctx, now, master) => {
+      // High-voltage rune-lock chime
+      this.playTone(ctx, now, 0.09, 1174.66, 1760, 'sine', 0.14 * master, 3);
+      // Thunderclap crackle + low thunder boom
+      this.playFilteredNoise(ctx, now + 0.035, 0.22, 'bandpass', 1420, 1.4, 0.23 * master, 'white', 3);
+      this.playFilteredNoise(ctx, now + 0.04, 0.26, 'lowpass', 380, 1.0, 0.2 * master, 'pink', 3);
+      // Resonant electric hum tail
+      this.playTone(ctx, now + 0.04, 0.3, 146.83, 73.42, 'sawtooth', 0.18 * master, 3);
+    });
+  }
+
+  /**
+   * Archetype-tuned empowered Weapon Special strike across all 6 weapon families.
+   */
+  public playWeaponSpecial(weaponIdOrArchetype: string = 'sword'): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.03);
+      const arch: WeaponVisualArchetype =
+        weaponIdOrArchetype === 'rogue_dagger' || weaponIdOrArchetype === 'dagger'
+          ? 'dagger'
+          : weaponIdOrArchetype === 'woodcutter_axe' ||
+              weaponIdOrArchetype === 'war_cleaver' ||
+              weaponIdOrArchetype === 'axe'
+            ? 'axe'
+            : weaponIdOrArchetype === 'iron_warhammer' || weaponIdOrArchetype === 'warhammer'
+              ? 'warhammer'
+              : weaponIdOrArchetype === 'obsidian_greatsword' ||
+                  weaponIdOrArchetype === 'greatsword'
+                ? 'greatsword'
+                : weaponIdOrArchetype === 'arcane_staff'
+                  ? 'arcane_staff'
+                  : 'sword';
+
+      switch (arch) {
+        case 'dagger':
+          // Rapid twin high-metallic cross-rend
+          this.playFilteredNoise(ctx, now, 0.075, 'highpass', 2600 * j, 1.5, 0.16 * master, 'white', 2);
+          this.playTone(ctx, now, 0.08, 820 * j, 520 * j, 'triangle', 0.13 * master, 2);
+          this.playTone(ctx, now + 0.045, 0.09, 980 * j, 620 * j, 'triangle', 0.14 * master, 2);
+          break;
+        case 'axe':
+          // Heavy biting rend crunch
+          this.playFilteredNoise(ctx, now, 0.15, 'bandpass', 980 * j, 1.3, 0.21 * master, 'pink', 2);
+          this.playTone(ctx, now, 0.17, 290 * j, 118, 'sawtooth', 0.19 * master, 2);
+          break;
+        case 'warhammer':
+          // Seismic anvil ground slam
+          this.playFilteredNoise(ctx, now, 0.18, 'lowpass', 540 * j, 1.0, 0.23 * master, 'pink', 2);
+          this.playTone(ctx, now, 0.21, 150 * j, 48, 'sine', 0.22 * master, 2);
+          this.playTone(ctx, now + 0.02, 0.16, 520 * j, 310, 'triangle', 0.12 * master, 2);
+          break;
+        case 'greatsword':
+          // Massive molten broad-cleave roar
+          this.playFilteredNoise(ctx, now, 0.19, 'bandpass', 820 * j, 1.1, 0.23 * master, 'pink', 2);
+          this.playTone(ctx, now, 0.22, 220 * j, 72, 'sawtooth', 0.21 * master, 2);
+          this.playTone(ctx, now + 0.025, 0.18, 660 * j, 440, 'triangle', 0.13 * master, 2);
+          break;
+        case 'arcane_staff':
+          // Tri-harmonic converging rune snap
+          this.playTone(ctx, now, 0.18, 523.25 * j, 783.99 * j, 'triangle', 0.14 * master, 2);
+          this.playTone(ctx, now + 0.03, 0.19, 783.99 * j, 1174.66 * j, 'sine', 0.14 * master, 2);
+          this.playFilteredNoise(ctx, now + 0.04, 0.12, 'highpass', 2200 * j, 1.6, 0.13 * master, 'white', 2);
+          break;
+        case 'sword':
+        default:
+          // Empowered steel-gold crescent wave
+          this.playFilteredNoise(ctx, now, 0.14, 'bandpass', 1550 * j, 1.6, 0.19 * master, 'white', 2);
+          this.playTone(ctx, now, 0.16, 440 * j, 220, 'sawtooth', 0.16 * master, 2);
+          this.playTone(ctx, now + 0.02, 0.15, 880 * j, 1046.5 * j, 'sine', 0.11 * master, 2);
+          break;
+      }
+    });
+  }
+
   public playHeavyStagger(): void {
     this.withActiveContext((ctx, now, master) => {
       const j = this.nextJitter(0.04);
@@ -1172,10 +1317,15 @@ export class ProceduralSfxEngine {
   }
 
   public playCombatEvents(events: readonly CombatEvent[], explicitDefenseStreak?: number): void {
+    const hasRichSpecial = events.some((e) => e.type === 'special_cast');
+    const hasRichUltimate = events.some((e) => e.type === 'ultimate_cast');
+
     for (const event of events) {
       switch (event.type) {
         case 'player_attack':
           if (event.hit) {
+            if (event.kind === 'special' && hasRichSpecial) break;
+            if (event.kind === 'ultimate' && hasRichUltimate) break;
             this.playAttack(
               event.kind,
               event.crit,
@@ -1184,6 +1334,21 @@ export class ProceduralSfxEngine {
               explicitDefenseStreak ?? this.lastTrackedStreak,
             );
           }
+          break;
+        case 'special_cast':
+          this.playWeaponSpecial(event.weaponId || event.weaponArchetype);
+          break;
+        case 'ultimate_cast':
+          if (event.heroClassId === 'vanguard') {
+            this.playUltimateVanguard();
+          } else if (event.heroClassId === 'skirmisher') {
+            this.playUltimateSkirmisherCast();
+          } else {
+            this.playUltimateRunesmith();
+          }
+          break;
+        case 'flurry_hit':
+          this.playFlurrySlash(event.hitIndex);
           break;
         case 'player_defend_start':
           this.pendingGuardOutcome = true;

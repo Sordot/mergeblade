@@ -20,10 +20,13 @@ import type {
 } from './types';
 
 const STATUS_PILL_SCRATCH = [
-  { text: '', bg: '', border: '', fg: '' },
-  { text: '', bg: '', border: '', fg: '' },
-  { text: '', bg: '', border: '', fg: '' },
-  { text: '', bg: '', border: '', fg: '' },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
+  { text: '', bg: '', border: '', fg: '', width: 30 },
 ];
 
 export interface DrawEnemyParams {
@@ -36,6 +39,7 @@ export interface DrawEnemyParams {
   enemyStrikeAnimRemainingSec: number;
   enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
+  knockdownSquashRemainingSec?: number;
   blockWindowBonusSec: number;
   ghostHp: EnemyGhostHpState;
   isPunishActive: boolean;
@@ -215,6 +219,7 @@ export function drawEnemy(
     enemyStrikeAnimRemainingSec,
     enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
+    knockdownSquashRemainingSec = 0,
     blockWindowBonusSec,
     ghostHp,
     isPunishActive,
@@ -249,10 +254,14 @@ export function drawEnemy(
       : 0;
   // Smooth ease-out pulse (peaks cleanly at impact, decays smoothly to 0 over 85ms)
   const recoilT = recoilLinear * recoilLinear;
-  const recoilDy = -2.3 * enemyRecoilStrength * recoilT * scale * recoilScale;
+  const knockdownT =
+    !reducedMotion && knockdownSquashRemainingSec > 0
+      ? Math.min(1, knockdownSquashRemainingSec / 0.22)
+      : 0;
+  const recoilDy = (-2.3 * enemyRecoilStrength * recoilT + 7.5 * knockdownT) * scale * recoilScale;
   const recoilDx = Math.min(1.0, 0.75 * recoilScale) * recoilT * scale;
-  const recoilScaleX = 1 + 0.03 * recoilT * recoilScale;
-  const recoilScaleY = 1 - 0.04 * recoilT * recoilScale;
+  const recoilScaleX = 1 + (0.03 * recoilT + 0.09 * knockdownT) * recoilScale;
+  const recoilScaleY = 1 - (0.04 * recoilT + 0.12 * knockdownT) * recoilScale;
 
   const ex = x + recoilDx;
   const ey = footY - strideBob + strikeLungeY + recoilDy;
@@ -566,22 +575,55 @@ export function drawEnemy(
       : '';
   ctx.fillText(`${championPrefix}${enemy.name}${statusSuffix}`, ex, barY - 6);
 
-  // Compact elemental status pills directly beneath enemy HP bar (zero per-frame array churn)
+  // Compact elemental & Ultimate debuff status pills beneath enemy HP bar (zero per-frame array churn)
   const st = enemy.statuses;
   let hudBottomY = barY + barH;
   if (
+    enemy.stunRemainingSec > 0 ||
+    enemy.sunderRemainingSec > 0 ||
     st.burnStacks > 0 ||
     st.chillRemainingSec > 0 ||
     st.bleedStacks > 0 ||
     st.shockStacks > 0
   ) {
     let pillCount = 0;
+    const minElemW = Math.max(
+      highContrast ? 36 : 28,
+      Math.round((highContrast ? 40 : 32) * refScale),
+    );
+    const wideDebuffW = Math.max(60, Math.round(68 * refScale));
+
+    if (enemy.stunRemainingSec > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? 'STUNNED' : '★ STUNNED';
+      slot.bg = 'rgba(120, 53, 15, 0.96)';
+      slot.border = '#f5c84c';
+      slot.fg = '#ffe793';
+      slot.width = wideDebuffW;
+    }
+    if (enemy.sunderRemainingSec > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? 'SND+25%' : '⚡ SUNDER';
+      slot.bg = 'rgba(12, 54, 82, 0.96)';
+      slot.border = '#38bdf8';
+      slot.fg = '#ffe793';
+      slot.width = wideDebuffW;
+    }
+    if (st.bleedStacks > 0) {
+      const slot = STATUS_PILL_SCRATCH[pillCount++];
+      slot.text = highContrast ? `BLEED ×${st.bleedStacks}` : `🩸 ×${st.bleedStacks}`;
+      slot.bg = 'rgba(136, 19, 55, 0.95)';
+      slot.border = '#fb7185';
+      slot.fg = '#fecdd3';
+      slot.width = highContrast ? wideDebuffW : Math.max(42, Math.round(46 * refScale));
+    }
     if (st.burnStacks > 0) {
       const slot = STATUS_PILL_SCRATCH[pillCount++];
       slot.text = highContrast ? `BRN${st.burnStacks}` : `🔥${st.burnStacks}`;
       slot.bg = 'rgba(154, 52, 18, 0.94)';
       slot.border = '#fb923c';
       slot.fg = '#fed7aa';
+      slot.width = minElemW;
     }
     if (st.chillRemainingSec > 0) {
       const slot = STATUS_PILL_SCRATCH[pillCount++];
@@ -589,13 +631,7 @@ export function drawEnemy(
       slot.bg = 'rgba(14, 116, 144, 0.94)';
       slot.border = '#67e8f9';
       slot.fg = '#cffafe';
-    }
-    if (st.bleedStacks > 0) {
-      const slot = STATUS_PILL_SCRATCH[pillCount++];
-      slot.text = highContrast ? `BLD${st.bleedStacks}` : `🩸${st.bleedStacks}`;
-      slot.bg = 'rgba(136, 19, 55, 0.94)';
-      slot.border = '#fb7185';
-      slot.fg = '#fecdd3';
+      slot.width = minElemW;
     }
     if (st.shockStacks > 0) {
       const slot = STATUS_PILL_SCRATCH[pillCount++];
@@ -603,15 +639,15 @@ export function drawEnemy(
       slot.bg = 'rgba(30, 58, 138, 0.94)';
       slot.border = '#fde047';
       slot.fg = '#fef08a';
+      slot.width = minElemW;
     }
 
     const pillH = Math.max(14, Math.round(16 * refScale));
-    const pillW = Math.max(
-      highContrast ? 34 : 26,
-      Math.round((highContrast ? 38 : 30) * refScale),
-    );
     const gap = 4 * refScale;
-    const totalW = pillCount * pillW + (pillCount - 1) * gap;
+    let totalW = (pillCount - 1) * gap;
+    for (let i = 0; i < pillCount; i++) {
+      totalW += STATUS_PILL_SCRATCH[i].width;
+    }
     let cursorX = ex - totalW * 0.5;
     const pillY = barY + barH + 5;
     hudBottomY = pillY + pillH;
@@ -626,12 +662,12 @@ export function drawEnemy(
       ctx.strokeStyle = pill.border;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(cursorX, pillY, pillW, pillH, 999);
+      ctx.roundRect(cursorX, pillY, pill.width, pillH, 999);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = pill.fg;
-      ctx.fillText(pill.text, cursorX + pillW * 0.5, pillY + pillH * 0.5);
-      cursorX += pillW + gap;
+      ctx.fillText(pill.text, cursorX + pill.width * 0.5, pillY + pillH * 0.5);
+      cursorX += pill.width + gap;
     }
     ctx.restore();
   }

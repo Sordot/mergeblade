@@ -142,7 +142,9 @@ function hasDiscreteHudChange(prev: CombatState, next: CombatState): boolean {
     (prevE.feintRemainingSec > 0) !== (nextE.feintRemainingSec > 0) ||
     isTelegraphSweetSpot(prev) !== isTelegraphSweetSpot(next) ||
     prevE.activeMove?.id !== nextE.activeMove?.id ||
-    (prevE.counterStanceRemainingSec > 0) !== (nextE.counterStanceRemainingSec > 0)
+    (prevE.counterStanceRemainingSec > 0) !== (nextE.counterStanceRemainingSec > 0) ||
+    (prevE.stunRemainingSec > 0) !== (nextE.stunRemainingSec > 0) ||
+    (prevE.sunderRemainingSec > 0) !== (nextE.sunderRemainingSec > 0)
   ) {
     return true;
   }

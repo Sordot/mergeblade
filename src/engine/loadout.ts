@@ -840,6 +840,7 @@ export function computePlayerLoadout(
     chargeGainMultiplier,
     weaponArchetype,
     primaryWeaponArchetype: weaponArchetype,
+    primaryWeaponId: primaryWeapon ? primaryWeapon.definitionId : 'unarmed',
     weaponRarity,
     activeSynergies,
     activeSetBonuses,

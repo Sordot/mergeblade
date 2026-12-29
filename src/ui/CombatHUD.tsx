@@ -1,11 +1,13 @@
 import { memo, useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BIOMES_BY_ID } from '../data/biomes';
+import { HERO_CLASSES_BY_ID } from '../data/classes';
 import {
   ENDLESS_START_WAVE,
   MAX_CHARGE,
   PERFECT_DEFEND_MAX_WINDOW_SEC,
   PERFECT_DEFEND_WINDOW_SEC,
+  type WeaponVisualArchetype,
 } from '../engine';
 import { useGameStore } from '../store/gameStore';
 import { formatKeybindLabel } from '../store/persistence';
@@ -22,6 +24,16 @@ const WEAPON_LABELS = {
   arcane_staff: 'STAFF',
   unarmed: 'FIST',
 } as const;
+
+const WEAPON_SPECIAL_TITLES: Readonly<Record<WeaponVisualArchetype, string>> = {
+  dagger: 'Twin Cross-Rend — Rapid 2.2x X-slash & poise break',
+  sword: 'Crescent Wave — Empowered 2.2x sweeping slash & poise break',
+  axe: 'Hooking Rend — Heavy 2.2x cleaving chop & poise break',
+  warhammer: 'Earth Shock — Crushing 2.2x vertical slam & poise break',
+  greatsword: 'Obsidian Cleave — Massive 2.2x molten cleave & poise break',
+  arcane_staff: 'Tri-Rune Barrage — Converging 2.2x arcane burst & poise break',
+  unarmed: 'Iron Impact — Heavy 2.2x gauntlet strike & poise break',
+};
 
 function formatWaveClock(remainingWholeSec: number): string {
   const clamped = Math.max(0, Math.floor(remainingWholeSec));
@@ -64,6 +76,7 @@ export const CombatHUD = memo(function CombatHUD() {
     specialCharge,
     ultimateCharge,
     weaponArchetype,
+    heroClassId,
     trayCount,
     keybinds,
     highContrastTelegraphs,
@@ -126,6 +139,7 @@ export const CombatHUD = memo(function CombatHUD() {
         specialCharge: player.specialCharge,
         ultimateCharge: player.ultimateCharge,
         weaponArchetype: loadout.weaponArchetype,
+        heroClassId: loadout.heroClassId ?? state.selectedClassId,
         trayCount: state.lootTray.length,
         keybinds: state.settings.keybinds,
         highContrastTelegraphs: state.settings.highContrastTelegraphs,
@@ -144,6 +158,7 @@ export const CombatHUD = memo(function CombatHUD() {
   const combatUltimate = useGameStore((state) => state.combatUltimate);
 
   const biome = BIOMES_BY_ID[biomeId] ?? BIOMES_BY_ID.twilight_road;
+  const activeHeroClass = HERO_CLASSES_BY_ID[heroClassId] ?? HERO_CLASSES_BY_ID.vanguard;
   const hpPct = Math.min(100, Math.max(0, (playerHp / Math.max(1, playerMaxHp)) * 100));
   const shieldPct = Math.min(100, Math.max(0, (playerShield / Math.max(1, playerMaxHp)) * 100));
   const isLowHp = hpPct > 0 && hpPct <= 30;
@@ -389,6 +404,7 @@ export const CombatHUD = memo(function CombatHUD() {
                 ultimateReady ? 'thumb-btn--ultimate-ready' : ''
               }`}
               disabled={!ultimateReady}
+              title={`${activeHeroClass.ultimate.name} — ${activeHeroClass.ultimate.description}`}
               onPointerDown={(e) => handleActionPointerDown(e, () => combatUltimate())}
             >
               <span
@@ -479,6 +495,7 @@ export const CombatHUD = memo(function CombatHUD() {
                 specialReady ? 'thumb-btn--special-ready' : ''
               }`}
               disabled={!specialReady}
+              title={WEAPON_SPECIAL_TITLES[weaponArchetype]}
               onPointerDown={(e) => handleActionPointerDown(e, () => combatSpecial())}
             >
               <span
