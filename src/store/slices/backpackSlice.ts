@@ -855,6 +855,8 @@ export function createBackpackSlice(
       const res = forgeTargetedItem(state.scrap, category, state.combat.waveNumber, effectiveRng, {
         instanceId: `forged_${category}_${state.nextIdSeq}`,
         discountRatio,
+        grid: state.grid,
+        lootTray: state.lootTray,
       });
 
       if (!res.ok) {

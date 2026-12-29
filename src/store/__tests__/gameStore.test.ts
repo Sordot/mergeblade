@@ -717,4 +717,35 @@ describe('useGameStore (Headless Zustand Bridge)', () => {
     expect(useGameStore.getState().activeMergeEffects).toHaveLength(0);
     expect(useGameStore.getState().lastMergeEffect).toBeNull();
   });
+
+  it('tracks wavesWithoutMergeTwin across wave clears and guarantees a mergeable twin on pity waves', () => {
+    expect(useGameStore.getState().wavesWithoutMergeTwin).toBe(0);
+
+    // Wave 1 clear with high rolls (>= 0.60 twinRoll -> misses twin channel and rolls non-matching uncommon items)
+    useGameStore.getState().instantClearWave();
+    const missRng = createSequenceRng([0.95, 0.99, 0.99, 0.0, 0.99, 0.99, 0.5, 0.5]);
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, missRng);
+    }
+
+    const afterWave1 = useGameStore.getState();
+    expect(afterWave1.combat.status).toBe('wave_clear');
+    expect(afterWave1.lastWaveReward?.hadMergeTwin).toBe(false);
+    expect(afterWave1.wavesWithoutMergeTwin).toBe(1);
+    expect(afterWave1.savedRun?.wavesWithoutMergeTwin).toBe(1);
+
+    // Advance to Wave 2 and clear with the same high 0.95 roll -> 1-wave pity forces an exact merge twin and resets counter to 0
+    useGameStore.getState().startNextWave();
+    useGameStore.getState().instantClearWave();
+    const pityRng = createSequenceRng([0.95, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5]);
+    for (let i = 0; i < 12; i++) {
+      useGameStore.getState().stepCombat(0.1, pityRng);
+    }
+
+    const afterWave2 = useGameStore.getState();
+    expect(afterWave2.combat.status).toBe('wave_clear');
+    expect(afterWave2.lastWaveReward?.hadMergeTwin).toBe(true);
+    expect(afterWave2.wavesWithoutMergeTwin).toBe(0);
+    expect(afterWave2.savedRun?.wavesWithoutMergeTwin).toBe(0);
+  });
 });

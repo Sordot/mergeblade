@@ -5,6 +5,7 @@ import type {
   CombatState,
   EnemyArchetype,
   EnemyAttackAnimVariant,
+  Rarity,
   WeaponVisualArchetype,
 } from '../engine';
 import {
@@ -12,6 +13,7 @@ import {
   DEFAULT_BIOME_PALETTE,
   getFeelConfig,
   getRefScale,
+  GUARD_CLASH_TUNING,
   HITSTOP_COOLDOWN_SEC,
   HITSTOP_TUNING,
   MAX_BACKING_DPR,
@@ -44,6 +46,8 @@ import {
   drawHitParticles,
   resetHitParticlePool,
   spawnBurstParticles,
+  spawnForegroundClashSparks,
+  spawnWeaponTipMote,
   updateAmbientParticles,
   updateHitParticles,
   type HitParticlePool,
@@ -67,11 +71,17 @@ import type {
   CanvasRenderOptions,
   DyingEnemyVfx,
   EnemyGhostHpState,
+  ForegroundGuardState,
   RenderedEnemyBounds,
   ScreenFlashState,
   WeaponAnimState,
 } from './combat/types';
-import { drawWeaponViewmodel } from './combat/weaponRenderer';
+import {
+  createForegroundGuardState,
+  drawWeaponViewmodel,
+  resetForegroundGuardState,
+  resolveRaritySheenProfile,
+} from './combat/weaponRenderer';
 
 export type { CanvasRenderOptions } from './combat/types';
 
@@ -105,9 +115,19 @@ export class CombatCanvasRenderer {
     duration: TIMING_TUNING.bossSignatureVfxDurationSec,
   };
   private bobClock = 0;
+  private sheenClockSec = 0;
   private weaponAnim: WeaponAnimState = { kind: 'idle', elapsed: 0, duration: 0.01 };
   private weaponAnimPunish = false;
+  private weaponAnimCrit = false;
+  private weaponAnimHit = false;
+  private swingCounter = 0;
+  private epicMoteAccumSec = 0;
   private lastWeaponArchetype: WeaponVisualArchetype = 'sword';
+  private lastEquippedRarity: Rarity | null = null;
+  private lastDefenseStreak = 0;
+  private guardBrokenGraceSec = 0;
+  private wasDefendHeldLastFrame = false;
+  private readonly foregroundGuard: ForegroundGuardState = createForegroundGuardState();
   private reducedMotionActive = false;
   private screenFlash: ScreenFlashState | null = null;
   private dyingEnemy: DyingEnemyVfx | null = null;
@@ -172,6 +192,14 @@ export class CombatCanvasRenderer {
     this.apexParryFlare.elapsed = 0;
     this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
     this.weaponAnimPunish = false;
+    this.weaponAnimCrit = false;
+    this.weaponAnimHit = false;
+    this.swingCounter = 0;
+    this.epicMoteAccumSec = 0;
+    this.lastDefenseStreak = 0;
+    this.guardBrokenGraceSec = 0;
+    this.wasDefendHeldLastFrame = false;
+    resetForegroundGuardState(this.foregroundGuard);
     this.screenFlash = null;
     this.dyingEnemy = null;
     this.enemyGhostHp = {
@@ -201,7 +229,11 @@ export class CombatCanvasRenderer {
                 : profile.swingDurationSec;
           this.weaponAnim = { kind: event.kind, elapsed: 0, duration: animDuration };
           this.weaponAnimPunish = Boolean(event.isPunish);
+          this.weaponAnimCrit = Boolean(event.crit);
+          this.weaponAnimHit = Boolean(event.hit);
+          this.swingCounter += 1;
           this.lastWeaponArchetype = event.weaponArchetype;
+          const sheenBonus = resolveRaritySheenProfile(this.lastEquippedRarity).hitBurstBonus;
 
           if (event.hit) {
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashHitSec;
@@ -270,7 +302,16 @@ export class CombatCanvasRenderer {
                 SHAKE_TUNING.critPunishBasePx * shakeScale,
                 SHAKE_TUNING.normalDurationSec,
               );
-              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 8);
+              spawnBurstParticles(
+                this.particles,
+                0.5,
+                0.48,
+                '#fde047',
+                8 + sheenBonus,
+              );
+              if (this.lastEquippedRarity === 'legendary') {
+                spawnBurstParticles(this.particles, 0.5, 0.48, '#fffbeb', 4);
+              }
               spawnDamageNumber(
                 this.floatingTextState,
                 `★ ${event.damage}!`,
@@ -285,17 +326,25 @@ export class CombatCanvasRenderer {
                 this.triggerShake(profile.normalShakePx, SHAKE_TUNING.normalDurationSec);
               }
               const burstColor =
-                event.weaponArchetype === 'arcane_staff'
-                  ? '#d8b4fe'
-                  : event.weaponArchetype === 'greatsword'
-                    ? '#ffe793'
-                    : '#e2e8f0';
+                this.lastEquippedRarity === 'legendary'
+                  ? '#ffe793'
+                  : this.lastEquippedRarity === 'epic'
+                    ? '#d8b4fe'
+                    : event.weaponArchetype === 'arcane_staff'
+                      ? '#d8b4fe'
+                      : event.weaponArchetype === 'greatsword'
+                        ? '#ffe793'
+                        : '#e2e8f0';
               spawnBurstParticles(
                 this.particles,
                 0.5,
                 0.48,
                 burstColor,
-                event.weaponArchetype === 'dagger' ? 3 : event.weaponArchetype === 'greatsword' ? 8 : 5,
+                (event.weaponArchetype === 'dagger'
+                  ? 3
+                  : event.weaponArchetype === 'greatsword'
+                    ? 8
+                    : 5) + sheenBonus,
               );
               spawnDamageNumber(this.floatingTextState, `-${event.damage}`, '#ffffff', 'standard');
             }
@@ -322,6 +371,15 @@ export class CombatCanvasRenderer {
 
         case 'player_defend_start': {
           this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.18 };
+          this.foregroundGuard.active = true;
+          this.foregroundGuard.raiseElapsedSec = 0;
+          this.foregroundGuard.decayRatio = 0;
+          this.foregroundGuard.inWhiffDip = false;
+          // Instant 2-hit combo re-snap when raising guard again within 0.85s of a Defend
+          if (this.foregroundGuard.sinceLastDefendSec <= GUARD_CLASH_TUNING.comboReSnapWindowSec) {
+            this.foregroundGuard.comboParity = this.foregroundGuard.comboParity === 0 ? 1 : 0;
+            this.foregroundGuard.comboReSnapRemainingSec = GUARD_CLASH_TUNING.comboReSnapDurationSec;
+          }
           break;
         }
 
@@ -345,7 +403,32 @@ export class CombatCanvasRenderer {
 
         case 'player_blocked': {
           this.latchEnemyStrikeAnim();
-          this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.26 };
+          this.guardBrokenGraceSec = 0;
+          const isComboFollowUp =
+            this.foregroundGuard.sinceLastDefendSec <= GUARD_CLASH_TUNING.comboReSnapWindowSec;
+          if (isComboFollowUp) {
+            this.foregroundGuard.comboParity = this.foregroundGuard.comboParity === 0 ? 1 : 0;
+            this.foregroundGuard.comboReSnapRemainingSec =
+              GUARD_CLASH_TUNING.comboReSnapDurationSec;
+          }
+          this.foregroundGuard.sinceLastDefendSec = 0;
+          this.foregroundGuard.clashHeavy = Boolean(event.heavyImpact);
+          this.foregroundGuard.clashElapsedSec = 0;
+
+          if (event.perfect) {
+            const nextStreak = this.lastDefenseStreak + 1;
+            this.lastDefenseStreak = nextStreak;
+            this.foregroundGuard.clashKind = 'perfect';
+            this.foregroundGuard.clashDurationSec = GUARD_CLASH_TUNING.perfectClashDurationSec;
+            this.foregroundGuard.clashStreak = nextStreak;
+          } else {
+            this.lastDefenseStreak = 0;
+            this.foregroundGuard.clashKind = 'early_block';
+            this.foregroundGuard.clashDurationSec = GUARD_CLASH_TUNING.earlyBlockDurationSec;
+            this.foregroundGuard.clashStreak = 0;
+          }
+
+          this.weaponAnim = { kind: 'block', elapsed: 0, duration: 0.22 };
           this.triggerShake(
             event.perfect ? SHAKE_TUNING.perfectParryPx : SHAKE_TUNING.normalBlockPx,
             event.perfect ? SHAKE_TUNING.impactDurationSec : SHAKE_TUNING.normalDurationSec,
@@ -378,13 +461,29 @@ export class CombatCanvasRenderer {
           this.apexParryFlare.elapsed = 0;
           this.apexParryFlare.duration = event.perfect ? 0.22 : 0.15;
 
+          const paritySign = this.foregroundGuard.comboParity === 1 ? 1 : -1;
           if (event.perfect) {
-            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#fde047', 16);
-            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#ffffff', 8);
+            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#fde047', 12);
+            if (!this.reducedMotionActive) {
+              const fgCount =
+                this.foregroundGuard.clashStreak >= GUARD_CLASH_TUNING.streakBoostThreshold
+                  ? 16
+                  : 12;
+              spawnForegroundClashSparks(this.particles, 0.52, 0.72, 'perfect', fgCount, {
+                paritySign,
+              });
+            }
           } else {
-            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#cbd5e1', 8);
-            if (event.heavyImpact) {
-              spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#fda4af', 5);
+            spawnBurstParticles(this.particles, burstXNorm, burstYNorm, '#cbd5e1', 6);
+            if (!this.reducedMotionActive) {
+              spawnForegroundClashSparks(
+                this.particles,
+                0.52,
+                0.73,
+                'early_block',
+                event.heavyImpact ? 7 : 6,
+                { heavy: Boolean(event.heavyImpact), paritySign },
+              );
             }
           }
 
@@ -489,6 +588,23 @@ export class CombatCanvasRenderer {
 
         case 'player_hit': {
           this.latchEnemyStrikeAnim();
+          this.lastDefenseStreak = 0;
+          const hadGuardAttempt =
+            this.foregroundGuard.inWhiffDip ||
+            this.foregroundGuard.active ||
+            this.guardBrokenGraceSec > 0;
+          this.guardBrokenGraceSec = 0;
+          this.foregroundGuard.active = false;
+          if (hadGuardAttempt) {
+            this.foregroundGuard.clashKind = 'guard_shatter';
+            this.foregroundGuard.clashElapsedSec = 0;
+            this.foregroundGuard.clashDurationSec = GUARD_CLASH_TUNING.guardShatterDropDurationSec;
+            this.foregroundGuard.clashHeavy = true;
+            this.foregroundGuard.clashStreak = 0;
+            if (!this.reducedMotionActive) {
+              spawnForegroundClashSparks(this.particles, 0.52, 0.74, 'guard_shatter', 8);
+            }
+          }
           this.triggerShake(SHAKE_TUNING.playerHitPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#ef4444',
@@ -744,6 +860,7 @@ export class CombatCanvasRenderer {
 
     this.bobClock +=
       vfxDt * (isMarching ? TIMING_TUNING.bobSpeedMarching : TIMING_TUNING.bobSpeedIdle);
+    this.sheenClockSec += vfxDt;
 
     if (this.enemyFlashRemainingSec > 0) {
       this.enemyFlashRemainingSec = Math.max(0, this.enemyFlashRemainingSec - safeDt);
@@ -783,11 +900,29 @@ export class CombatCanvasRenderer {
       if (this.weaponAnim.elapsed >= this.weaponAnim.duration) {
         this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
         this.weaponAnimPunish = false;
+        this.weaponAnimCrit = false;
+        this.weaponAnimHit = false;
       }
     }
 
     if (!this.reducedMotionActive) {
       updateAmbientParticles(this.ambientParticles, vfxDt);
+      const sheen = resolveRaritySheenProfile(this.lastEquippedRarity);
+      if (sheen.emitsTipMote) {
+        this.epicMoteAccumSec += vfxDt;
+        const moteInterval = sheen.rarity === 'legendary' ? 0.72 : 0.98;
+        if (this.epicMoteAccumSec >= moteInterval) {
+          this.epicMoteAccumSec = 0;
+          spawnWeaponTipMote(
+            this.particles,
+            0.73,
+            0.67,
+            sheen.rarity === 'legendary' ? '#ffe793' : '#d8b4fe',
+          );
+        }
+      } else {
+        this.epicMoteAccumSec = 0;
+      }
     }
 
     if (this.screenFlash) {
@@ -815,6 +950,32 @@ export class CombatCanvasRenderer {
       this.apexParryFlare.elapsed += vfxDt;
       if (this.apexParryFlare.elapsed >= this.apexParryFlare.duration) {
         this.apexParryFlare.active = false;
+      }
+    }
+
+    // Advance foreground guard raise, combo window & clash payoff timers
+    this.foregroundGuard.sinceLastDefendSec = Math.min(
+      10,
+      this.foregroundGuard.sinceLastDefendSec + vfxDt,
+    );
+    if (this.foregroundGuard.active) {
+      this.foregroundGuard.raiseElapsedSec += vfxDt;
+    }
+    if (this.foregroundGuard.comboReSnapRemainingSec > 0) {
+      this.foregroundGuard.comboReSnapRemainingSec = Math.max(
+        0,
+        this.foregroundGuard.comboReSnapRemainingSec - vfxDt,
+      );
+    }
+    if (this.guardBrokenGraceSec > 0) {
+      this.guardBrokenGraceSec = Math.max(0, this.guardBrokenGraceSec - vfxDt);
+    }
+    if (this.foregroundGuard.clashKind !== 'none') {
+      this.foregroundGuard.clashElapsedSec += vfxDt;
+      if (this.foregroundGuard.clashElapsedSec >= this.foregroundGuard.clashDurationSec) {
+        this.foregroundGuard.clashKind = 'none';
+        this.foregroundGuard.clashElapsedSec = 0;
+        this.foregroundGuard.clashDurationSec = 0;
       }
     }
 
@@ -905,9 +1066,39 @@ export class CombatCanvasRenderer {
     // 3b. Active enemy scaled along perspective road
     this.renderedEnemyBounds.valid = false;
     this.activeEnemyArchetype = combat.enemy ? combat.enemy.archetype : null;
+    this.lastEquippedRarity = combat.loadout.weaponRarity;
+    this.lastDefenseStreak = combat.player.defenseStreak;
+
+    // Sync read-only foreground guard stance, anti-turtle expiry decay & whiff recovery dip
+    const defendHeld = combat.player.defendHeld;
+    if (defendHeld && !this.wasDefendHeldLastFrame) {
+      this.foregroundGuard.raiseElapsedSec = 0;
+    } else if (!defendHeld && this.wasDefendHeldLastFrame && this.foregroundGuard.clashKind === 'none') {
+      // Guard dropped/expired without blocking — hold brief grace so immediate hit triggers Ward Shatter
+      this.guardBrokenGraceSec = 0.45;
+    }
+    this.wasDefendHeldLastFrame = defendHeld;
+    this.foregroundGuard.active = defendHeld;
+    if (defendHeld) {
+      const decayStartSec = GUARD_CLASH_TUNING.maxStanceSec - GUARD_CLASH_TUNING.decayLeadSec;
+      const overSec = Math.max(0, combat.player.defendHoldElapsedSec - decayStartSec);
+      this.foregroundGuard.decayRatio = Math.min(1, overSec / GUARD_CLASH_TUNING.decayLeadSec);
+      this.foregroundGuard.inWhiffDip = false;
+    } else {
+      this.foregroundGuard.decayRatio = 0;
+      this.foregroundGuard.inWhiffDip =
+        combat.player.defendCooldownRemainingSec > 0 || combat.player.guardCrushRemainingSec > 0;
+      if (this.foregroundGuard.inWhiffDip) {
+        this.guardBrokenGraceSec = Math.max(this.guardBrokenGraceSec, 0.25);
+      }
+    }
+
+    const effectiveBlockBonusSec =
+      combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec;
+    const isLivePunishActive =
+      Boolean(combat.enemy && combat.enemy.hp > 0) && combat.player.punishWindowRemainingSec > 0;
+
     if (combat.enemy) {
-      const effectiveBlockBonusSec =
-        combat.loadout.blockWindowBonusSec + combat.player.companionBlockWindowBonusSec;
       drawEnemy(ctx, cssW, cssH, {
         enemy: combat.enemy,
         bobClock: this.bobClock,
@@ -920,48 +1111,64 @@ export class CombatCanvasRenderer {
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
         blockWindowBonusSec: effectiveBlockBonusSec,
         ghostHp: this.enemyGhostHp,
-        isPunishActive: combat.enemy.hp > 0 && combat.player.punishWindowRemainingSec > 0,
+        isPunishActive: isLivePunishActive,
         punishMultiplier: combat.loadout.punishDamageMultiplier,
         reducedMotion,
         highContrast,
         outBounds: this.renderedEnemyBounds,
       });
-
-      // 4. Obsidian-Gold Blade-Lock strike-apex attack indicator (sole on-canvas telegraph cue)
-      if (combat.enemy.phase === 'telegraph') {
-        drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
-          bobClock: this.bobClock,
-          highContrast,
-          reducedMotion,
-          blockWindowBonusSec: effectiveBlockBonusSec,
-          enemyBounds: this.renderedEnemyBounds,
-          outApex: this.lastStrikeApex,
-        });
-      }
     } else {
       this.lastStrikeApex.valid = false;
     }
 
-    // 4b. Stateless zero-blur Boss signature smash/spell impact overlay (280ms)
+    // 3c. Stateless zero-blur Boss signature smash/spell impact overlay (280ms)
     if (this.bossSignatureVfx.active) {
       drawBossSignatureImpactVfx(ctx, cssW, cssH, this.bossSignatureVfx, reducedMotion);
     }
 
-    // 4c. Stateless zero-blur strike-apex Parry Starburst / Early Block steel glint
-    if (this.apexParryFlare.active) {
-      drawApexParryFlare(ctx, cssH, this.apexParryFlare, reducedMotion);
-    }
-
-    // 5. First-person foreground weapon rig & tapered slash trail
+    // 4. First-person foreground weapon rig, bespoke slash/arcane trails & rarity sheen
+    // Drawn strictly BEFORE drawTelegraphOverlay so swings never occlude incoming Defend reticles
+    const enemyTargetX = this.renderedEnemyBounds.valid
+      ? this.renderedEnemyBounds.centerX
+      : cssW * 0.5;
+    const enemyTargetY = this.renderedEnemyBounds.valid
+      ? this.renderedEnemyBounds.y + this.renderedEnemyBounds.height * 0.48
+      : cssH * 0.5;
     drawWeaponViewmodel(ctx, cssW, cssH, {
       archetype: combat.loadout.weaponArchetype,
       rarity: combat.loadout.weaponRarity,
       isDefendActive: combat.player.defendHeld,
       isMarching: combat.enemy?.phase === 'approaching',
       bobClock: this.bobClock,
+      sheenClockSec: this.sheenClockSec,
       weaponAnim: this.weaponAnim,
       weaponAnimPunish: this.weaponAnimPunish,
+      isPunishWindowActive: isLivePunishActive || this.weaponAnimPunish,
+      swingCount: this.swingCounter,
+      isCrit: this.weaponAnimCrit,
+      didHit: this.weaponAnimHit,
+      reducedMotion,
+      enemyTargetX,
+      enemyTargetY,
+      guardState: this.foregroundGuard,
     });
+
+    // 5. Obsidian-Gold Blade-Lock strike-apex attack indicator (sole on-canvas telegraph cue)
+    if (combat.enemy && combat.enemy.phase === 'telegraph') {
+      drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
+        bobClock: this.bobClock,
+        highContrast,
+        reducedMotion,
+        blockWindowBonusSec: effectiveBlockBonusSec,
+        enemyBounds: this.renderedEnemyBounds,
+        outApex: this.lastStrikeApex,
+      });
+    }
+
+    // 5b. Stateless zero-blur strike-apex Parry Starburst / Early Block steel glint
+    if (this.apexParryFlare.active) {
+      drawApexParryFlare(ctx, cssH, this.apexParryFlare, reducedMotion);
+    }
 
     // 6. Particles, zoned floating combat text, single verdict banner & edge/vignette flashes
     drawHitParticles(ctx, cssW, cssH, this.particles);

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
   MAX_COMPANION_LEVEL,
   calculateCompanionEffectivePower,
   calculateDefendCompanionShield,
+  getCampBonuses,
 } from '../engine';
 import { useGameStore, type CompanionFuseFlash } from '../store/gameStore';
 
@@ -13,9 +14,10 @@ const ROLE_LABELS = {
   heal: 'HEAL',
 } as const;
 
-export function CompanionBar() {
+export const CompanionBar = memo(function CompanionBar() {
   // Stable roster metadata reference (only changes when recruiting/leveling companions)
   const roster = useGameStore((state) => state.companions.companions);
+  const maxCompanions = useGameStore((state) => getCampBonuses(state.meta).maxCompanions);
   const lastCompanionFuse = useGameStore((state) => state.lastCompanionFuse);
   const clearLastCompanionFuse = useGameStore((state) => state.clearLastCompanionFuse);
   const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
@@ -53,67 +55,75 @@ export function CompanionBar() {
       .join('|');
   });
 
+  if (roster.length === 0) {
+    return null;
+  }
+
   const progressParts = progressSignature ? progressSignature.split('|') : [];
+  const slotCount = Math.min(3, Math.max(roster.length, maxCompanions));
+  const emptySlotCount = Math.max(0, slotCount - roster.length);
 
   return (
-    <section className="companion-bar" aria-label="Active companions">
-      <div className="companion-strip">
-        {roster.length === 0 ? (
-          <div className="companion-empty">Open a Companion Box to recruit allies</div>
-        ) : (
-          roster.map(({ companion }, idx) => {
-            const effectivePower = calculateCompanionEffectivePower(companion);
-            const displayStatLabel =
-              companion.type === 'defend'
-                ? `SHD ${calculateDefendCompanionShield(companion)}`
-                : companion.type === 'heal'
-                  ? `HEAL ${effectivePower}`
-                  : `PWR ${effectivePower}`;
-            const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
-            const readinessPct = Number(pctStr);
-            const justTriggered = pulseStr === '1';
-            const activeCelebration =
-              activeFuse?.instanceId === companion.instanceId ? activeFuse : null;
-            const justFused = Boolean(activeCelebration?.wasFused);
-            const justArrived = Boolean(activeCelebration && !activeCelebration.wasFused);
+    <section className="companion-cradle" aria-label="Active companions">
+      <div className="companion-cradle-grid">
+        {roster.map(({ companion }, idx) => {
+          const effectivePower = calculateCompanionEffectivePower(companion);
+          const displayStatLabel =
+            companion.type === 'defend'
+              ? `SHD ${calculateDefendCompanionShield(companion)}`
+              : companion.type === 'heal'
+                ? `HL ${effectivePower}`
+                : `ATK ${effectivePower}`;
+          const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
+          const readinessPct = Number(pctStr);
+          const justTriggered = pulseStr === '1';
+          const activeCelebration =
+            activeFuse?.instanceId === companion.instanceId ? activeFuse : null;
+          const justFused = Boolean(activeCelebration?.wasFused);
+          const justArrived = Boolean(activeCelebration && !activeCelebration.wasFused);
+          const portraitUrl = spriteAtlas.getCompanionIconUrl(companion.id);
 
-            return (
-              <div
-                key={companion.instanceId}
-                className={[
-                  'companion-pill',
-                  `companion-pill--${companion.rarity}`,
-                  justTriggered ? 'companion-pill--pulse' : '',
-                  justFused ? 'companion-pill--fused-celebration' : '',
-                  justArrived ? `companion-pill--arrived companion-pill--arrived-${companion.type}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                title={`${companion.name} — ${companion.rarity} Lv.${companion.level} (${displayStatLabel} / ${companion.cooldownSec}s)`}
-              >
-                {activeCelebration && (
-                  <span
-                    className={[
-                      'companion-fuse-float',
-                      justArrived ? 'companion-fuse-float--arrival' : '',
-                      activeCelebration.newLevel >= MAX_COMPANION_LEVEL && justFused
-                        ? 'companion-fuse-float--max'
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-live="polite"
-                  >
-                    {justFused
-                      ? activeCelebration.newLevel >= MAX_COMPANION_LEVEL
-                        ? '★★★ MAX!'
-                        : `${'★'.repeat(activeCelebration.newLevel)} LV.${activeCelebration.newLevel}!`
-                      : '✦ NEW ALLY!'}
-                  </span>
-                )}
-                {spriteAtlas.getCompanionIconUrl(companion.id) ? (
+          return (
+            <div
+              key={companion.instanceId}
+              className={[
+                'companion-slot',
+                `companion-slot--${companion.rarity}`,
+                justTriggered ? 'companion-slot--pulse' : '',
+                justFused ? 'companion-slot--fused-celebration' : '',
+                justArrived
+                  ? `companion-slot--arrived companion-slot--arrived-${companion.type}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              title={`${companion.name} — ${companion.rarity.toUpperCase()} Lv.${companion.level} (${displayStatLabel} / ${companion.cooldownSec}s)`}
+            >
+              {activeCelebration && (
+                <span
+                  className={[
+                    'companion-fuse-float',
+                    justArrived ? 'companion-fuse-float--arrival' : '',
+                    activeCelebration.newLevel >= MAX_COMPANION_LEVEL && justFused
+                      ? 'companion-fuse-float--max'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  aria-live="polite"
+                >
+                  {justFused
+                    ? activeCelebration.newLevel >= MAX_COMPANION_LEVEL
+                      ? '★★★ MAX!'
+                      : `${'★'.repeat(activeCelebration.newLevel)} LV.${activeCelebration.newLevel}!`
+                    : '✦ NEW ALLY!'}
+                </span>
+              )}
+
+              <div className="companion-slot-top">
+                {portraitUrl ? (
                   <img
-                    src={spriteAtlas.getCompanionIconUrl(companion.id)!}
+                    src={portraitUrl}
                     alt=""
                     className={`companion-portrait companion-portrait--${companion.type}`}
                     draggable={false}
@@ -123,31 +133,42 @@ export function CompanionBar() {
                     {ROLE_LABELS[companion.type]}
                   </span>
                 )}
-                <div className="companion-meta">
-                  <div className="companion-name-row">
-                    <span className="companion-name">{companion.name}</span>
-                    <span
-                      className={`companion-stars ${companion.level >= 2 ? 'companion-stars--fused' : ''}`}
-                      aria-label={`Level ${companion.level}`}
-                    >
-                      {'★'.repeat(Math.max(1, Math.min(3, companion.level)))}
-                    </span>
-                  </div>
-                  <span className="companion-stats">
-                    Lv.{companion.level} • {displayStatLabel}
+                <div className="companion-slot-info">
+                  <span
+                    className={`companion-stars ${
+                      companion.level >= 2 ? 'companion-stars--fused' : ''
+                    }`}
+                    aria-label={`Level ${companion.level}`}
+                  >
+                    {'★'.repeat(Math.max(1, Math.min(3, companion.level)))}
                   </span>
-                  <div className="companion-cd-track" aria-hidden="true">
-                    <div
-                      className={`companion-cd-fill companion-cd-fill--${companion.type}`}
-                      style={{ width: `${readinessPct}%` }}
-                    />
-                  </div>
+                  <span className={`companion-stat-tag companion-stat-tag--${companion.type}`}>
+                    {displayStatLabel}
+                  </span>
                 </div>
               </div>
-            );
-          })
-        )}
+
+              <div className="companion-cd-track" aria-hidden="true">
+                <div
+                  className={`companion-cd-fill companion-cd-fill--${companion.type}`}
+                  style={{ width: `${readinessPct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+
+        {Array.from({ length: emptySlotCount }, (_, idx) => (
+          <div
+            key={`empty_slot_${idx}`}
+            className="companion-slot companion-slot--empty"
+            aria-hidden="true"
+            title="Empty companion slot"
+          >
+            <span className="companion-empty-rune">◇</span>
+          </div>
+        ))}
       </div>
     </section>
   );
-}
+});

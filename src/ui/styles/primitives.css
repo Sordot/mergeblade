@@ -313,22 +313,18 @@
 .grid-item-cell.rarity--epic,
 .grid-item-cell.rarity--legendary,
 .tray-item-card.rarity--epic,
-.tray-item-card.rarity--legendary,
-.chest-item-tile.rarity--epic,
-.chest-item-tile.rarity--legendary {
+.tray-item-card.rarity--legendary {
   overflow: hidden;
 }
 
 .tray-item-card.rarity--epic,
-.tray-item-card.rarity--legendary,
-.chest-item-tile.rarity--epic,
-.chest-item-tile.rarity--legendary {
+.tray-item-card.rarity--legendary {
   position: relative;
 }
 
 .grid-item-cell.rarity--epic::after,
 .tray-item-card.rarity--epic::after,
-.chest-item-tile.rarity--epic::after {
+.chest-item-foil--epic::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -345,7 +341,7 @@
 
 .grid-item-cell.rarity--legendary::after,
 .tray-item-card.rarity--legendary::after,
-.chest-item-tile.rarity--legendary::after {
+.chest-item-foil--legendary::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -638,10 +634,8 @@
   color: #fca5a5;
 }
 
-/* Shared Audio & HUD Utility Pills */
-.audio-toggle-btn,
-.hud-settings-btn,
-.hud-menu-btn {
+/* Shared Audio Utility Pill */
+.audio-toggle-btn {
   pointer-events: auto;
   flex: 0 0 auto;
   display: inline-flex;
@@ -652,24 +646,20 @@
   border: 1px solid var(--border-subtle);
   background: linear-gradient(180deg, rgba(26, 17, 43, 0.92) 0%, rgba(14, 9, 24, 0.95) 100%);
   color: var(--text-primary);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.03em;
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease, transform 90ms ease, box-shadow 120ms ease;
 }
 
-.audio-toggle-btn:hover,
-.hud-settings-btn:hover,
-.hud-menu-btn:hover {
+.audio-toggle-btn:hover {
   border-color: var(--gold-line-strong);
   color: var(--gold-gleam);
   box-shadow: 0 0 12px var(--gold-halo);
 }
 
-.audio-toggle-btn:active,
-.hud-settings-btn:active,
-.hud-menu-btn:active {
+.audio-toggle-btn:active {
   transform: translateY(1px);
 }
 

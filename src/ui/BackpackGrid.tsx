@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
@@ -18,7 +18,8 @@ import {
 } from './BackpackDrawer';
 import {
   computeHoveredItemBoardInsights,
-  summarizeSynergyBeamLabel,
+  findHoveredSynergyBeam,
+  formatSynergyBeamDetail,
 } from './backpackVisualHelpers';
 
 const MERGE_RING_COLORS: Readonly<Record<Rarity, string>> = {
@@ -74,6 +75,7 @@ interface BackpackGridProps {
   preview: GridDropPreview | null;
   hoveredItem: HoveredItemInfo | null;
   onHoverItem: (info: HoveredItemInfo | null) => void;
+  onBeamHoverChange?: (active: boolean) => void;
   onStartGridDrag: (
     event: ReactPointerEvent<HTMLElement>,
     item: PlacedItem,
@@ -91,6 +93,7 @@ export const BackpackGrid = memo(function BackpackGrid({
   preview,
   hoveredItem,
   onHoverItem,
+  onBeamHoverChange,
   onStartGridDrag,
   onPointerMove,
   onPointerUp,
@@ -112,6 +115,19 @@ export const BackpackGrid = memo(function BackpackGrid({
   const [settlingIds, setSettlingIds] = useState<ReadonlySet<string>>(new Set());
   const [spinningGridId, setSpinningGridId] = useState<string | null>(null);
   const [shakingGridId, setShakingGridId] = useState<string | null>(null);
+  const [hoveredBeamKey, setHoveredBeamKey] = useState<string | null>(null);
+  const hoverGridRectRef = useRef<DOMRect | null>(null);
+
+  const updateHoveredBeamKey = useCallback(
+    (nextKey: string | null) => {
+      setHoveredBeamKey((prev) => {
+        if (prev === nextKey) return prev;
+        onBeamHoverChange?.(nextKey !== null);
+        return nextKey;
+      });
+    },
+    [onBeamHoverChange],
+  );
 
   // Schedule independent non-blocking cleanup for every active merge celebration in the ring
   const mergeTimersRef = useRef<Map<string, number>>(new Map());
@@ -297,13 +313,11 @@ export const BackpackGrid = memo(function BackpackGrid({
     previewCellSet,
     previewAnchorKey,
     previewPartnerIds,
-    previewSynergyCount,
     swapDisplacedId,
   } = useMemo(() => {
     const cellSet = new Set<string>();
     const partners = new Set<string>();
     let anchorKey: string | null = null;
-    let synCount = 0;
     let displacedId: string | null = null;
 
     if (preview) {
@@ -313,7 +327,6 @@ export const BackpackGrid = memo(function BackpackGrid({
         if (!anchorKey) anchorKey = key;
       }
       if (preview.kind === 'valid' || preview.kind === 'swap') {
-        synCount = preview.previewSynergies.length;
         const draggedId = dragSession?.item.instanceId ?? null;
         for (const link of preview.previewSynergies) {
           if (link.sourceId !== draggedId) partners.add(link.sourceId);
@@ -329,7 +342,6 @@ export const BackpackGrid = memo(function BackpackGrid({
       previewCellSet: cellSet,
       previewAnchorKey: anchorKey,
       previewPartnerIds: partners,
-      previewSynergyCount: synCount,
       swapDisplacedId: displacedId,
     };
   }, [preview, dragSession?.item.instanceId]);
@@ -339,23 +351,33 @@ export const BackpackGrid = memo(function BackpackGrid({
       ? dragSession.item.instanceId
       : null;
 
-  const hasFocusContext = focusContext !== null;
+  useEffect(() => {
+    if (dragSession?.isDragging) {
+      updateHoveredBeamKey(null);
+    }
+  }, [dragSession?.isDragging, updateHoveredBeamKey]);
 
-  // Build Two-Tier Focus-Mode SVG Synergy Beams (Resting Filaments vs Focused Cyan-Gold + Midpoint Chips)
-  const { activeBeams, focusedMidpointChips, previewBeams } = useMemo(() => {
-    const focusedGridId = boardInsights.activeFocusItemId;
+  const hasFocusContext = focusContext !== null || hoveredBeamKey !== null;
+
+  // Build Two-Tier Focus-Mode SVG Synergy Beams + Single Hovered-Beam Specific Multiplier Callout
+  const { activeBeams, hoveredBeamCallout, hoveredBeamEndpointIds, previewBeams } = useMemo(() => {
+    const focusedGridId = hoveredBeamKey ? null : boardInsights.activeFocusItemId;
     const byPair = new Map<
       string,
       {
         key: string;
+        sourceId: string;
+        targetId: string;
+        pairTitle: string;
         x1: number;
         y1: number;
         x2: number;
         y2: number;
         focused: boolean;
+        hovered: boolean;
         dimmed: boolean;
         forgedSurge: boolean;
-        chipText: string;
+        details: string[];
       }
     >();
 
@@ -368,11 +390,11 @@ export const BackpackGrid = memo(function BackpackGrid({
           ? `${link.sourceId}::${link.targetId}`
           : `${link.targetId}::${link.sourceId}`;
 
+      const detail = formatSynergyBeamDetail(link.label);
       const existing = byPair.get(pairKey);
       if (existing) {
-        // Bidirectional link (e.g., Runic Staff <-> Flame Relic): combine or keep concise chip
-        if (!existing.chipText.includes('+5% ELM') && link.label.includes('Elemental')) {
-          existing.chipText = `${existing.chipText} • +5%`;
+        if (!existing.details.includes(detail)) {
+          existing.details.push(detail);
         }
         continue;
       }
@@ -381,38 +403,57 @@ export const BackpackGrid = memo(function BackpackGrid({
       const p2 = itemCentroids[link.targetId];
       if (!p1 || !p2) continue;
 
+      const itemA = grid.items[link.sourceId];
+      const itemB = grid.items[link.targetId];
+      const pairTitle =
+        itemA && itemB ? `${itemA.name} ↔ ${itemB.name}` : 'Active Synergy';
+
       const forgedSurge =
         mergingItemIds.has(link.sourceId) || mergingItemIds.has(link.targetId);
+      const isHoveredBeam = hoveredBeamKey === pairKey;
       const isFocusedLink =
-        focusedGridId !== null &&
-        (link.sourceId === focusedGridId || link.targetId === focusedGridId);
+        isHoveredBeam ||
+        (focusedGridId !== null &&
+          (link.sourceId === focusedGridId || link.targetId === focusedGridId));
       const isDimmed = hasFocusContext && !isFocusedLink && !forgedSurge;
 
       byPair.set(pairKey, {
         key: pairKey,
+        sourceId: link.sourceId,
+        targetId: link.targetId,
+        pairTitle,
         x1: p1.x,
         y1: p1.y,
         x2: p2.x,
         y2: p2.y,
         focused: isFocusedLink,
+        hovered: isHoveredBeam,
         dimmed: isDimmed,
         forgedSurge,
-        chipText: summarizeSynergyBeamLabel(link.label),
+        details: [detail],
       });
     }
 
     const active = Array.from(byPair.values());
-    const focusedOnly = active.filter((b) => b.focused);
-    // Only display midpoint bonus chips when <= 3 focused beams are active so overlapping chips never pile up
-    const midpointChips =
-      focusedOnly.length > 0 && focusedOnly.length <= 3 && !dragSession?.isDragging
-        ? focusedOnly.map((b) => ({
-            key: b.key,
-            leftPct: ((b.x1 + b.x2) * 0.5) / 7,
-            topPct: ((b.y1 + b.y2) * 0.5) / 7,
-            text: b.chipText,
-          }))
-        : [];
+    const hoveredBeam =
+      hoveredBeamKey && !dragSession?.isDragging ? (byPair.get(hoveredBeamKey) ?? null) : null;
+    const endpointIds = new Set<string>();
+    if (hoveredBeam) {
+      endpointIds.add(hoveredBeam.sourceId);
+      endpointIds.add(hoveredBeam.targetId);
+    }
+
+    const rawMidTopPct = hoveredBeam ? ((hoveredBeam.y1 + hoveredBeam.y2) * 0.5) / 7 : 0;
+    const beamCallout = hoveredBeam
+      ? {
+          key: hoveredBeam.key,
+          leftPct: Math.max(30, Math.min(70, ((hoveredBeam.x1 + hoveredBeam.x2) * 0.5) / 7)),
+          topPct: Math.max(8, Math.min(88, rawMidTopPct)),
+          placeBelow: rawMidTopPct < 20,
+          pairTitle: hoveredBeam.pairTitle,
+          multiplierText: hoveredBeam.details.join(' • '),
+        }
+      : null;
 
     const prospective: { key: string; x1: number; y1: number; x2: number; y2: number }[] = [];
     if (
@@ -453,19 +494,47 @@ export const BackpackGrid = memo(function BackpackGrid({
 
     return {
       activeBeams: active,
-      focusedMidpointChips: midpointChips,
+      hoveredBeamCallout: beamCallout,
+      hoveredBeamEndpointIds: endpointIds,
       previewBeams: prospective,
     };
   }, [
     activeSynergies,
     boardInsights.activeFocusItemId,
     draggingGridId,
+    grid.items,
     hasFocusContext,
+    hoveredBeamKey,
     itemCentroids,
     preview,
     dragSession,
     mergingItemIds,
   ]);
+
+  useEffect(() => {
+    if (hoveredBeamKey && !activeBeams.some((b) => b.key === hoveredBeamKey)) {
+      updateHoveredBeamKey(null);
+    }
+  }, [activeBeams, hoveredBeamKey, updateHoveredBeamKey]);
+
+  const handleGridBeamPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType !== 'mouse' || dragSession || activeBeams.length === 0) {
+        if (hoveredBeamKey !== null) updateHoveredBeamKey(null);
+        return;
+      }
+      const rect =
+        hoverGridRectRef.current ??
+        (gridRef.current ? (hoverGridRectRef.current = gridRef.current.getBoundingClientRect()) : null);
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+      const svgX = ((event.clientX - rect.left) / rect.width) * 700;
+      const svgY = ((event.clientY - rect.top) / rect.height) * 700;
+      const hit = findHoveredSynergyBeam(svgX, svgY, activeBeams);
+      updateHoveredBeamKey(hit ? hit.key : null);
+    },
+    [activeBeams, dragSession, gridRef, hoveredBeamKey, updateHoveredBeamKey],
+  );
 
   // Precompute 49-cell occupancy & seamless polyomino join flags once per grid mutation
   const gridCellModels = useMemo(() => {
@@ -523,6 +592,16 @@ export const BackpackGrid = memo(function BackpackGrid({
           className="backpack-grid"
           role="grid"
           aria-label="7 by 7 backpack grid"
+          onPointerEnter={(event) => {
+            if (event.pointerType === 'mouse' && gridRef.current) {
+              hoverGridRectRef.current = gridRef.current.getBoundingClientRect();
+            }
+          }}
+          onPointerMove={handleGridBeamPointerMove}
+          onPointerLeave={() => {
+            hoverGridRectRef.current = null;
+            updateHoveredBeamKey(null);
+          }}
         >
           {gridCellModels.map((cell) => {
             const {
@@ -542,7 +621,11 @@ export const BackpackGrid = memo(function BackpackGrid({
               selectedItem.instanceId === occupantId;
             const synergyCount = occupantId !== null ? (synergyCountById.get(occupantId) ?? 0) : 0;
             const isSynergyActive = synergyCount > 0;
-            const isSynergyPartner = occupantId !== null && focusedPartnerIds.has(occupantId);
+            const isSynergyPartner =
+              occupantId !== null &&
+              (hoveredBeamKey
+                ? hoveredBeamEndpointIds.has(occupantId)
+                : focusedPartnerIds.has(occupantId));
             const isMergeTwin = occupantId !== null && boardInsights.mergeTwinIds.has(occupantId);
             const isCompatiblePartner =
               !dragSession?.isDragging &&
@@ -712,14 +795,7 @@ export const BackpackGrid = memo(function BackpackGrid({
                     {isPreviewAnchor && preview.kind === 'merge' && (
                       <span className="ghost-merge-badge">✦ MERGE UPGRADE!</span>
                     )}
-                    {isPreviewAnchor &&
-                      (preview.kind === 'valid' || preview.kind === 'swap') &&
-                      previewSynergyCount > 0 && (
-                        <span className="ghost-synergy-badge">
-                          ⚡ +{previewSynergyCount} SYN
-                        </span>
-                      )}
-                    {isPreviewAnchor && preview.kind === 'swap' && previewSynergyCount === 0 && (
+                    {isPreviewAnchor && preview.kind === 'swap' && (
                       <span className="ghost-swap-badge">⇄ SWAP</span>
                     )}
                   </div>
@@ -780,6 +856,8 @@ export const BackpackGrid = memo(function BackpackGrid({
                 }
 
                 if (beam.focused) {
+                  const midX = (beam.x1 + beam.x2) * 0.5;
+                  const midY = (beam.y1 + beam.y2) * 0.5;
                   return (
                     <g key={beam.key} className="synergy-beam--focused" opacity={1}>
                       {/* Outer electric-cyan halo */}
@@ -788,8 +866,12 @@ export const BackpackGrid = memo(function BackpackGrid({
                         y1={beam.y1}
                         x2={beam.x2}
                         y2={beam.y2}
-                        stroke="rgba(56, 189, 248, 0.36)"
-                        strokeWidth={17}
+                        stroke={
+                          beam.hovered
+                            ? 'rgba(255, 231, 147, 0.46)'
+                            : 'rgba(56, 189, 248, 0.36)'
+                        }
+                        strokeWidth={beam.hovered ? 21 : 17}
                         strokeLinecap="round"
                       />
                       {/* Bold obsidian casing (~5.5px screen) */}
@@ -799,7 +881,7 @@ export const BackpackGrid = memo(function BackpackGrid({
                         x2={beam.x2}
                         y2={beam.y2}
                         stroke="#08050e"
-                        strokeWidth={12}
+                        strokeWidth={beam.hovered ? 13.5 : 12}
                         strokeLinecap="round"
                       />
                       {/* Crisp electric-cyan-to-gold core (~2.5px screen) */}
@@ -809,7 +891,7 @@ export const BackpackGrid = memo(function BackpackGrid({
                         x2={beam.x2}
                         y2={beam.y2}
                         stroke="url(#focusCyanGoldGrad)"
-                        strokeWidth={5.5}
+                        strokeWidth={beam.hovered ? 6.8 : 5.5}
                         strokeLinecap="round"
                       />
                       {/* Directional energy dash flow (static under reducedMotion) */}
@@ -826,6 +908,15 @@ export const BackpackGrid = memo(function BackpackGrid({
                           strokeLinecap="round"
                         />
                       )}
+                      {/* Subtle midpoint inspection jewel */}
+                      <circle cx={midX} cy={midY} r={beam.hovered ? 10.5 : 7.5} fill="#08050e" />
+                      <circle
+                        cx={midX}
+                        cy={midY}
+                        r={beam.hovered ? 7.5 : 4.8}
+                        fill={beam.hovered ? '#ffe793' : '#38bdf8'}
+                      />
+                      <circle cx={midX} cy={midY} r={beam.hovered ? 3.4 : 2} fill="#ffffff" />
                       {/* Enlarged glowing obsidian-rimmed end-nodes */}
                       <circle cx={beam.x1} cy={beam.y1} r={11} fill="#08050e" />
                       <circle cx={beam.x1} cy={beam.y1} r={8} fill="#38bdf8" />
@@ -838,6 +929,8 @@ export const BackpackGrid = memo(function BackpackGrid({
                 }
 
                 // Resting filament (0.44 core opacity) or softly dimmed background beam (0.15 opacity)
+                const restMidX = (beam.x1 + beam.x2) * 0.5;
+                const restMidY = (beam.y1 + beam.y2) * 0.5;
                 return (
                   <g
                     key={beam.key}
@@ -864,6 +957,8 @@ export const BackpackGrid = memo(function BackpackGrid({
                       strokeOpacity={0.44}
                       strokeLinecap="round"
                     />
+                    <circle cx={restMidX} cy={restMidY} r={5.8} fill="#08050e" fillOpacity={0.85} />
+                    <circle cx={restMidX} cy={restMidY} r={3} fill="#7dd3fc" fillOpacity={0.62} />
                     <circle cx={beam.x1} cy={beam.y1} r={7.5} fill="#08050e" fillOpacity={0.85} />
                     <circle cx={beam.x1} cy={beam.y1} r={4.2} fill="#7dd3fc" fillOpacity={0.68} />
                     <circle cx={beam.x2} cy={beam.y2} r={7.5} fill="#08050e" fillOpacity={0.85} />
@@ -915,21 +1010,23 @@ export const BackpackGrid = memo(function BackpackGrid({
             </svg>
           )}
 
-          {/* Crisp >=12px Obsidian-Framed Midpoint Bonus Chips (shown only when <= 3 focused beams) */}
-          {focusedMidpointChips.length > 0 && (
+          {/* Single Hovered-Beam Specific Multiplier Callout (zero multi-pill overlap) */}
+          {hoveredBeamCallout && (
             <div className="grid-synergy-chips-layer" aria-hidden="true">
-              {focusedMidpointChips.map((chip) => (
-                <span
-                  key={chip.key}
-                  className="synergy-midpoint-chip"
-                  style={{
-                    left: `${chip.leftPct}%`,
-                    top: `${chip.topPct}%`,
-                  }}
-                >
-                  {chip.text}
+              <div
+                className={`synergy-beam-hover-callout ${
+                  hoveredBeamCallout.placeBelow ? 'synergy-beam-hover-callout--below' : ''
+                }`}
+                style={{
+                  left: `${hoveredBeamCallout.leftPct}%`,
+                  top: `${hoveredBeamCallout.topPct}%`,
+                }}
+              >
+                <span className="synergy-beam-hover-pair">{hoveredBeamCallout.pairTitle}</span>
+                <span className="synergy-beam-hover-bonus">
+                  ⚡ {hoveredBeamCallout.multiplierText}
                 </span>
-              ))}
+              </div>
             </div>
           )}
 

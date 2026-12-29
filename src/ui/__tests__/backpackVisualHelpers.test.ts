@@ -4,7 +4,9 @@ import { createEmptyGrid, createItemInstance, placeItem } from '../../engine';
 import {
   buildTooltipPrimaryStats,
   computeHoveredItemBoardInsights,
+  findHoveredSynergyBeam,
   formatConciseSynergyRule,
+  formatSynergyBeamDetail,
   getItemSetTags,
   summarizeSynergyBeamLabel,
 } from '../backpackVisualHelpers';
@@ -162,8 +164,22 @@ describe('backpackVisualHelpers (Tooltip & 7x7 Grid Hover Insights)', () => {
       { label: 'FLAME SET', currentCount: 2, targetCount: 2, isComplete: true },
     ]);
 
-    expect(summarizeSynergyBeamLabel('+9% Weapon DMG')).toBe('+9%');
-    expect(summarizeSynergyBeamLabel('+15% Armor & HP')).toBe('+15% DEF');
-    expect(summarizeSynergyBeamLabel('+5% Elemental Trigger')).toBe('+5% ELM');
+    expect(formatSynergyBeamDetail('+9% Weapon DMG')).toBe('+9% Weapon DMG');
+    expect(formatSynergyBeamDetail('+4.5% Weapon DMG')).toBe('+4.5% Weapon DMG');
+    expect(formatSynergyBeamDetail('+15% Armor & HP')).toBe('+15% Armor & Max HP');
+    expect(formatSynergyBeamDetail('+0.15x Punish & +4% Crit')).toBe('+0.15× Punish • +4% Crit');
+    expect(formatSynergyBeamDetail('+5% Elemental Trigger')).toBe('+5% Elem. Proc');
+    expect(summarizeSynergyBeamLabel('+0.15x Punish DMG')).toBe('+0.15× Punish DMG');
+
+    // Beam hover hit-test selects the hovered beam shaft/midpoint without stealing item-center hovers
+    const beams = [
+      { key: 'prism::sword_left', x1: 250, y1: 150, x2: 50, y2: 100 },
+      { key: 'prism::sword_right', x1: 250, y1: 150, x2: 350, y2: 100 },
+    ];
+    expect(findHoveredSynergyBeam(150, 125, beams)?.key).toBe('prism::sword_left');
+    expect(findHoveredSynergyBeam(300, 125, beams)?.key).toBe('prism::sword_right');
+    // Hovering right on Item A's center (50, 100) stays reserved for the item tooltip (null beam)
+    expect(findHoveredSynergyBeam(50, 100, beams)).toBeNull();
+    expect(findHoveredSynergyBeam(500, 500, beams)).toBeNull();
   });
 });

@@ -76,6 +76,39 @@ export interface WeaponAnimState {
   duration: number;
 }
 
+export type ForegroundClashKind = 'none' | 'perfect' | 'early_block' | 'guard_shatter';
+
+/**
+ * Mutable zero-allocation foreground guard & clash state driven by `CombatCanvasRenderer`
+ * from read-only combat events & player defend runtime timers.
+ */
+export interface ForegroundGuardState {
+  /** True while defensive guard stance is actively raised. */
+  active: boolean;
+  /** Elapsed time (s) since current guard raise began (drives 65ms easeOutCubic snap). */
+  raiseElapsedSec: number;
+  /** Normalized 0..1 stance fatigue ratio ramping over final ~0.12s before 0.50s expiry. */
+  decayRatio: number;
+  /** True while player is in post-whiff / expired-guard recovery dip. */
+  inWhiffDip: boolean;
+  /** Alternating guard tilt parity (0 | 1) flipped on back-to-back 2-hit combo Defends. */
+  comboParity: 0 | 1;
+  /** Elapsed seconds since the previous successful Defend (0.85s combo re-snap window). */
+  sinceLastDefendSec: number;
+  /** Remaining duration (s) of the crisp 2-hit combo elastic re-snap spring. */
+  comboReSnapRemainingSec: number;
+  /** Active foreground clash payoff kind. */
+  clashKind: ForegroundClashKind;
+  /** Elapsed time (s) in the active foreground clash payoff. */
+  clashElapsedSec: number;
+  /** Total duration (s) of the active foreground clash payoff. */
+  clashDurationSec: number;
+  /** True when the active clash absorbed a heavyImpact or Boss signature strike. */
+  clashHeavy: boolean;
+  /** Player `defenseStreak` snapshot at the clash moment (enhances sparks/rim at >= 3). */
+  clashStreak: number;
+}
+
 export interface ScreenFlashState {
   color: string;
   style: 'vignette' | 'edge';

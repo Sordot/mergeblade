@@ -3,9 +3,11 @@ import { ITEMS_BY_ID } from '../../data/items';
 import {
   BUY_COMPANION_BOX_BASE_COST,
   FORGE_ITEM_BASE_COST,
+  FORGE_TWIN_CHANCE,
   REROLL_AFFIX_BASE_COST,
   SALVAGE_VALUES,
   buyCompanionBox,
+  canMergeItems,
   createEmptyGrid,
   createItemInstance,
   forgeTargetedItem,
@@ -131,6 +133,60 @@ describe('Pure Scrap & Forge Engine (Slice 1.0)', () => {
     if (discounted.ok) {
       expect(discounted.cost).toBe(getDiscountedForgeCost(BUY_COMPANION_BOX_BASE_COST, 0.2));
       expect(discounted.scrap).toBe(70 - discounted.cost);
+    }
+  });
+
+  it('applies ~55% Smart Scrap Forge merge-twin affinity strictly within the chosen category and never twin-boosts legendaries', () => {
+    expect(FORGE_TWIN_CHANCE).toBe(0.55);
+
+    let grid = createEmptyGrid();
+    const gridWeapon = createItemInstance(ITEMS_BY_ID.rogue_dagger, 'uncommon', 'g_dagger');
+    const gridArmor = createItemInstance(ITEMS_BY_ID.oak_buckler, 'common', 'g_buckler');
+    const legendaryRelic = createItemInstance(ITEMS_BY_ID.titan_core, 'legendary', 'g_leg_relic');
+    grid = placeItem(grid, gridWeapon, 0, 0, 0);
+    grid = placeItem(grid, gridArmor, 0, 2, 0);
+    grid = placeItem(grid, legendaryRelic, 2, 0, 0);
+
+    let seed = 80808;
+    const rng = () => {
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const trials = 300;
+    let exactDaggerTwins = 0;
+    for (let i = 0; i < trials; i++) {
+      const res = forgeTargetedItem(100, 'weapon', 3, rng, {
+        grid,
+        lootTray: [],
+        instanceId: `f_w_${i}`,
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        // Strictly stays in weapon category (never leaks armor/relic)
+        expect(res.item.category).toBe('weapon');
+        if (canMergeItems(gridWeapon, res.item)) {
+          exactDaggerTwins += 1;
+        }
+      }
+    }
+
+    // 55% direct twin channel + small additional hits from 1.8x weighted fallback -> ~52%–68%
+    const twinRatio = exactDaggerTwins / trials;
+    expect(twinRatio).toBeGreaterThan(0.48);
+    expect(twinRatio).toBeLessThan(0.72);
+
+    // Forging 'relic' when the only grid relic is Legendary never produces a mergeable twin for it
+    for (let i = 0; i < 60; i++) {
+      const relRes = forgeTargetedItem(100, 'relic', 9, rng, {
+        grid,
+        instanceId: `f_r_${i}`,
+      });
+      expect(relRes.ok).toBe(true);
+      if (relRes.ok) {
+        expect(relRes.item.category).toBe('relic');
+        expect(canMergeItems(legendaryRelic, relRes.item)).toBe(false);
+      }
     }
   });
 });

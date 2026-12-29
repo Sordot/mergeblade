@@ -191,6 +191,7 @@ export interface SavedRunSnapshot {
   companions: CompanionSystemState;
   scrap: number;
   pendingCompanionBoxes: number;
+  wavesWithoutMergeTwin?: number;
   roadChoices?: RoadChoice[];
   selectedRoadChoice?: RoadChoice | null;
   roadChoiceLocked?: boolean;
@@ -465,6 +466,7 @@ export function parseSavedRunSnapshot(raw: unknown): SavedRunSnapshot | null {
     companions: raw.companions as unknown as CompanionSystemState,
     scrap: toNonNegInt(raw.scrap, 0),
     pendingCompanionBoxes: toNonNegInt(raw.pendingCompanionBoxes, 0),
+    wavesWithoutMergeTwin: toNonNegInt(raw.wavesWithoutMergeTwin, 0),
     roadChoices: Array.isArray(raw.roadChoices) ? (raw.roadChoices as RoadChoice[]) : [],
     selectedRoadChoice: isObjectRecord(raw.selectedRoadChoice)
       ? (raw.selectedRoadChoice as unknown as RoadChoice)

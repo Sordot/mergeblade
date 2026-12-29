@@ -354,6 +354,35 @@ export const PARTICLE_TUNING = {
   hitGravityYNorm: 0.55,
 } as const;
 
+export const GUARD_CLASH_TUNING = {
+  /** Snappy easeOutCubic guard raise duration (~65ms). */
+  raiseSnapSec: 0.065,
+  /** Mirrors engine anti-turtle stance cap (read-only visual timing reference). */
+  maxStanceSec: 0.5,
+  /** Final ~0.12s before 0.50s stance expiry visually dips & cools the raised guard. */
+  decayLeadSec: 0.12,
+  /** Back-to-back Defend within 0.85s triggers alternating 2-hit combo re-snap. */
+  comboReSnapWindowSec: 0.85,
+  /** Crisp elastic re-brace spring duration on 2-hit combo re-snap. */
+  comboReSnapDurationSec: 0.11,
+  /** Perfect Defend obsidian-gold cross-star clash flash duration (~150ms). */
+  perfectClashDurationSec: 0.15,
+  /** Perfect Defend upward counter-ready deflection kick duration (~95ms). */
+  perfectKickDurationSec: 0.095,
+  /** Early Block heavy steel brace recoil duration (~130ms). */
+  earlyBlockDurationSec: 0.13,
+  /** Heavy / Boss signature Early Block recoil depth multiplier (+40%). */
+  earlyBlockHeavyStrainMult: 1.4,
+  /** Guard Shatter fractured obsidian-crimson ward flash duration (~170ms). */
+  guardShatterDurationSec: 0.17,
+  /** Guard Shatter staggered weapon drop duration (~180ms). */
+  guardShatterDropDurationSec: 0.18,
+  /** Combo-safe reticle clearance floor: foreground clash VFX stays strictly at y >= h * 0.58. */
+  lowerBandMinYFrac: 0.58,
+  /** Streak threshold that boosts Perfect Defend sparks (+4) & bottom-corner gold rim-glints. */
+  streakBoostThreshold: 3,
+} as const;
+
 /**
  * Computes a viewport-height-based reference scale (capped cleanly for large displays)
  * so enemy size, road perspective, telegraph rings, and weapon rig preserve strict

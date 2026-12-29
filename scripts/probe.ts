@@ -397,6 +397,8 @@ function optimizeGridBetweenWaves(
   if (scrap >= 35) {
     const forged = forgeTargetedItem(scrap, waveNumber % 2 === 1 ? 'weapon' : 'relic', waveNumber, rng, {
       instanceId: `probe_forged_${seqRef.value++}`,
+      grid,
+      lootTray: queue,
     });
     if (forged.ok) {
       scrap = forged.scrap;
@@ -486,6 +488,7 @@ export function runFullBiomeProbe(
   ]);
   let scrap = 0;
   let merges = 0;
+  let wavesWithoutMergeTwin = 0;
   let totalKills = 0;
   let wavesCleared = 0;
   let perfectDefends = 0;
@@ -689,7 +692,11 @@ export function runFullBiomeProbe(
       guaranteedMinRarity: chosenRoad?.bonusClearMinRarity,
       rarityBoost: ascMods.rarityBoost,
       lootBias: biome.lootBias,
+      grid,
+      lootTray: [],
+      wavesWithoutMergeTwin,
     });
+    wavesWithoutMergeTwin = rewardBundle.hadMergeTwin ? 0 : wavesWithoutMergeTwin + 1;
     scrap +=
       Math.round(rewardBundle.scrapReward * ascMods.scrapRewardMultiplier) +
       Math.round((chosenRoad?.bonusClearScrap ?? 0) * (biome.lootBias.scrapMultiplier ?? 1));
@@ -940,6 +947,7 @@ export function runEndlessWave20Probe(
   ]);
   let scrap = classDef.passive.startingScrapBonus;
   let merges = 0;
+  let wavesWithoutMergeTwin = 0;
   let highestWaveCleared = 0;
   const milestones: EndlessMilestoneResult[] = [];
   const dt = 1 / 60;
@@ -1097,7 +1105,11 @@ export function runEndlessWave20Probe(
       idPrefix: `endless_w${wave}`,
       bonusItemCount: chosenRoad?.bonusClearItems ?? 0,
       guaranteedMinRarity: isBoss ? 'epic' : chosenRoad?.bonusClearMinRarity,
+      grid,
+      lootTray: [],
+      wavesWithoutMergeTwin,
     });
+    wavesWithoutMergeTwin = rewardBundle.hadMergeTwin ? 0 : wavesWithoutMergeTwin + 1;
     scrap +=
       rewardBundle.scrapReward +
       (chosenRoad?.bonusClearScrap ?? 0) +

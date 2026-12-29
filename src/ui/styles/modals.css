@@ -1268,7 +1268,36 @@
 .summary-build-sets {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
+}
+
+.summary-build-pills .hud-stat-pill {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(12, 8, 20, 0.92);
+  border: 1px solid var(--border-obsidian);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-build-sets .set-bonus-pill {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: rgba(166, 116, 27, 0.34);
+  border: 1px solid var(--gold-line-strong);
+  color: var(--gold-gleam);
+  white-space: nowrap;
+}
+
+.wave-result-btn--accent {
+  border-color: rgba(192, 132, 252, 0.72);
+  background: linear-gradient(180deg, #6d28d9 0%, #3b146b 100%);
+  color: #faf5ff;
 }
 
 .run-summary-actions {
@@ -1339,7 +1368,7 @@
   position: relative;
   overflow: hidden;
   width: 100%;
-  max-width: 452px;
+  max-width: 492px;
   border-radius: 18px;
   padding: 18px 18px 20px;
   text-align: center;
@@ -1771,7 +1800,7 @@
   justify-content: center;
   align-items: stretch;
   gap: 10px;
-  margin: 6px 0 4px;
+  margin: 10px 0 4px;
   width: 100%;
   perspective: 640px;
 }
@@ -1793,14 +1822,16 @@
 
 .chest-item-tile {
   position: relative;
-  flex: 1 1 116px;
-  max-width: 142px;
+  flex: 1 1 124px;
+  min-width: 0;
+  max-width: 152px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
-  padding: 14px 10px 10px;
+  gap: 6px;
+  padding: 16px 8px 10px;
   border-radius: 13px;
   border: 2px solid;
   box-shadow:
@@ -1808,6 +1839,15 @@
     0 4px 0 rgba(8, 5, 14, 0.72),
     0 8px 18px rgba(0, 0, 0, 0.45);
   animation: chestCardArcOut 360ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
+}
+
+.chest-item-foil {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .chest-item-tile--flare-rare {
@@ -1874,6 +1914,8 @@
 }
 
 .chest-item-icon-socket {
+  position: relative;
+  z-index: 1;
   width: 44px;
   height: 44px;
   border-radius: 10px;
@@ -1898,26 +1940,53 @@
 }
 
 .chest-item-name {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
   font-size: 13.5px;
   font-weight: 800;
   line-height: 1.2;
+  overflow-wrap: break-word;
   text-shadow: 0 1.5px 0 rgba(8, 5, 14, 0.85);
 }
 
+.chest-item-stats {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .chest-item-stat {
-  display: inline-block;
-  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 2.5px 6px;
   border-radius: 6px;
-  background: rgba(8, 5, 14, 0.56);
+  background: rgba(8, 5, 14, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
   color: #fffbeb;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chest-item-rarity {
+  position: relative;
+  z-index: 1;
   font-size: 12px;
   font-weight: 900;
   text-transform: uppercase;

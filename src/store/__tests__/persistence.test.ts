@@ -98,6 +98,12 @@ describe('Versioned localStorage Persistence (persistence.ts)', () => {
     expect(loaded?.waveNumber).toBe(3);
     expect(loaded?.scrap).toBe(55);
     expect(loaded?.runStats.highestRarity).toBe('epic');
+    // Backwards-compatible hydration when wavesWithoutMergeTwin is omitted in legacy snapshots
+    expect(loaded?.wavesWithoutMergeTwin).toBe(0);
+
+    // Explicit non-zero wavesWithoutMergeTwin round-trips cleanly
+    expect(saveActiveRun({ ...snapshot, wavesWithoutMergeTwin: 1 }, storage)).toBe(true);
+    expect(loadSavedRun(storage)?.wavesWithoutMergeTwin).toBe(1);
 
     // Corrupt JSON returns null
     storage.setItem(RUN_STORAGE_KEY, '<<<broken>>>');

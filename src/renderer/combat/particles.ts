@@ -182,6 +182,111 @@ export function spawnBurstParticles(
   }
 }
 
+/**
+ * Writes a single subtle upward-drifting arcane/gold mote from an Epic or Legendary
+ * foreground weapon tip into the existing fixed `HitParticlePool` (zero heap allocation).
+ */
+export function spawnWeaponTipMote(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  color: string,
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
+
+  let slot: HitParticle;
+  if (pool.activeCount < capacity) {
+    slot = pool.items[pool.activeCount];
+    pool.activeCount += 1;
+  } else {
+    slot = pool.items[pool.overwriteCursor % capacity];
+    pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+  }
+
+  slot.xNorm = xNorm + (Math.random() - 0.5) * 0.018;
+  slot.yNorm = yNorm;
+  slot.vxNorm = (Math.random() - 0.5) * 0.024;
+  slot.vyNorm = -0.09 - Math.random() * 0.05;
+  slot.size = 1.7 + Math.random() * 1.1;
+  slot.color = color;
+  slot.elapsed = 0;
+  slot.duration = 0.42 + Math.random() * 0.16;
+}
+
+/**
+ * Emits directional lower-foreground sparks into the fixed `HitParticlePool` (zero allocations)
+ * for Perfect Defend diagonal deflections, Early Block flat steel brace sparks, or Guard Shatter bursts.
+ * All spawn origins are strictly clamped to `yNorm >= 0.62` to preserve upper enemy reticle clearance.
+ */
+export function spawnForegroundClashSparks(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  style: 'perfect' | 'early_block' | 'guard_shatter',
+  count: number,
+  options?: { heavy?: boolean; paritySign?: number },
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0 || count <= 0) return;
+
+  const clampedY = Math.max(0.62, Math.min(0.92, yNorm));
+  const parity = options?.paritySign ?? 1;
+  const heavy = Boolean(options?.heavy);
+
+  for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+    }
+
+    const frac = count > 1 ? i / (count - 1) : 0.5;
+    if (style === 'perfect') {
+      // Crisp diagonal fan spraying off the deflected blade edge (lower-to-sideways arc)
+      const baseAngle = parity >= 0 ? -Math.PI * 0.22 : -Math.PI * 0.78;
+      const spread = (frac - 0.5) * 1.45 + (Math.random() - 0.5) * 0.2;
+      const speed = 0.2 + Math.random() * 0.26;
+      slot.xNorm = xNorm + (Math.random() - 0.5) * 0.03;
+      slot.yNorm = clampedY;
+      slot.vxNorm = Math.cos(baseAngle + spread) * speed;
+      slot.vyNorm = Math.min(0.18, Math.sin(baseAngle + spread) * speed * 0.68);
+      slot.size = i % 3 === 0 ? 3.2 : 2.1 + Math.random() * 1.2;
+      slot.color = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe793' : '#f5c84c';
+      slot.elapsed = 0;
+      slot.duration = 0.22 + Math.random() * 0.14;
+    } else if (style === 'early_block') {
+      // Short muted steel-slate sparks spraying flatly sideways along the braced weapon flat
+      const side = i % 2 === 0 ? 1 : -1;
+      const speed = 0.14 + Math.random() * 0.16;
+      slot.xNorm = xNorm + side * (0.015 + Math.random() * 0.02);
+      slot.yNorm = clampedY + (Math.random() - 0.5) * 0.02;
+      slot.vxNorm = side * speed;
+      slot.vyNorm = 0.02 + Math.random() * 0.09;
+      slot.size = 1.9 + Math.random() * 1.1;
+      slot.color =
+        heavy && i % 3 === 0 ? '#fb7185' : i % 2 === 0 ? '#e2e8f0' : '#94a3b8';
+      slot.elapsed = 0;
+      slot.duration = 0.18 + Math.random() * 0.1;
+    } else {
+      // Fractured crimson-obsidian shatter sparks bursting outward and downward
+      const angle = Math.PI * 0.1 + frac * Math.PI * 0.8 + (Math.random() - 0.5) * 0.25;
+      const speed = 0.18 + Math.random() * 0.22;
+      slot.xNorm = xNorm + (Math.random() - 0.5) * 0.03;
+      slot.yNorm = clampedY;
+      slot.vxNorm = Math.cos(angle) * speed * (i % 2 === 0 ? 1 : -1);
+      slot.vyNorm = -0.04 + Math.sin(angle) * speed * 0.45;
+      slot.size = 2.4 + Math.random() * 1.5;
+      slot.color = i % 3 === 0 ? '#a855f7' : i % 2 === 0 ? '#fb7185' : '#ef4444';
+      slot.elapsed = 0;
+      slot.duration = 0.24 + Math.random() * 0.12;
+    }
+  }
+}
+
 export function updateHitParticles(pool: HitParticlePool, vfxDt: number): void {
   const items = pool.items;
   let i = 0;

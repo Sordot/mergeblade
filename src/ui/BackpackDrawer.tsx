@@ -33,6 +33,7 @@ import { useGameStore } from '../store/gameStore';
 import { BackpackGrid } from './BackpackGrid';
 import { ItemInspector, formatAffixLabel } from './ItemInspector';
 import { LootTray, MiniPolyomino } from './LootTray';
+import { PlayerStatsPane } from './PlayerStatsPane';
 import { RouteStrip } from './RouteStrip';
 import {
   buildTooltipPrimaryStats,
@@ -282,9 +283,11 @@ export function BackpackDrawer() {
   const restartWave = useGameStore((state) => state.restartWave);
   const claimRewardCompanionBox = useGameStore((state) => state.claimRewardCompanionBox);
   const markTutorialSeen = useGameStore((state) => state.markTutorialSeen);
+  const setPreviewLoadoutDelta = useGameStore((state) => state.setPreviewLoadoutDelta);
 
   const [activeTab, setActiveTab] = useState<'backpack' | 'forge'>('backpack');
   const [hoveredItem, setHoveredItem] = useState<HoveredItemInfo | null>(null);
+  const [isBeamHovered, setIsBeamHovered] = useState(false);
   const [anvilFlashKey, setAnvilFlashKey] = useState<
     'weapon' | 'armor' | 'relic' | 'companion' | null
   >(null);
@@ -474,6 +477,7 @@ export function BackpackDrawer() {
   useEffect(() => {
     if (!isBagOpen || dragSession?.isDragging) {
       setHoveredItem(null);
+      setIsBeamHovered(false);
     }
   }, [isBagOpen, dragSession?.isDragging]);
 
@@ -708,6 +712,7 @@ export function BackpackDrawer() {
       }
 
       cachedGridRectRef.current = null;
+      setPreviewLoadoutDelta(null);
       updateHoverCell(null);
       updateDragSession(null);
     },
@@ -722,6 +727,7 @@ export function BackpackDrawer() {
       placeFromTray,
       resolveHoverCell,
       selectItem,
+      setPreviewLoadoutDelta,
       swapGridItem,
       triggerInvalidShake,
       updateDragSession,
@@ -738,10 +744,11 @@ export function BackpackDrawer() {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
       cachedGridRectRef.current = null;
+      setPreviewLoadoutDelta(null);
       updateHoverCell(null);
       updateDragSession(null);
     },
-    [cancelGhostRaf, updateDragSession, updateHoverCell],
+    [cancelGhostRaf, setPreviewLoadoutDelta, updateDragSession, updateHoverCell],
   );
 
   const preview = useMemo(
@@ -778,40 +785,16 @@ export function BackpackDrawer() {
     return action ? previewLoadoutDelta(grid, action, selectedClassId, loadout) : null;
   }, [grid, preview, dragSession, selectedClassId, loadout]);
 
-  const renderStatPill = (
-    label: string,
-    currentText: string,
-    nextText: string,
-    deltaVal: number,
-    deltaText: string,
-    extraClass: string = '',
-  ) => {
-    const hasDelta = loadoutDelta !== null && Math.abs(deltaVal) > 0.0005;
-    const isUp = deltaVal > 0;
-    const cls = [
-      'drawer-stat-pill',
-      extraClass,
-      hasDelta ? (isUp ? 'drawer-stat-pill--delta-up' : 'drawer-stat-pill--delta-down') : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return (
-      <span className={cls}>
-        {label}{' '}
-        {hasDelta ? (
-          <>
-            {currentText}→{nextText}{' '}
-            <span className={isUp ? 'stat-delta-val--up' : 'stat-delta-val--down'}>
-              ({isUp ? '+' : ''}
-              {deltaText})
-            </span>
-          </>
-        ) : (
-          currentText
-        )}
-      </span>
-    );
-  };
+  // Publish cell-boundary-quantized drag stat deltas to PlayerStatsPane (0 per-pixel store commits)
+  useEffect(() => {
+    setPreviewLoadoutDelta(loadoutDelta);
+  }, [loadoutDelta, setPreviewLoadoutDelta]);
+
+  useEffect(() => {
+    return () => {
+      setPreviewLoadoutDelta(null);
+    };
+  }, [setPreviewLoadoutDelta]);
 
   const campBonuses = useMemo(() => getCampBonuses(meta), [meta]);
   const effectiveForgeDiscount = tinkerDiscountActive
@@ -840,7 +823,7 @@ export function BackpackDrawer() {
   );
 
   const hoverTooltipData = useMemo(() => {
-    if (!hoveredItem || dragSession?.isDragging || !isBagOpen) return null;
+    if (!hoveredItem || isBeamHovered || dragSession?.isDragging || !isBagOpen) return null;
     const placedOnGrid =
       hoveredItem.source === 'grid' ? grid.items[hoveredItem.item.instanceId] : undefined;
     const item = placedOnGrid ?? hoveredItem.item;
@@ -909,6 +892,7 @@ export function BackpackDrawer() {
     };
   }, [
     hoveredItem,
+    isBeamHovered,
     dragSession?.isDragging,
     isBagOpen,
     grid,
@@ -997,82 +981,11 @@ export function BackpackDrawer() {
             </div>
           </div>
 
-          {/* Row 2: Compact RouteStrip + Single-Line Live Loadout Stats & Set Bonuses */}
+          {/* Row 2: Compact RouteStrip + Mobile-Only Collapsible PlayerStatsPane */}
           <RouteStrip />
 
-          <div className="drawer-loadout-strip" aria-label="Live loadout stats summary">
-            {renderStatPill(
-              'ATK',
-              `${loadout.totalAttackDamage}`,
-              `${loadoutDelta?.after.totalAttackDamage ?? loadout.totalAttackDamage}`,
-              loadoutDelta?.attackDamage ?? 0,
-              `${loadoutDelta?.attackDamage ?? 0}`,
-            )}
-            {renderStatPill(
-              'HP',
-              `${loadout.maxHp}`,
-              `${loadoutDelta?.after.maxHp ?? loadout.maxHp}`,
-              loadoutDelta?.maxHp ?? 0,
-              `${loadoutDelta?.maxHp ?? 0}`,
-            )}
-            {renderStatPill(
-              'CRIT',
-              `${Math.round(loadout.critChance * 100)}%`,
-              `${Math.round((loadoutDelta?.after.critChance ?? loadout.critChance) * 100)}%`,
-              Math.round((loadoutDelta?.critChance ?? 0) * 100),
-              `${Math.round((loadoutDelta?.critChance ?? 0) * 100)}%`,
-            )}
-            {renderStatPill(
-              'ARM',
-              `${loadout.totalArmor}`,
-              `${loadoutDelta?.after.totalArmor ?? loadout.totalArmor}`,
-              loadoutDelta?.totalArmor ?? 0,
-              `${loadoutDelta?.totalArmor ?? 0}`,
-            )}
-            {renderStatPill(
-              'PUN',
-              `${loadout.punishDamageMultiplier.toFixed(2)}x`,
-              `${(loadoutDelta?.after.punishDamageMultiplier ?? loadout.punishDamageMultiplier).toFixed(2)}x`,
-              loadoutDelta?.punishDamageMultiplier ?? 0,
-              `${(loadoutDelta?.punishDamageMultiplier ?? 0).toFixed(2)}x`,
-            )}
-            {renderStatPill(
-              '⚡SYN',
-              `${loadout.activeSynergies.length}`,
-              `${loadoutDelta?.after.activeSynergies.length ?? loadout.activeSynergies.length}`,
-              loadoutDelta?.synergyCount ?? 0,
-              `${loadoutDelta?.synergyCount ?? 0}`,
-              loadout.activeSynergies.length > 0 ? 'drawer-stat-pill--synergy' : '',
-            )}
-            {loadout.activeSetBonuses.map((bonus) => (
-              <span
-                key={bonus.id}
-                className="set-bonus-pill"
-                title={`${bonus.name}: ${bonus.description}`}
-              >
-                ★ {bonus.name}
-              </span>
-            ))}
-            {loadout.statusProfile.burnChance > 0 && (
-              <span className="drawer-stat-pill">
-                🔥{Math.round(loadout.statusProfile.burnChance * 100)}%
-              </span>
-            )}
-            {loadout.statusProfile.chillChance > 0 && (
-              <span className="drawer-stat-pill">
-                ❄️{Math.round(loadout.statusProfile.chillChance * 100)}%
-              </span>
-            )}
-            {loadout.statusProfile.bleedChance > 0 && (
-              <span className="drawer-stat-pill">
-                🩸{Math.round(loadout.statusProfile.bleedChance * 100)}%
-              </span>
-            )}
-            {loadout.statusProfile.shockChance > 0 && (
-              <span className="drawer-stat-pill">
-                ⚡{Math.round(loadout.statusProfile.shockChance * 100)}%
-              </span>
-            )}
+          <div className="drawer-mobile-stats-wrap">
+            <PlayerStatsPane variant="drawer-inline" defaultCollapsed statDeltas={loadoutDelta} />
           </div>
         </div>
 
@@ -1200,6 +1113,7 @@ export function BackpackDrawer() {
                 preview={preview}
                 hoveredItem={hoveredItem}
                 onHoverItem={handleHoverItem}
+                onBeamHoverChange={setIsBeamHovered}
                 onStartGridDrag={startGridDrag}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}

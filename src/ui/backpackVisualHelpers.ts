@@ -344,18 +344,86 @@ export function getItemSetTags(item: ItemInstance, grid: GridState): ItemSetTagI
 }
 
 /**
- * Compact midpoint chip text (`<= 6` chars) for Focus-Mode SVG Synergy Beams.
+ * Formats specific, non-abbreviated multiplier text for a single hovered Synergy Beam
+ * (e.g. `"+0.15× Punish • +4% Crit"`, `"+10.8% Weapon DMG"`, `"+15% Armor & Max HP"`).
+ */
+export function formatSynergyBeamDetail(rawLabel: string): string {
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return '⚡ Synergy Bonus';
+  if (trimmed.includes('0.15x Punish & +4% Crit')) {
+    return '+0.15× Punish • +4% Crit';
+  }
+  if (trimmed.includes('0.15x Punish')) {
+    return '+0.15× Punish DMG';
+  }
+  if (trimmed.includes('15% Armor & HP')) {
+    return '+15% Armor & Max HP';
+  }
+  if (trimmed.includes('Elemental')) {
+    return '+5% Elem. Proc';
+  }
+  return trimmed.replace(/(\d)x\b/g, '$1×');
+}
+
+/**
+ * Compact fallback label formatter retained for backwards-compatible callers/tests.
  */
 export function summarizeSynergyBeamLabel(rawLabel: string): string {
-  if (rawLabel.includes('10.8%')) return '+10.8%';
-  if (rawLabel.includes('9%') || rawLabel.includes('4.5%') || rawLabel.includes('2.25%')) {
-    const match = rawLabel.match(/\+\d+(\.\d+)?%/);
-    return match ? match[0] : '+DMG';
+  return formatSynergyBeamDetail(rawLabel);
+}
+
+export interface SynergyBeamSegment {
+  readonly key: string;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
+/**
+ * Pure geometric hit-test in `0..700` SVG grid coordinates finding the closest hovered
+ * synergy beam shaft / midpoint node without intercepting item center clicks or drags.
+ */
+export function findHoveredSynergyBeam<T extends SynergyBeamSegment>(
+  svgX: number,
+  svgY: number,
+  beams: readonly T[],
+): T | null {
+  if (beams.length === 0) return null;
+
+  let bestBeam: T | null = null;
+  let bestScore = Infinity;
+
+  for (let i = 0; i < beams.length; i++) {
+    const b = beams[i];
+    const dx = b.x2 - b.x1;
+    const dy = b.y2 - b.y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1) continue;
+
+    const midX = (b.x1 + b.x2) * 0.5;
+    const midY = (b.y1 + b.y2) * 0.5;
+    const midDist = Math.hypot(svgX - midX, svgY - midY);
+
+    const rawT = ((svgX - b.x1) * dx + (svgY - b.y1) * dy) / lenSq;
+    // Keep item center anchors (t < 0.22 or t > 0.78) reserved for item hover tooltips
+    const onInteriorShaft = rawT >= 0.22 && rawT <= 0.78;
+    const clampedT = Math.max(0.22, Math.min(0.78, rawT));
+    const projX = b.x1 + clampedT * dx;
+    const projY = b.y1 + clampedT * dy;
+    const shaftDist = Math.hypot(svgX - projX, svgY - projY);
+
+    const hitsMidNode = midDist <= 24;
+    const hitsShaft = onInteriorShaft && shaftDist <= 18;
+    if (!hitsMidNode && !hitsShaft) continue;
+
+    // Prefer direct midpoint-node proximity when multiple beams share a hub item
+    const score = Math.min(midDist * 0.85, shaftDist);
+    if (score < bestScore) {
+      bestScore = score;
+      bestBeam = b;
+    }
   }
-  if (rawLabel.includes('15% Armor')) return '+15% DEF';
-  if (rawLabel.includes('0.15x Punish & +4%')) return '+PUN/CRT';
-  if (rawLabel.includes('0.15x Punish')) return '+0.15×';
-  if (rawLabel.includes('6% Crit')) return '+6% CRT';
-  if (rawLabel.includes('5% Elemental')) return '+5% ELM';
-  return '⚡ SYN';
+
+  return bestBeam;
 }

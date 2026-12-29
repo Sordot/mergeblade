@@ -114,6 +114,8 @@ export class ProceduralSfxEngine {
   private jitterCursor = 0;
   private fallbackStreak = 0;
   private pendingSignatureStrike = false;
+  private pendingGuardOutcome = false;
+  private lastGuardRaiseMs = 0;
 
   public getActiveVoiceCount(): number {
     return this.activeVoices.length;
@@ -537,18 +539,79 @@ export class ProceduralSfxEngine {
     });
   }
 
-  public playBlock(perfect: boolean, defenseStreak: number = 1): void {
+  /**
+   * Short, tight metallic-and-leather draw flick (~55ms, low volume, priority 1)
+   * when raising defensive guard so rapid combo taps stay crisp and non-fatiguing.
+   */
+  public playGuardRaise(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.04);
+      this.playFilteredNoise(
+        ctx,
+        now,
+        0.042,
+        'bandpass',
+        1850 * j,
+        2.2,
+        0.075 * master,
+        'white',
+        1,
+      );
+      this.playTone(ctx, now, 0.055, 390 * j, 640 * j, 'triangle', 0.068 * master, 1);
+    });
+  }
+
+  public playBlock(
+    perfect: boolean,
+    defenseStreak: number = 1,
+    heavyImpact: boolean = false,
+  ): void {
     this.withActiveContext((ctx, now, master) => {
       if (perfect) {
         const mult = getStreakPitchMultiplier(defenseStreak);
         const root = 587.33 * mult;
+        // Crisp steel-on-steel clash transient + resonant parry ring + shimmering gold overtone
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.045,
+          'highpass',
+          2650 * this.nextJitter(0.03),
+          1.6,
+          0.11 * master,
+          'white',
+          3,
+        );
         this.playTone(ctx, now, 0.32, root, root, 'sine', 0.19 * master, 3);
         this.playTone(ctx, now, 0.26, root * 1.5, root * 1.498, 'triangle', 0.15 * master, 3);
-        this.playTone(ctx, now + 0.02, 0.34, root * 2.0, root * 1.996, 'sine', 0.09 * master, 3);
+        this.playTone(ctx, now + 0.02, 0.34, root * 2.0, root * 1.996, 'sine', 0.1 * master, 3);
       } else {
+        // Distinctly heavier, duller iron-plate brace thud (deeper strain on heavyImpact)
         const j = this.nextJitter(0.045);
-        this.playTone(ctx, now, 0.13, 185 * j, 82, 'triangle', 0.2 * master, 2);
-        this.playFilteredNoise(ctx, now, 0.08, 'lowpass', 720 * j, 1.2, 0.12 * master, 'pink', 2);
+        const bodyFreq = heavyImpact ? 132 * j : 158 * j;
+        const filterCutoff = heavyImpact ? 340 * j : 440 * j;
+        this.playTone(ctx, now, 0.135, bodyFreq, 64, 'triangle', (heavyImpact ? 0.24 : 0.21) * master, 2);
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.095,
+          'lowpass',
+          filterCutoff,
+          1.1,
+          (heavyImpact ? 0.21 : 0.16) * master,
+          'pink',
+          2,
+        );
+        this.playTone(
+          ctx,
+          now + 0.008,
+          0.055,
+          (heavyImpact ? 255 : 310) * j,
+          185 * j,
+          'triangle',
+          0.075 * master,
+          2,
+        );
       }
     });
   }
@@ -581,12 +644,24 @@ export class ProceduralSfxEngine {
     });
   }
 
-  public playGuardCrush(): void {
+  /**
+   * Crisp brittle obsidian fracture transient layered over heavy impact when an
+   * expired/whiffed or crushed guard shatters.
+   */
+  public playGuardShatter(): void {
     this.withActiveContext((ctx, now, master) => {
-      this.playFilteredNoise(ctx, now, 0.24, 'bandpass', 640, 0.9, 0.28 * master, 'pink', 3);
-      this.playTone(ctx, now, 0.28, 170, 52, 'sawtooth', 0.24 * master, 3);
-      this.playTone(ctx, now + 0.03, 0.18, 920, 260, 'square', 0.1 * master, 3);
+      const j = this.nextJitter(0.03);
+      // Brittle obsidian fracture crack
+      this.playFilteredNoise(ctx, now, 0.09, 'highpass', 2150 * j, 1.8, 0.17 * master, 'white', 3);
+      this.playTone(ctx, now, 0.095, 1180 * j, 340 * j, 'triangle', 0.13 * master, 3);
+      // Heavy body shatter thud
+      this.playFilteredNoise(ctx, now, 0.2, 'lowpass', 520 * j, 0.9, 0.25 * master, 'pink', 3);
+      this.playTone(ctx, now, 0.25, 165 * j, 52, 'sawtooth', 0.23 * master, 3);
     });
+  }
+
+  public playGuardCrush(): void {
+    this.playGuardShatter();
   }
 
   public playPlayerHit(): void {
@@ -1056,19 +1131,25 @@ export class ProceduralSfxEngine {
             this.playAttack(event.kind, event.crit, Boolean(event.isPunish), event.weaponArchetype);
           }
           break;
+        case 'player_defend_start':
+          this.pendingGuardOutcome = true;
+          this.lastGuardRaiseMs = Date.now();
+          this.playGuardRaise();
+          break;
         case 'enemy_damaged':
           if (event.staggerAddedSec && event.staggerAddedSec >= 0.08) {
             this.playHeavyStagger();
           }
           break;
         case 'player_blocked': {
+          this.pendingGuardOutcome = false;
           if (event.perfect) {
             this.fallbackStreak += 1;
           } else {
             this.fallbackStreak = 0;
           }
           const streak = explicitDefenseStreak ?? this.fallbackStreak;
-          this.playBlock(event.perfect, streak);
+          this.playBlock(event.perfect, streak, Boolean(event.heavyImpact));
           if (this.pendingSignatureStrike) {
             this.pendingSignatureStrike = false;
             this.playBossSignatureImpact();
@@ -1085,17 +1166,26 @@ export class ProceduralSfxEngine {
         case 'counter_shattered':
           this.playArmorCracked();
           break;
-        case 'player_hit':
+        case 'player_hit': {
           this.fallbackStreak = 0;
-          this.playPlayerHit();
+          const isGuardShatter =
+            this.pendingGuardOutcome && Date.now() - this.lastGuardRaiseMs <= 850;
+          this.pendingGuardOutcome = false;
+          if (isGuardShatter) {
+            this.playGuardShatter();
+          } else {
+            this.playPlayerHit();
+          }
           if (this.pendingSignatureStrike) {
             this.pendingSignatureStrike = false;
             this.playBossSignatureImpact();
           }
           break;
+        }
         case 'player_defeated':
           this.fallbackStreak = 0;
           this.pendingSignatureStrike = false;
+          this.pendingGuardOutcome = false;
           this.playDefeatStinger();
           break;
         case 'enemy_telegraph_start':
@@ -1116,15 +1206,18 @@ export class ProceduralSfxEngine {
           break;
         case 'enemy_defeated':
           this.pendingSignatureStrike = false;
+          this.pendingGuardOutcome = false;
           this.playEnemyDefeated();
           break;
         case 'wave_outro_start':
+          this.pendingGuardOutcome = false;
           this.playWaveOutro();
           break;
         case 'boss_enraged':
           this.playBossEnraged();
           break;
         case 'run_victory':
+          this.pendingGuardOutcome = false;
           this.playRunVictory();
           break;
         default:

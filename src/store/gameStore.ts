@@ -31,6 +31,7 @@ export {
   type GameState,
   type GameStore,
   type MergeEffectEvent,
+  type PlayerStatDelta,
   type RunStats,
   type SelectedItem,
 } from './slices/types';

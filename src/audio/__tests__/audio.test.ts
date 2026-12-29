@@ -183,6 +183,11 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
 
     expect(() => {
       sfx.unlock();
+      sfx.playGuardRaise();
+      sfx.playBlock(true, 3);
+      sfx.playBlock(false, 0, false);
+      sfx.playBlock(false, 0, true);
+      sfx.playGuardShatter();
       sfx.playCombatEvents(sampleEvents, 4);
       sfx.playHoverTick();
       sfx.playGridSnap();
@@ -453,5 +458,157 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     expect(ceremonySfx.getActiveVoiceCount()).toBe(0);
     expect(createdNodes.every((n) => n.disconnected)).toBe(true);
     unsubDuck();
+  });
+
+  it('differentiates playGuardRaise, Perfect Defend steel chime, Early Block plate thud (std/heavy), and Guard Shatter while obeying voice cap & buffer reuse', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const filterLog: Array<{ type: BiquadFilterType; freq: number }> = [];
+
+    const makeParam = (onSet?: (v: number) => void) => ({
+      value: 1,
+      setValueAtTime: (v: number) => {
+        if (onSet) onSet(v);
+      },
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => {
+        const entry: { type: BiquadFilterType; freq: number } = { type: 'lowpass', freq: 0 };
+        filterLog.push(entry);
+        return {
+          get type() {
+            return entry.type;
+          },
+          set type(v: BiquadFilterType) {
+            entry.type = v;
+          },
+          frequency: makeParam((f) => {
+            entry.freq = f;
+          }),
+          Q: makeParam(),
+          connect: () => {},
+          disconnect: () => {},
+        };
+      },
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const clashSfx = new ProceduralSfxEngine();
+    clashSfx.setMuted(false);
+    clashSfx.setVolume(0.75);
+    clashSfx.bindContextForTest(mockCtx);
+
+    const flushVoices = () => {
+      for (const n of createdNodes) {
+        if (n.onended) n.onended();
+      }
+    };
+
+    // 1. Guard raise: short low-priority bandpass draw flick (2 voices)
+    filterLog.length = 0;
+    clashSfx.playGuardRaise();
+    expect(clashSfx.getActiveVoiceCount()).toBe(2);
+    expect(filterLog[0]?.type).toBe('bandpass');
+    flushVoices();
+
+    // 2. Perfect Defend: bright highpass steel clash + 3-partial ringing chord (4 voices)
+    filterLog.length = 0;
+    clashSfx.playBlock(true, 3, false);
+    expect(clashSfx.getActiveVoiceCount()).toBe(4);
+    expect(filterLog[0]?.type).toBe('highpass');
+    expect(filterLog[0]?.freq).toBeGreaterThan(2000);
+    flushVoices();
+
+    // 3. Early Block (standard vs heavy): lowpass duller iron-plate thud (deeper cutoff on heavyImpact)
+    filterLog.length = 0;
+    clashSfx.playBlock(false, 0, false);
+    const stdCutoff = filterLog[0]?.freq ?? 0;
+    expect(filterLog[0]?.type).toBe('lowpass');
+    flushVoices();
+
+    filterLog.length = 0;
+    clashSfx.playBlock(false, 0, true);
+    const heavyCutoff = filterLog[0]?.freq ?? 0;
+    expect(filterLog[0]?.type).toBe('lowpass');
+    expect(heavyCutoff).toBeLessThan(stdCutoff);
+    flushVoices();
+
+    // 4. Guard Shatter via combat event stream (player_defend_start followed by raw player_hit)
+    filterLog.length = 0;
+    clashSfx.playCombatEvents([
+      { type: 'player_defend_start' },
+      { type: 'player_hit', rawDamage: 24, mitigatedDamage: 4, shieldAbsorbed: 0, hpDamage: 20 },
+    ]);
+    expect(filterLog.some((f) => f.type === 'highpass' && f.freq > 1800)).toBe(true);
+    expect(filterLog.some((f) => f.type === 'lowpass' && f.freq < 650)).toBe(true);
+    expect(clashSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // 5. Stress burst across all defend cues never exceeds 12 voices or allocates extra buffers
+    for (let i = 0; i < 8; i++) {
+      clashSfx.playGuardRaise();
+      clashSfx.playBlock(i % 2 === 0, i + 1, i % 3 === 0);
+      clashSfx.playGuardShatter();
+      expect(clashSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    }
+    expect(createdBuffers).toHaveLength(2);
+
+    flushVoices();
+    expect(clashSfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
   });
 });

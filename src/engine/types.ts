@@ -751,6 +751,8 @@ export interface WaveRewardRarityOdds {
   readonly legendary: number;
 }
 
+export type BackpackGrid = GridState;
+
 export interface WaveRewardOptions {
   idPrefix?: string;
   /** Extra bonus items granted by Camp upgrades, Elite Ambushes, or Boss kills. */
@@ -763,6 +765,12 @@ export interface WaveRewardOptions {
   rarityBoost?: number;
   /** Optional Biome-specific category & rarity loot bias. */
   lootBias?: BiomeLootBias;
+  /** Optional current 7x7 grid for Grid-Aware Smart Loot & 2.0x discovery affinity. */
+  grid?: GridState;
+  /** Optional unplaced Loot Tray items (avoids feeding a 3rd unmerged copy when a pair already exists). */
+  lootTray?: readonly ItemInstance[];
+  /** Consecutive cleared waves without receiving a mergeable twin (`>= 1` triggers 100% pity). */
+  wavesWithoutMergeTwin?: number;
 }
 
 export interface WaveRewardBundle {
@@ -770,6 +778,8 @@ export interface WaveRewardBundle {
   items: ItemInstance[];
   companionBoxCount: number;
   scrapReward: number;
+  /** True when at least one dropped item can immediately merge with a non-Legendary item on `options.grid`. */
+  hadMergeTwin: boolean;
 }
 
 export type CampUpgradeId =

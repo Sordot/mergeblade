@@ -182,7 +182,13 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           guaranteedMinRarity: state.ascensionLevel > 0 ? 'epic' : 'rare',
           rarityBoost: ascMods.rarityBoost,
           lootBias: BIOMES_BY_ID[state.biomeId]?.lootBias,
+          grid: state.grid,
+          lootTray: state.lootTray,
+          wavesWithoutMergeTwin: state.wavesWithoutMergeTwin,
         });
+        const nextWavesWithoutMergeTwin = bossReward.hadMergeTwin
+          ? 0
+          : state.wavesWithoutMergeTwin + 1;
         const nextTray = [...state.lootTray, ...bossReward.items];
         const nextTrayRotations: Record<string, Rotation> = { ...state.trayRotations };
         let bestRarity = updatedStats.highestRarity;
@@ -261,6 +267,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           pendingChestReveal: null,
           rewardedWaveNumber: res.state.waveNumber,
           pendingCompanionBoxes: state.pendingCompanionBoxes + bossReward.companionBoxCount,
+          wavesWithoutMergeTwin: nextWavesWithoutMergeTwin,
           runStats: finalRunStats,
           isBagOpen: false,
           isRoadForkOpen: false,
@@ -296,7 +303,13 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
             : activeRoad?.bonusClearMinRarity,
           rarityBoost: ascMods.rarityBoost,
           lootBias: BIOMES_BY_ID[state.biomeId]?.lootBias,
+          grid: state.grid,
+          lootTray: state.lootTray,
+          wavesWithoutMergeTwin: state.wavesWithoutMergeTwin,
         });
+        const nextWavesWithoutMergeTwin = rewardBundle.hadMergeTwin
+          ? 0
+          : state.wavesWithoutMergeTwin + 1;
         const waveScrapGain = Math.round(rewardBundle.scrapReward * ascMods.scrapRewardMultiplier);
         const roadBonusScrap = (activeRoad?.bonusClearScrap ?? 0) + (isEndlessBossClear ? 40 : 0);
         const totalScrapGain = waveScrapGain + roadBonusScrap;
@@ -368,6 +381,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           companions: state.companions,
           scrap: nextScrap,
           pendingCompanionBoxes: nextPendingBoxes,
+          wavesWithoutMergeTwin: nextWavesWithoutMergeTwin,
           roadChoices: nextRoadChoices,
           selectedRoadChoice: null,
           roadChoiceLocked: false,
@@ -392,6 +406,7 @@ export function createCombatSlice(set: StoreSet, get: StoreGet): CombatSliceActi
           pendingChestReveal: rewardBundle,
           rewardedWaveNumber: res.state.waveNumber,
           pendingCompanionBoxes: nextPendingBoxes,
+          wavesWithoutMergeTwin: nextWavesWithoutMergeTwin,
           roadChoices: nextRoadChoices,
           selectedRoadChoice: null,
           activeWaveRoadChoice: null,

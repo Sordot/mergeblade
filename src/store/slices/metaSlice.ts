@@ -234,6 +234,7 @@ export function createMetaSlice(set: StoreSet, get: StoreGet): MetaSliceActions 
         companions: snapshot.companions,
         scrap: snapshot.scrap,
         pendingCompanionBoxes: snapshot.pendingCompanionBoxes,
+        wavesWithoutMergeTwin: snapshot.wavesWithoutMergeTwin ?? 0,
         roadChoices: snapshot.roadChoices ?? [],
         selectedRoadChoice: snapshot.selectedRoadChoice ?? null,
         activeWaveRoadChoice: null,

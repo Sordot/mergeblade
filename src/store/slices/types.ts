@@ -32,6 +32,7 @@ import {
   type HeroClassId,
   type ItemCategory,
   type ItemInstance,
+  type LoadoutStatDelta,
   type MetaProfile,
   type PlayerCombatStats,
   type Rarity,
@@ -143,6 +144,7 @@ export function emitCombatEvents(events: readonly CombatEvent[]): void {
 }
 
 export type RunStats = RunSummaryStats;
+export type PlayerStatDelta = LoadoutStatDelta;
 
 export const RARITY_RANK: Readonly<Record<Rarity, number>> = {
   common: 0,
@@ -253,6 +255,8 @@ export interface GameState {
   companions: CompanionSystemState;
   scrap: number;
   selectedItem: SelectedItem | null;
+  previewLoadoutDelta: LoadoutStatDelta | null;
+  isMobileStatsOpen: boolean;
   isBagOpen: boolean;
   isRoadForkOpen: boolean;
   isManualPaused: boolean;
@@ -263,6 +267,7 @@ export interface GameState {
   lastCompanionFuse: CompanionFuseFlash | null;
   rewardedWaveNumber: number | null;
   pendingCompanionBoxes: number;
+  wavesWithoutMergeTwin: number;
   roadChoices: RoadChoice[];
   selectedRoadChoice: RoadChoice | null;
   activeWaveRoadChoice: RoadChoice | null;
@@ -309,6 +314,8 @@ export interface UiSliceActions {
   requestStartNextWave: () => void;
   closeRoadFork: (openBag?: boolean) => void;
   toggleManualPause: (paused?: boolean) => void;
+  toggleMobileStats: (open?: boolean) => void;
+  setPreviewLoadoutDelta: (delta: LoadoutStatDelta | null) => void;
   selectItem: (selection: SelectedItem | null) => void;
   triggerInvalidShake: (source: 'grid' | 'tray', instanceId: string) => void;
   clearLastMergeEffect: () => void;
@@ -404,6 +411,7 @@ export function buildRunSnapshotFromState(state: GameState): SavedRunSnapshot {
     companions: state.companions,
     scrap: state.scrap,
     pendingCompanionBoxes: state.pendingCompanionBoxes,
+    wavesWithoutMergeTwin: state.wavesWithoutMergeTwin,
     roadChoices: state.roadChoices,
     selectedRoadChoice: state.selectedRoadChoice,
     roadChoiceLocked: state.roadChoiceLocked,
@@ -536,6 +544,8 @@ export function createInitialGameState(
     companions,
     scrap: campBonuses.startingScrap + classDef.passive.startingScrapBonus,
     selectedItem: null,
+    previewLoadoutDelta: null,
+    isMobileStatsOpen: false,
     isBagOpen: false,
     isRoadForkOpen: false,
     isManualPaused: false,
@@ -546,6 +556,7 @@ export function createInitialGameState(
     lastCompanionFuse: null,
     rewardedWaveNumber: null,
     pendingCompanionBoxes: 0,
+    wavesWithoutMergeTwin: 0,
     roadChoices: [],
     selectedRoadChoice: null,
     activeWaveRoadChoice: null,

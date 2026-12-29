@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { ITEMS_BY_ID } from '../../data/items';
 import {
   COMPANION_BOX_MILESTONE_WAVES,
+  canMergeItems,
+  createEmptyGrid,
+  createItemInstance,
   generateWaveRewards,
+  getMergeTwinCandidates,
   getWaveRarityOdds,
   isCompanionBoxMilestoneWave,
+  placeItem,
   rollWaveRewardRarity,
   type BiomeLootBias,
 } from '../index';
@@ -140,5 +146,126 @@ describe('Headless Wave-Clear Loot Reward Generator', () => {
     expect(ashen.weapon).toBeGreaterThan(frost.weapon);
     expect(frost.armor).toBeGreaterThan(ashen.armor);
     expect(citadel.epicPlus).toBeGreaterThan(mire.epicPlus);
+  });
+
+  it('yields dramatically higher merge-twin rates with a populated grid, guarantees 100% pity after 1 twin-free wave, and preserves determinism', () => {
+    let grid = createEmptyGrid();
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'g_sword');
+    const relic = createItemInstance(ITEMS_BY_ID.bastion_idol, 'uncommon', 'g_relic');
+    grid = placeItem(grid, sword, 0, 0, 0);
+    grid = placeItem(grid, relic, 1, 2, 0);
+    const placed = Object.values(grid.items);
+
+    const makeSeeded = (seedStart: number) => {
+      let s = seedStart >>> 0;
+      return () => {
+        s = (1664525 * s + 1013904223) >>> 0;
+        return s / 0x100000000;
+      };
+    };
+
+    const rngUniform = makeSeeded(424242);
+    const rngSmart = makeSeeded(424242);
+    let uniformTwinBundles = 0;
+    let smartTwinBundles = 0;
+
+    for (let i = 0; i < 200; i++) {
+      const uniform = generateWaveRewards(2, rngUniform);
+      if (uniform.items.some((d) => placed.some((p) => canMergeItems(p, d)))) {
+        uniformTwinBundles += 1;
+      }
+
+      const smart = generateWaveRewards(2, rngSmart, {
+        grid,
+        lootTray: [],
+        wavesWithoutMergeTwin: 0,
+      });
+      if (smart.hadMergeTwin) {
+        smartTwinBundles += 1;
+        expect(
+          smart.items.some((d) => placed.some((p) => canMergeItems(p, d))),
+        ).toBe(true);
+      }
+    }
+
+    // Smart 60% channel + 2.0x discovery bias vastly outperforms blind uniform drops over 200 rolls
+    expect(smartTwinBundles).toBeGreaterThan(115);
+    expect(smartTwinBundles).toBeGreaterThan(uniformTwinBundles * 2.5);
+
+    // 100% hard pity guarantee whenever wavesWithoutMergeTwin >= 1 (even if twinRoll is 0.99)
+    const rngPity = makeSeeded(999111);
+    for (let i = 0; i < 60; i++) {
+      const pityBundle = generateWaveRewards(4, rngPity, {
+        grid,
+        lootTray: [],
+        wavesWithoutMergeTwin: 1,
+      });
+      expect(pityBundle.hadMergeTwin).toBe(true);
+      expect(placed.some((p) => canMergeItems(p, pityBundle.items[0]))).toBe(true);
+      // Wave 4 Rare+ guarantee is still honored on the bundle even when Slot 0 twins a Common/Uncommon piece
+      expect(
+        pityBundle.items.some((item) => item.rarity === 'rare' || item.rarity === 'epic'),
+      ).toBe(true);
+    }
+
+    // Bit-identical determinism for identical seed + grid context
+    const detA = generateWaveRewards(3, makeSeeded(777), {
+      grid,
+      lootTray: [],
+      wavesWithoutMergeTwin: 0,
+    });
+    const detB = generateWaveRewards(3, makeSeeded(777), {
+      grid,
+      lootTray: [],
+      wavesWithoutMergeTwin: 0,
+    });
+    expect(detA).toEqual(detB);
+  });
+
+  it('never twin-boosts max-tier legendary items and avoids triple-stacking items that already have an unmerged tray twin', () => {
+    let legendaryOnlyGrid = createEmptyGrid();
+    legendaryOnlyGrid = placeItem(
+      legendaryOnlyGrid,
+      createItemInstance(ITEMS_BY_ID.obsidian_greatsword, 'legendary', 'leg_gs'),
+      0,
+      0,
+      0,
+    );
+    legendaryOnlyGrid = placeItem(
+      legendaryOnlyGrid,
+      createItemInstance(ITEMS_BY_ID.titan_core, 'legendary', 'leg_core'),
+      0,
+      2,
+      0,
+    );
+
+    expect(getMergeTwinCandidates(legendaryOnlyGrid, 9, [])).toEqual([]);
+
+    let seed = 13579;
+    const rng = () => {
+      seed = (1664525 * seed + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    for (let i = 0; i < 50; i++) {
+      const b = generateWaveRewards(9, rng, {
+        grid: legendaryOnlyGrid,
+        wavesWithoutMergeTwin: 3,
+      });
+      expect(b.hadMergeTwin).toBe(false);
+    }
+
+    // Mixed grid where sword already has a tray twin -> only relic is eligible for twin slot
+    let mixedGrid = createEmptyGrid();
+    const sword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'm_swd');
+    const relic = createItemInstance(ITEMS_BY_ID.ember_stone, 'common', 'm_rel');
+    const legArmor = createItemInstance(ITEMS_BY_ID.iron_chestplate, 'legendary', 'm_leg');
+    mixedGrid = placeItem(mixedGrid, sword, 0, 0, 0);
+    mixedGrid = placeItem(mixedGrid, relic, 0, 2, 0);
+    mixedGrid = placeItem(mixedGrid, legArmor, 2, 0, 0);
+
+    const trayTwinSword = createItemInstance(ITEMS_BY_ID.iron_sword, 'common', 'tray_swd');
+    const candidates = getMergeTwinCandidates(mixedGrid, 1, [trayTwinSword]);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].item.instanceId).toBe('m_rel');
   });
 });

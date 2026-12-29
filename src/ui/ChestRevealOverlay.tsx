@@ -76,7 +76,7 @@ const PEAK_RARITY_THEME: Readonly<
   },
 };
 
-function summarizeItemPrimaryStat(item: ItemInstance): string {
+function buildChestItemStatTags(item: ItemInstance): string[] {
   const parts: string[] = [];
   if (item.stats.damage) parts.push(`+${item.stats.damage} ATK`);
   if (item.stats.maxHp) parts.push(`+${item.stats.maxHp} HP`);
@@ -89,9 +89,9 @@ function summarizeItemPrimaryStat(item: ItemInstance): string {
     if (ms > 0) parts.push(`+${ms}ms DEF`);
   }
   if (parts.length === 0) {
-    return item.category === 'relic' ? 'SYNERGY RELIC' : item.category.toUpperCase();
+    return [item.category === 'relic' ? 'SYNERGY RELIC' : item.category.toUpperCase()];
   }
-  return parts.slice(0, 2).join(' • ');
+  return parts.slice(0, 2);
 }
 
 export function ChestRevealOverlay() {
@@ -403,8 +403,10 @@ export function ChestRevealOverlay() {
               const iconUrl = spriteAtlas.getItemIconUrl(item.archetype);
               const isFlareRarity =
                 item.rarity === 'rare' || item.rarity === 'epic' || item.rarity === 'legendary';
+              const hasFoilShimmer = item.rarity === 'epic' || item.rarity === 'legendary';
               const isMergeReady = mergeReadyIds.has(item.instanceId);
               const fanOffset = (idx - (totalCards - 1) / 2) * 3.5;
+              const statTags = buildChestItemStatTags(item);
 
               return (
                 <div
@@ -425,6 +427,12 @@ export function ChestRevealOverlay() {
                     } as React.CSSProperties
                   }
                 >
+                  {hasFoilShimmer && (
+                    <span
+                      className={`chest-item-foil chest-item-foil--${item.rarity}`}
+                      aria-hidden="true"
+                    />
+                  )}
                   {isMergeReady && (
                     <span className="chest-merge-ready-badge" title="Matching twin ready to merge!">
                       ✦ MERGE
@@ -436,7 +444,13 @@ export function ChestRevealOverlay() {
                     )}
                   </div>
                   <span className="chest-item-name">{item.name}</span>
-                  <span className="chest-item-stat">{summarizeItemPrimaryStat(item)}</span>
+                  <div className="chest-item-stats">
+                    {statTags.map((tag) => (
+                      <span key={tag} className="chest-item-stat">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
                   <span className="chest-item-rarity">{item.rarity}</span>
                 </div>
               );
@@ -455,6 +469,7 @@ export function ChestRevealOverlay() {
                   } as React.CSSProperties
                 }
               >
+                <span className="chest-item-foil chest-item-foil--legendary" aria-hidden="true" />
                 <span className="chest-merge-ready-badge chest-merge-ready-badge--soul">
                   ★ SUMMON
                 </span>
@@ -478,7 +493,9 @@ export function ChestRevealOverlay() {
                     ? ` ×${pendingChestReveal.companionBoxCount}`
                     : ''}
                 </span>
-                <span className="chest-item-stat">ALLY RECRUIT</span>
+                <div className="chest-item-stats">
+                  <span className="chest-item-stat">ALLY RECRUIT</span>
+                </div>
                 <span className="chest-item-rarity">MILESTONE</span>
               </div>
             )}

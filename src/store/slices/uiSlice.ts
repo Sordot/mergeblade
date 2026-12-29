@@ -25,6 +25,8 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         screen: 'title',
         showRunSummary: false,
         isBagOpen: false,
+        isMobileStatsOpen: false,
+        previewLoadoutDelta: null,
         isRoadForkOpen: false,
         isCombatPaused: true,
         pendingChestReveal: null,
@@ -42,6 +44,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         setLiveCombatState(nextCombat, true);
         return {
           isSettingsOpen: nextOpen,
+          isMobileStatsOpen: nextOpen ? false : state.isMobileStatsOpen,
           isCombatPaused: nextOpen || state.isBagOpen || state.isManualPaused,
           combat: nextCombat,
         };
@@ -114,6 +117,8 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         setLiveCombatState(nextCombat, true);
         return {
           isBagOpen: nextBagOpen,
+          isMobileStatsOpen: false,
+          previewLoadoutDelta: nextBagOpen ? state.previewLoadoutDelta : null,
           isRoadForkOpen: nextBagOpen ? false : state.isRoadForkOpen,
           isCombatPaused: nextBagOpen || state.isManualPaused || state.isSettingsOpen,
           combat: nextCombat,
@@ -129,6 +134,8 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
       if (state.roadChoices.length > 0 && !state.selectedRoadChoice) {
         set({
           isBagOpen: false,
+          isMobileStatsOpen: false,
+          previewLoadoutDelta: null,
           isRoadForkOpen: true,
           isCombatPaused: true,
           combat: clearPlayerHeldInputs(state.combat),
@@ -136,6 +143,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         return;
       }
 
+      set({ isMobileStatsOpen: false, previewLoadoutDelta: null });
       state.startNextWave();
     },
 
@@ -159,10 +167,19 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         setLiveCombatState(nextCombat, true);
         return {
           isManualPaused: nextManualPaused,
+          isMobileStatsOpen: nextManualPaused ? false : state.isMobileStatsOpen,
           isCombatPaused: nextPaused,
           combat: nextCombat,
         };
       }),
+
+    toggleMobileStats: (open) =>
+      set((state) => ({
+        isMobileStatsOpen: open !== undefined ? open : !state.isMobileStatsOpen,
+      })),
+
+    setPreviewLoadoutDelta: (delta) =>
+      set((state) => (state.previewLoadoutDelta === delta ? state : { previewLoadoutDelta: delta })),
 
     selectItem: (selection) => set({ selectedItem: selection }),
 
