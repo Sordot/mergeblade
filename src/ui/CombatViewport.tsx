@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { CombatCanvasRenderer } from '../renderer/combatCanvas';
 import { recordRafMount, recordRafUnmount } from '../renderer/combat/perfStats';
@@ -373,7 +374,10 @@ export function CombatViewport() {
               <button
                 type="button"
                 className="onboarding-cue-dismiss"
-                onClick={() => setOnboardingCue(null)}
+                onClick={() => {
+                  sfx.playUiSlabClick('close');
+                  setOnboardingCue(null);
+                }}
                 aria-label="Dismiss tip"
               >
                 ×
@@ -395,21 +399,30 @@ export function CombatViewport() {
                 <button
                   type="button"
                   className="menu-btn-primary pause-menu-btn"
-                  onClick={() => toggleManualPause(false)}
+                  onClick={() => {
+                    sfx.playUiSlabClick('primary');
+                    toggleManualPause(false);
+                  }}
                 >
                   RESUME
                 </button>
                 <button
                   type="button"
                   className="menu-btn-obsidian menu-btn-obsidian--gilded pause-menu-btn"
-                  onClick={() => openSettings(true)}
+                  onClick={() => {
+                    sfx.playUiSlabClick('secondary');
+                    openSettings(true);
+                  }}
                 >
                   SETTINGS
                 </button>
                 <button
                   type="button"
                   className="menu-btn-obsidian pause-menu-btn"
-                  onClick={() => returnToTitle()}
+                  onClick={() => {
+                    sfx.playUiSlabClick('close');
+                    returnToTitle();
+                  }}
                 >
                   MAIN MENU
                 </button>
@@ -435,7 +448,10 @@ export function CombatViewport() {
               <button
                 type="button"
                 className="desktop-wave-cta-btn"
-                onClick={() => requestStartNextWave()}
+                onClick={() => {
+                  sfx.playUiSlabClick('primary');
+                  requestStartNextWave();
+                }}
               >
                 Start Wave {waveNumber + 1} ▸
               </button>
@@ -443,7 +459,10 @@ export function CombatViewport() {
               <button
                 type="button"
                 className="desktop-wave-cta-btn desktop-wave-cta-btn--retry"
-                onClick={() => restartWave()}
+                onClick={() => {
+                  sfx.playUiSlabClick('primary');
+                  restartWave();
+                }}
               >
                 Retry Wave {waveNumber} ↻
               </button>
@@ -473,7 +492,10 @@ export function CombatViewport() {
                   <button
                     type="button"
                     className="wave-result-btn wave-result-btn--primary"
-                    onClick={() => requestStartNextWave()}
+                    onClick={() => {
+                      sfx.playUiSlabClick('primary');
+                      requestStartNextWave();
+                    }}
                   >
                     Start Wave {waveNumber + 1} ▸
                   </button>
@@ -482,14 +504,20 @@ export function CombatViewport() {
                     <button
                       type="button"
                       className="wave-result-btn wave-result-btn--primary"
-                      onClick={() => restartWave()}
+                      onClick={() => {
+                        sfx.playUiSlabClick('primary');
+                        restartWave();
+                      }}
                     >
                       Retry Wave ↻
                     </button>
                     <button
                       type="button"
                       className="wave-result-btn wave-result-btn--danger"
-                      onClick={() => endRunToSummary()}
+                      onClick={() => {
+                        sfx.playUiSlabClick('secondary');
+                        endRunToSummary();
+                      }}
                     >
                       End Run
                     </button>

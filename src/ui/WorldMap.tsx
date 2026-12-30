@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
 import { ENEMY_SPRITE_MANIFEST } from '../assets/sprites';
+import { sfx } from '../audio/sfx';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
 import { ENEMIES_BY_ID } from '../data/enemies';
 import {
@@ -70,7 +71,10 @@ export const WorldMap = memo(function WorldMap({
                     .join(' ')}
                   disabled={!unlocked}
                   onClick={() => {
-                    if (unlocked) onSelectBiome(biome.id);
+                    if (unlocked) {
+                      if (!isSelected) sfx.playUiSlabClick('tab');
+                      onSelectBiome(biome.id);
+                    }
                   }}
                   aria-pressed={isSelected}
                   title={
@@ -128,7 +132,10 @@ export const WorldMap = memo(function WorldMap({
               type="button"
               className="menu-btn-obsidian biome-asc-btn"
               disabled={chosenAsc <= 0}
-              onClick={() => onAdjustAscension(activeBiome.id, -1)}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                onAdjustAscension(activeBiome.id, -1);
+              }}
               aria-label={`Decrease ${activeBiome.name} Ascension`}
             >
               −
@@ -138,7 +145,10 @@ export const WorldMap = memo(function WorldMap({
               type="button"
               className="menu-btn-obsidian biome-asc-btn"
               disabled={chosenAsc >= maxAsc}
-              onClick={() => onAdjustAscension(activeBiome.id, 1)}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                onAdjustAscension(activeBiome.id, 1);
+              }}
               aria-label={`Increase ${activeBiome.name} Ascension`}
             >
               +

@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES_BY_ID } from '../data/classes';
 import {
@@ -259,7 +260,10 @@ export const CombatHUD = memo(function CombatHUD() {
             className={`menu-btn-obsidian hud-corner-slab hud-mobile-stats-btn ${
               isMobileStatsOpen ? 'menu-btn-obsidian--gilded' : ''
             }`}
-            onClick={() => toggleMobileStats()}
+            onClick={() => {
+              sfx.playUiSlabClick('tab');
+              toggleMobileStats();
+            }}
             aria-expanded={isMobileStatsOpen}
             aria-label="Toggle player stats"
           >
@@ -300,7 +304,10 @@ export const CombatHUD = memo(function CombatHUD() {
             className={`menu-btn-obsidian hud-corner-slab hud-icon-slab ${
               isManualPaused ? 'menu-btn-obsidian--gilded' : ''
             }`}
-            onClick={() => toggleManualPause()}
+            onClick={() => {
+              sfx.playUiSlabClick('secondary');
+              toggleManualPause();
+            }}
             aria-pressed={isManualPaused}
             aria-label={isManualPaused ? 'Resume game' : 'Pause menu'}
             title={isManualPaused ? 'Resume Game' : 'Pause & Menu'}

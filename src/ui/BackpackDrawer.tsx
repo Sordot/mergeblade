@@ -508,7 +508,7 @@ export function BackpackDrawer() {
       const activeDrag = dragRef.current;
       if (activeDrag && activeDrag.isDragging) {
         event.preventDefault();
-        sfx.playGridSnap();
+        sfx.playItemRotate(activeDrag.item.category);
         updateDragSession((prev) => {
           if (!prev) return null;
           const prevOriented = rotateShapeByDegrees(prev.item.shape, prev.rotation);
@@ -634,6 +634,7 @@ export function BackpackDrawer() {
         const dist = Math.hypot(event.clientX - motion.startX, event.clientY - motion.startY);
         if (dist < DRAG_THRESHOLD_PX) return;
 
+        sfx.playItemPickup(active.item.category);
         motion.tiltDeg = smoothedTilt;
         updateDragSession((prev) => (prev ? { ...prev, isDragging: true } : null));
         updateHoverCell(resolveHoverCell(event.clientX, event.clientY, grid.size));
@@ -661,6 +662,7 @@ export function BackpackDrawer() {
 
       if (!active.isDragging) {
         // Movement under 6px counts as a tap -> select item to open in ItemInspector
+        sfx.playItemPickup(active.item.category);
         selectItem({ source: active.source, instanceId: active.item.instanceId });
         cachedGridRectRef.current = null;
         updateHoverCell(null);
@@ -709,6 +711,8 @@ export function BackpackDrawer() {
         if (dropPreview.kind === 'invalid' || !dropOk) {
           triggerInvalidShake(active.source, active.item.instanceId);
         }
+      } else {
+        sfx.playItemInvalidDrop();
       }
 
       cachedGridRectRef.current = null;
@@ -957,7 +961,12 @@ export function BackpackDrawer() {
                   role="tab"
                   aria-selected={activeTab === 'backpack'}
                   className={`drawer-tab-btn ${activeTab === 'backpack' ? 'drawer-tab-btn--active' : ''}`}
-                  onClick={() => setActiveTab('backpack')}
+                  onClick={() => {
+                    if (activeTab !== 'backpack') {
+                      sfx.playUiSlabClick('tab');
+                      setActiveTab('backpack');
+                    }
+                  }}
                 >
                   Bag
                 </button>
@@ -966,7 +975,12 @@ export function BackpackDrawer() {
                   role="tab"
                   aria-selected={activeTab === 'forge'}
                   className={`drawer-tab-btn ${activeTab === 'forge' ? 'drawer-tab-btn--active' : ''}`}
-                  onClick={() => setActiveTab('forge')}
+                  onClick={() => {
+                    if (activeTab !== 'forge') {
+                      sfx.playUiSlabClick('tab');
+                      setActiveTab('forge');
+                    }
+                  }}
                 >
                   Forge
                 </button>
@@ -1080,7 +1094,10 @@ export function BackpackDrawer() {
                   <button
                     type="button"
                     className="bag-onboarding-btn"
-                    onClick={() => markTutorialSeen()}
+                    onClick={() => {
+                      sfx.playUiSlabClick('close');
+                      markTutorialSeen();
+                    }}
                   >
                     Got it
                   </button>
@@ -1098,7 +1115,10 @@ export function BackpackDrawer() {
                     <button
                       type="button"
                       className="wave-reward-box-btn"
-                      onClick={() => claimRewardCompanionBox()}
+                      onClick={() => {
+                        sfx.playUiSlabClick('primary');
+                        claimRewardCompanionBox();
+                      }}
                     >
                       🐾 Open Companion Box
                       {pendingCompanionBoxes > 1 ? ` (${pendingCompanionBoxes})` : ''}
@@ -1141,7 +1161,10 @@ export function BackpackDrawer() {
               <button
                 type="button"
                 className="drawer-start-wave-btn"
-                onClick={() => requestStartNextWave()}
+                onClick={() => {
+                  sfx.playUiSlabClick('primary');
+                  requestStartNextWave();
+                }}
               >
                 Start Wave {waveNumber + 1} ▸
               </button>
@@ -1149,7 +1172,10 @@ export function BackpackDrawer() {
               <button
                 type="button"
                 className="drawer-start-wave-btn drawer-start-wave-btn--retry"
-                onClick={() => restartWave()}
+                onClick={() => {
+                  sfx.playUiSlabClick('primary');
+                  restartWave();
+                }}
               >
                 Retry Wave {waveNumber} ↻
               </button>

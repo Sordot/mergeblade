@@ -70,7 +70,7 @@ export function SettingsModal() {
       const rawToken = event.code === 'Space' ? 'Space' : event.key;
       const ok = setKeybind(listeningAction, rawToken);
       if (ok) {
-        sfx.playGridSnap();
+        sfx.playUiSlabClick('primary');
         setListeningAction(null);
       } else {
         setToastMessage('That key cannot be bound — try a letter, number, Space, Shift, or Arrow key.');
@@ -132,7 +132,10 @@ export function SettingsModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Settings and Accessibility"
-      onClick={() => openSettings(false)}
+      onClick={() => {
+        sfx.playUiSlabClick('close');
+        openSettings(false);
+      }}
     >
       <div className="settings-modal-card" onClick={(e) => e.stopPropagation()}>
         <header className="camp-modal-header">
@@ -145,7 +148,10 @@ export function SettingsModal() {
           <button
             type="button"
             className="camp-close-btn"
-            onClick={() => openSettings(false)}
+            onClick={() => {
+              sfx.playUiSlabClick('close');
+              openSettings(false);
+            }}
             aria-label="Close Settings"
           >
             ×
@@ -168,7 +174,10 @@ export function SettingsModal() {
             <input
               type="checkbox"
               checked={settings.reducedMotion}
-              onChange={(e) => updateSettings({ reducedMotion: e.target.checked })}
+              onChange={(e) => {
+                sfx.playUiSlabClick('tab');
+                updateSettings({ reducedMotion: e.target.checked });
+              }}
             />
           </label>
 
@@ -183,7 +192,10 @@ export function SettingsModal() {
             <input
               type="checkbox"
               checked={settings.highContrastTelegraphs}
-              onChange={(e) => updateSettings({ highContrastTelegraphs: e.target.checked })}
+              onChange={(e) => {
+                sfx.playUiSlabClick('tab');
+                updateSettings({ highContrastTelegraphs: e.target.checked });
+              }}
             />
           </label>
 
@@ -197,7 +209,10 @@ export function SettingsModal() {
             <input
               type="checkbox"
               checked={settings.hapticsEnabled}
-              onChange={(e) => updateSettings({ hapticsEnabled: e.target.checked })}
+              onChange={(e) => {
+                sfx.playUiSlabClick('tab');
+                updateSettings({ hapticsEnabled: e.target.checked });
+              }}
             />
           </label>
 
@@ -301,7 +316,7 @@ export function SettingsModal() {
                   }`}
                   onClick={() => {
                     updateSettings({ uiTheme: theme.id });
-                    sfx.playGridSnap();
+                    sfx.playUiSlabClick('tab');
                   }}
                 >
                   <span className="theme-swatch-row" aria-hidden="true">
@@ -339,6 +354,7 @@ export function SettingsModal() {
               type="button"
               className="settings-small-btn"
               onClick={() => {
+                sfx.playUiSlabClick('secondary');
                 setListeningAction(null);
                 resetKeybinds();
               }}
@@ -359,9 +375,10 @@ export function SettingsModal() {
                   <button
                     type="button"
                     className={`keybind-btn ${isListening ? 'keybind-btn--listening' : ''}`}
-                    onClick={() =>
-                      setListeningAction(isListening ? null : row.action)
-                    }
+                    onClick={() => {
+                      sfx.playUiSlabClick('secondary');
+                      setListeningAction(isListening ? null : row.action);
+                    }}
                   >
                     {isListening
                       ? 'Press a key...'
@@ -381,7 +398,10 @@ export function SettingsModal() {
             <button
               type="button"
               className="settings-action-btn"
-              onClick={() => void handleExportSave()}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                void handleExportSave();
+              }}
             >
               Export Save JSON
             </button>
@@ -389,6 +409,7 @@ export function SettingsModal() {
               type="button"
               className="settings-action-btn"
               onClick={() => {
+                sfx.playUiSlabClick('secondary');
                 setImportOpen((prev) => !prev);
                 setExportJson(null);
                 setImportError(null);
@@ -441,7 +462,10 @@ export function SettingsModal() {
               <button
                 type="button"
                 className="settings-danger-btn"
-                onClick={() => setConfirmReset(true)}
+                onClick={() => {
+                  sfx.playUiSlabClick('secondary');
+                  setConfirmReset(true);
+                }}
               >
                 Reset All Progress...
               </button>
@@ -454,7 +478,10 @@ export function SettingsModal() {
                   <button
                     type="button"
                     className="settings-small-btn"
-                    onClick={() => setConfirmReset(false)}
+                    onClick={() => {
+                      sfx.playUiSlabClick('close');
+                      setConfirmReset(false);
+                    }}
                   >
                     Cancel
                   </button>
@@ -462,6 +489,7 @@ export function SettingsModal() {
                     type="button"
                     className="settings-danger-btn settings-danger-btn--confirm"
                     onClick={() => {
+                      sfx.playUiSlabClick('secondary');
                       resetAllProgress();
                       setConfirmReset(false);
                     }}

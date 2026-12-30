@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
+import { sfx } from '../audio/sfx';
 import { BIOMES, BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../data/classes';
 import { ITEMS_BY_ID } from '../data/items';
@@ -149,7 +150,10 @@ export function TitleScreen() {
               className={`menu-btn-obsidian menu-nav-btn ${
                 canAffordCampUpgrade ? 'menu-btn-obsidian--gilded' : ''
               }`}
-              onClick={() => setCampOpen(true)}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                setCampOpen(true);
+              }}
             >
               <span>CAMP</span>
               {canAffordCampUpgrade && <span className="menu-nav-dot" aria-hidden="true" />}
@@ -158,7 +162,10 @@ export function TitleScreen() {
             <button
               type="button"
               className="menu-btn-obsidian menu-nav-btn"
-              onClick={() => openCodexTo('gear')}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                openCodexTo('gear');
+              }}
             >
               CODEX
             </button>
@@ -166,7 +173,10 @@ export function TitleScreen() {
             <button
               type="button"
               className="menu-btn-obsidian menu-nav-btn"
-              onClick={() => openSettings(true)}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                openSettings(true);
+              }}
             >
               SETTINGS
             </button>
@@ -179,7 +189,10 @@ export function TitleScreen() {
                 className={`menu-btn-obsidian menu-nav-btn ${
                   devModeEnabled ? 'menu-btn-obsidian--gilded' : ''
                 }`}
-                onClick={() => setDevMode(!devModeEnabled)}
+                onClick={() => {
+                  sfx.playUiSlabClick('secondary');
+                  setDevMode(!devModeEnabled);
+                }}
                 aria-pressed={devModeEnabled}
               >
                 DEV
@@ -220,7 +233,10 @@ export function TitleScreen() {
                       .filter(Boolean)
                       .join(' ')}
                     onClick={() => {
-                      if (unlocked) setSelectedClass(heroClass.id);
+                      if (unlocked) {
+                        if (!isSelected) sfx.playUiSlabClick('tab');
+                        setSelectedClass(heroClass.id);
+                      }
                     }}
                     role="button"
                     tabIndex={unlocked ? 0 : -1}
@@ -229,6 +245,7 @@ export function TitleScreen() {
                     onKeyDown={(e) => {
                       if (unlocked && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault();
+                        if (!isSelected) sfx.playUiSlabClick('tab');
                         setSelectedClass(heroClass.id);
                       }
                     }}
@@ -302,7 +319,10 @@ export function TitleScreen() {
               <button
                 type="button"
                 className="menu-btn-primary menu-launch-cta"
-                onClick={() => resumeSavedRun()}
+                onClick={() => {
+                  sfx.playUiSlabClick('primary');
+                  resumeSavedRun();
+                }}
               >
                 <span className="menu-cta-main">RESUME WAVE {savedRun.waveNumber}</span>
                 <span className="menu-cta-sub">
@@ -313,7 +333,10 @@ export function TitleScreen() {
               <button
                 type="button"
                 className="menu-btn-obsidian menu-new-run-btn"
-                onClick={() => startBiomeRun(activeBiome.id, currentAscension, activeClass.id)}
+                onClick={() => {
+                  sfx.playUiSlabClick('secondary');
+                  startBiomeRun(activeBiome.id, currentAscension, activeClass.id);
+                }}
               >
                 NEW RUN
               </button>
@@ -322,7 +345,10 @@ export function TitleScreen() {
             <button
               type="button"
               className="menu-btn-primary menu-launch-cta"
-              onClick={() => startBiomeRun(activeBiome.id, currentAscension, activeClass.id)}
+              onClick={() => {
+                sfx.playUiSlabClick('primary');
+                startBiomeRun(activeBiome.id, currentAscension, activeClass.id);
+              }}
             >
               <span className="menu-cta-main">START RUN</span>
               <span className="menu-cta-sub">
@@ -334,7 +360,10 @@ export function TitleScreen() {
           <button
             type="button"
             className="menu-btn-obsidian menu-btn-obsidian--gilded menu-daily-btn"
-            onClick={() => startDailyRun(todayKey, activeClass.id)}
+            onClick={() => {
+              sfx.playUiSlabClick('primary');
+              startDailyRun(todayKey, activeClass.id);
+            }}
           >
             <span className="menu-daily-main">DAILY ROAD</span>
             <span

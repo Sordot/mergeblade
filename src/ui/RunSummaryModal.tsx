@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
+import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES_BY_ID } from '../data/classes';
 import {
@@ -273,7 +274,10 @@ export function RunSummaryModal() {
             <button
               type="button"
               className="wave-result-btn wave-result-btn--accent"
-              onClick={() => void handleCopyDaily()}
+              onClick={() => {
+                sfx.playUiSlabClick('secondary');
+                void handleCopyDaily();
+              }}
             >
               📋 Copy Result
             </button>
@@ -282,7 +286,10 @@ export function RunSummaryModal() {
             <button
               type="button"
               className="wave-result-btn wave-result-btn--accent"
-              onClick={() => enterEndlessMode()}
+              onClick={() => {
+                sfx.playUiSlabClick('primary');
+                enterEndlessMode();
+              }}
             >
               ∞ Enter Endless Road (Wave {ENDLESS_START_WAVE}+) ▸
             </button>
@@ -290,18 +297,24 @@ export function RunSummaryModal() {
           <button
             type="button"
             className="wave-result-btn wave-result-btn--secondary"
-            onClick={() => returnToTitle()}
+            onClick={() => {
+              sfx.playUiSlabClick('secondary');
+              returnToTitle();
+            }}
           >
             {isVictory ? 'Claim Victory & Return' : 'Return to Road Select'}
           </button>
           <button
             type="button"
             className="wave-result-btn wave-result-btn--primary"
-            onClick={() =>
-              isDailyRun && dailyConfig
-                ? startDailyRun(dailyConfig.dateKey, selectedClassId)
-                : startBiomeRun(biomeId, ascensionLevel, selectedClassId)
-            }
+            onClick={() => {
+              sfx.playUiSlabClick('primary');
+              if (isDailyRun && dailyConfig) {
+                startDailyRun(dailyConfig.dateKey, selectedClassId);
+              } else {
+                startBiomeRun(biomeId, ascensionLevel, selectedClassId);
+              }
+            }}
           >
             Play Again ↻
           </button>

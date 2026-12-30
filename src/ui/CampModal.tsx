@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx';
 import { CAMP_UPGRADE_DEFINITIONS, getCampUpgradeCost } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
@@ -18,7 +19,10 @@ export function CampModal({ open, onClose }: CampModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Camp Upgrades"
-      onClick={onClose}
+      onClick={() => {
+        sfx.playUiSlabClick('close');
+        onClose();
+      }}
     >
       <div className="camp-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="camp-modal-header">
@@ -35,7 +39,10 @@ export function CampModal({ open, onClose }: CampModalProps) {
             <button
               type="button"
               className="camp-close-btn"
-              onClick={onClose}
+              onClick={() => {
+                sfx.playUiSlabClick('close');
+                onClose();
+              }}
               aria-label="Close Camp Upgrades"
             >
               ×

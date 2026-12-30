@@ -207,6 +207,25 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       sfx.playGridSnap();
       sfx.playSocketSettle();
       sfx.playInvalidDrop();
+      sfx.playItemPickup('weapon');
+      sfx.playItemPickup('armor');
+      sfx.playItemPickup('relic');
+      sfx.playItemRotate('weapon');
+      sfx.playItemRotate('armor');
+      sfx.playItemRotate('relic');
+      sfx.playItemPlace('weapon', false);
+      sfx.playItemPlace('armor', true);
+      sfx.playItemPlace('relic', true);
+      sfx.playItemInvalidDrop();
+      sfx.playItemSalvage('weapon');
+      sfx.playItemSalvage('armor');
+      sfx.playItemSalvage('relic');
+      sfx.playBagToggle(true);
+      sfx.playBagToggle(false);
+      sfx.playUiSlabClick('primary');
+      sfx.playUiSlabClick('secondary');
+      sfx.playUiSlabClick('tab');
+      sfx.playUiSlabClick('close');
       sfx.playAnvilStrike();
       sfx.playMergeChime('common');
       sfx.playMergeChime('uncommon');
@@ -1054,5 +1073,374 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     expect(bossSfx.getActiveVoiceCount()).toBe(0);
     expect(createdNodes.every((n) => n.disconnected)).toBe(true);
     unsubDuck();
+  });
+
+  it('plays material-aware inventory SFX (pickup, rotate, place, invalid drop, salvage), bag open/close latch, and obsidian slab clicks within voice cap & 2-buffer pool', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const filterLog: Array<{
+      type: BiquadFilterType;
+      startFreq: number;
+      endFreq: number | null;
+    }> = [];
+
+    const makeParam = (onSet?: (v: number) => void, onExp?: (v: number) => void) => ({
+      value: 1,
+      setValueAtTime: (v: number) => {
+        if (onSet) onSet(v);
+      },
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: (v: number) => {
+        if (onExp) onExp(v);
+      },
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => {
+        const entry: { type: BiquadFilterType; startFreq: number; endFreq: number | null } = {
+          type: 'lowpass',
+          startFreq: 0,
+          endFreq: null,
+        };
+        filterLog.push(entry);
+        return {
+          get type() {
+            return entry.type;
+          },
+          set type(v: BiquadFilterType) {
+            entry.type = v;
+          },
+          frequency: makeParam(
+            (v) => {
+              entry.startFreq = v;
+            },
+            (v) => {
+              entry.endFreq = v;
+            },
+          ),
+          Q: makeParam(),
+          connect: () => {},
+          disconnect: () => {},
+        };
+      },
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    };
+
+    const invSfx = new ProceduralSfxEngine();
+    invSfx.setMuted(false);
+    invSfx.setVolume(0.75);
+    invSfx.bindContextForTest(mockCtx as unknown as AudioContext);
+
+    const flushVoices = () => {
+      for (const n of createdNodes) {
+        if (n.onended) n.onended();
+      }
+    };
+
+    // 1. Material-aware Pickup across weapon / armor / relic
+    for (const cat of ['weapon', 'armor', 'relic'] as const) {
+      invSfx.playItemPickup(cat);
+      expect(invSfx.getActiveVoiceCount()).toBe(2);
+      flushVoices();
+    }
+
+    // 2. Material-aware Rotate with 55ms min spacing throttle
+    mockCtx.currentTime = 1.0;
+    invSfx.playItemRotate('weapon');
+    expect(invSfx.getActiveVoiceCount()).toBe(2);
+    // Immediate repeat within 55ms is throttled cleanly
+    mockCtx.currentTime = 1.02;
+    invSfx.playItemRotate('armor');
+    expect(invSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    // After >= 55ms elapsed, rotate fires for armor & relic
+    mockCtx.currentTime = 1.08;
+    invSfx.playItemRotate('armor');
+    expect(invSfx.getActiveVoiceCount()).toBe(1);
+    flushVoices();
+
+    mockCtx.currentTime = 1.15;
+    invSfx.playItemRotate('relic');
+    expect(invSfx.getActiveVoiceCount()).toBe(1);
+    flushVoices();
+
+    // 3. Material-aware Place (with and without hasSynergy cyan fifth sparkle)
+    for (const cat of ['weapon', 'armor', 'relic'] as const) {
+      invSfx.playItemPlace(cat, false);
+      const baseVoices = invSfx.getActiveVoiceCount();
+      expect(baseVoices).toBe(2);
+      flushVoices();
+
+      invSfx.playItemPlace(cat, true);
+      expect(invSfx.getActiveVoiceCount()).toBe(baseVoices + 1);
+      flushVoices();
+    }
+
+    // 4. Invalid drop double tap & Salvage grinding crunch + coin tumble
+    invSfx.playItemInvalidDrop();
+    expect(invSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    for (const cat of ['weapon', 'armor', 'relic'] as const) {
+      invSfx.playItemSalvage(cat);
+      expect(invSfx.getActiveVoiceCount()).toBe(4);
+      flushVoices();
+    }
+
+    // 5. Bag open/close drawer latch sweeps (rising 280->720 Hz open, descending 640->240 Hz close)
+    filterLog.length = 0;
+    invSfx.playBagToggle(true);
+    expect(invSfx.getActiveVoiceCount()).toBe(2);
+    expect(filterLog.some((f) => f.type === 'lowpass' && f.endFreq !== null && f.endFreq > f.startFreq)).toBe(true);
+    flushVoices();
+
+    filterLog.length = 0;
+    invSfx.playBagToggle(false);
+    expect(invSfx.getActiveVoiceCount()).toBe(2);
+    expect(filterLog.some((f) => f.type === 'lowpass' && f.endFreq !== null && f.endFreq < f.startFreq)).toBe(true);
+    flushVoices();
+
+    // 6. Obsidian slab UI clicks across all 4 variants & mute compliance
+    for (const variant of ['primary', 'secondary', 'tab', 'close'] as const) {
+      invSfx.playUiSlabClick(variant);
+      expect(invSfx.getActiveVoiceCount()).toBeGreaterThanOrEqual(1);
+      expect(invSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+      flushVoices();
+    }
+
+    invSfx.setMuted(true);
+    invSfx.playBagToggle(true);
+    invSfx.playUiSlabClick('primary');
+    invSfx.playItemPickup('relic');
+    expect(invSfx.getActiveVoiceCount()).toBe(0);
+
+    // Zero extra noise buffers allocated beyond the initial white + pink pair
+    expect(createdBuffers).toHaveLength(2);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+  });
+
+  it('tucks playCompanionCast below player combat gain with lowpass <= 2400 Hz, 140ms anti-cluster throttle, and lowest priority yielding', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const peakGains: number[] = [];
+    const oscStartFreqs: number[] = [];
+    const filterLog: Array<{ type: BiquadFilterType; freq: number }> = [];
+
+    const makeParam = (onLinear?: (v: number) => void, onSet?: (v: number) => void) => ({
+      value: 1,
+      setValueAtTime: (v: number) => {
+        if (onSet) onSet(v);
+      },
+      linearRampToValueAtTime: (v: number) => {
+        if (onLinear) onLinear(v);
+      },
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(undefined, (f) => oscStartFreqs.push(f)),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => {
+        const entry: { type: BiquadFilterType; freq: number } = { type: 'lowpass', freq: 0 };
+        filterLog.push(entry);
+        return {
+          get type() {
+            return entry.type;
+          },
+          set type(v: BiquadFilterType) {
+            entry.type = v;
+          },
+          frequency: makeParam(undefined, (f) => {
+            entry.freq = f;
+          }),
+          Q: makeParam(),
+          connect: () => {},
+          disconnect: () => {},
+        };
+      },
+      createGain: () => ({
+        gain: makeParam((v) => peakGains.push(v)),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    };
+
+    const mixSfx = new ProceduralSfxEngine();
+    mixSfx.setMuted(false);
+    mixSfx.setVolume(1.0);
+    mixSfx.bindContextForTest(mockCtx as unknown as AudioContext);
+
+    const flushVoices = () => {
+      for (const n of createdNodes) {
+        if (n.onended) n.onended();
+      }
+    };
+
+    // Baseline player attack & Perfect Defend peak gains
+    peakGains.length = 0;
+    mixSfx.playAttack('basic', false, false, 'sword');
+    const playerAttackPeak = Math.max(...peakGains);
+    flushVoices();
+
+    peakGains.length = 0;
+    mixSfx.playBlock(true, 1, false);
+    const perfectParryPeak = Math.max(...peakGains);
+    flushVoices();
+
+    // Test all 3 companion roles x star levels 1..3 spaced >= 140ms apart
+    peakGains.length = 0;
+    oscStartFreqs.length = 0;
+    filterLog.length = 0;
+    let t = 1.0;
+    for (const role of ['attack', 'defend', 'heal'] as const) {
+      for (const level of [1, 2, 3] as const) {
+        mockCtx.currentTime = t;
+        mixSfx.playCompanionCast(role, level);
+        expect(mixSfx.getActiveVoiceCount()).toBe(2);
+        flushVoices();
+        t += 0.2;
+      }
+    }
+
+    const companionPeak = Math.max(...peakGains);
+    expect(companionPeak).toBeLessThan(playerAttackPeak * 0.45);
+    expect(companionPeak).toBeLessThan(perfectParryPeak * 0.35);
+    expect(companionPeak).toBeLessThanOrEqual(0.045);
+
+    // Every companion cast voice routes through lowpass <= 2400 Hz and avoids sub-220 Hz thumps
+    expect(filterLog.length).toBeGreaterThan(0);
+    expect(filterLog.every((f) => f.type === 'lowpass' && f.freq <= 2400)).toBe(true);
+    expect(oscStartFreqs.every((f) => f >= 220)).toBe(true);
+
+    // Anti-cluster throttle (140ms): 3 simultaneous companion procs only emit 1 cast (2 voices)
+    mockCtx.currentTime = 5.0;
+    mixSfx.playCompanionCast('attack', 1);
+    mockCtx.currentTime = 5.02;
+    mixSfx.playCompanionCast('defend', 2);
+    mockCtx.currentTime = 5.1;
+    mixSfx.playCompanionCast('heal', 3);
+    expect(mixSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    // Once >= 140ms passes, next companion cast plays cleanly
+    mockCtx.currentTime = 5.16;
+    mixSfx.playCompanionCast('heal', 3);
+    expect(mixSfx.getActiveVoiceCount()).toBe(2);
+    flushVoices();
+
+    // Lowest priority (priority: 0): yields gracefully when all 12 voice slots are filled by combat voices
+    for (let i = 0; i < 6; i++) {
+      mixSfx.playAttack('basic', false, false, 'sword');
+    }
+    expect(mixSfx.getActiveVoiceCount()).toBe(MAX_CONCURRENT_SFX_VOICES);
+    const nodesBeforeYield = createdNodes.length;
+    mockCtx.currentTime = 6.0;
+    mixSfx.playCompanionCast('attack', 3);
+    expect(createdNodes.length).toBe(nodesBeforeYield);
+    expect(mixSfx.getActiveVoiceCount()).toBe(MAX_CONCURRENT_SFX_VOICES);
+
+    expect(createdBuffers).toHaveLength(2);
+    flushVoices();
+    expect(mixSfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ENEMY_SPRITE_MANIFEST, spriteAtlas } from '../assets/sprites';
+import { sfx } from '../audio/sfx';
 import { BIOMES_BY_ID } from '../data/biomes';
 import { HERO_CLASSES, HERO_CLASSES_BY_ID } from '../data/classes';
 import { ALL_ENEMIES } from '../data/enemies';
@@ -157,7 +158,10 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
       role="dialog"
       aria-modal="true"
       aria-label="Mergeblade Codex and Run History"
-      onClick={onClose}
+      onClick={() => {
+        sfx.playUiSlabClick('close');
+        onClose();
+      }}
     >
       <div className="codex-modal-card" onClick={(e) => e.stopPropagation()}>
         <header className="camp-modal-header">
@@ -172,7 +176,10 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
           <button
             type="button"
             className="camp-close-btn"
-            onClick={onClose}
+            onClick={() => {
+              sfx.playUiSlabClick('close');
+              onClose();
+            }}
             aria-label="Close Codex"
           >
             ×
@@ -187,7 +194,12 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
             role="tab"
             aria-selected={tab === 'gear'}
             className={`drawer-tab-btn ${tab === 'gear' ? 'drawer-tab-btn--active' : ''}`}
-            onClick={() => setTab('gear')}
+            onClick={() => {
+              if (tab !== 'gear') {
+                sfx.playUiSlabClick('tab');
+                setTab('gear');
+              }
+            }}
           >
             Gear & Sets
           </button>
@@ -196,7 +208,12 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
             role="tab"
             aria-selected={tab === 'bestiary'}
             className={`drawer-tab-btn ${tab === 'bestiary' ? 'drawer-tab-btn--active' : ''}`}
-            onClick={() => setTab('bestiary')}
+            onClick={() => {
+              if (tab !== 'bestiary') {
+                sfx.playUiSlabClick('tab');
+                setTab('bestiary');
+              }
+            }}
           >
             Bestiary
           </button>
@@ -205,7 +222,12 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
             role="tab"
             aria-selected={tab === 'history'}
             className={`drawer-tab-btn ${tab === 'history' ? 'drawer-tab-btn--active' : ''}`}
-            onClick={() => setTab('history')}
+            onClick={() => {
+              if (tab !== 'history') {
+                sfx.playUiSlabClick('tab');
+                setTab('history');
+              }
+            }}
           >
             Run History
           </button>
@@ -214,7 +236,12 @@ export function CodexModal({ open, initialTab = 'gear', onClose }: CodexModalPro
             role="tab"
             aria-selected={tab === 'feats'}
             className={`drawer-tab-btn ${tab === 'feats' ? 'drawer-tab-btn--active' : ''}`}
-            onClick={() => setTab('feats')}
+            onClick={() => {
+              if (tab !== 'feats') {
+                sfx.playUiSlabClick('tab');
+                setTab('feats');
+              }
+            }}
           >
             Feats ({unlockedFeats.size}/{MASTERY_FEATS.length})
           </button>

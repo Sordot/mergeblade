@@ -112,9 +112,13 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
         if (nextBagOpen && inActiveCombat) {
           return state;
         }
+        if (nextBagOpen === state.isBagOpen) {
+          return state;
+        }
 
         const nextCombat = nextBagOpen ? clearPlayerHeldInputs(live) : live;
         setLiveCombatState(nextCombat, true);
+        sfx.playBagToggle(nextBagOpen);
         return {
           isBagOpen: nextBagOpen,
           isMobileStatsOpen: false,
@@ -184,7 +188,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSliceActions {
     selectItem: (selection) => set({ selectedItem: selection }),
 
     triggerInvalidShake: (source, instanceId) => {
-      sfx.playInvalidDrop();
+      sfx.playItemInvalidDrop();
       set((state) => ({
         lastInvalidShake: {
           source,

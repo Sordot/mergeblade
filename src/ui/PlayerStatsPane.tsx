@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react';
+import { sfx } from '../audio/sfx';
 import type { LoadoutStatDelta, PlayerCombatStats, SetBonusInfo } from '../engine';
 import { useGameStore } from '../store/gameStore';
 
@@ -155,7 +156,10 @@ export const PlayerStatsPane = memo(function PlayerStatsPane({
               <button
                 type="button"
                 className="player-stats-close-btn"
-                onClick={onClose}
+                onClick={() => {
+                  sfx.playUiSlabClick('close');
+                  onClose();
+                }}
                 aria-label="Close stats popover"
               >
                 CLOSE
@@ -166,7 +170,10 @@ export const PlayerStatsPane = memo(function PlayerStatsPane({
           <button
             type="button"
             className="player-stats-toggle-btn"
-            onClick={() => setCollapsed((prev) => !prev)}
+            onClick={() => {
+              sfx.playUiSlabClick('tab');
+              setCollapsed((prev) => !prev);
+            }}
             aria-expanded={isExpanded}
           >
             <span className="player-stats-title">

@@ -433,7 +433,13 @@ export function createBackpackSlice(
         },
         ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
       });
-      sfx.playSocketSettle();
+      const hasSynergy =
+        synced.loadout.activeSynergies.some(
+          (link) => link.sourceId === instanceId || link.targetId === instanceId,
+        ) || synced.loadout.activeSetBonuses.length > state.loadout.activeSetBonuses.length;
+      if (!featCheck.featToast) {
+        sfx.playItemPlace(item.category, hasSynergy);
+      }
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -513,6 +519,7 @@ export function createBackpackSlice(
         return false;
       }
 
+      const movedItem = state.grid.items[instanceId];
       const nextGrid = moveItem(state.grid, instanceId, toRow, toCol, newRotation);
       const synced = deriveAndSyncCombat(
         nextGrid,
@@ -534,7 +541,13 @@ export function createBackpackSlice(
         },
         ...(featCheck.featToast ? { toastMessage: featCheck.featToast } : {}),
       });
-      sfx.playSocketSettle();
+      const hasSynergy =
+        synced.loadout.activeSynergies.some(
+          (link) => link.sourceId === instanceId || link.targetId === instanceId,
+        ) || synced.loadout.activeSetBonuses.length > state.loadout.activeSetBonuses.length;
+      if (!featCheck.featToast) {
+        sfx.playItemPlace(movedItem?.category, hasSynergy);
+      }
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -546,7 +559,8 @@ export function createBackpackSlice(
         return false;
       }
 
-      const sourceName = state.grid.items[sourceId]?.name ?? 'Item';
+      const sourceItem = state.grid.items[sourceId];
+      const sourceName = sourceItem?.name ?? 'Item';
       const result = swapGridItems(state.grid, sourceId, toRow, toCol, newRotation);
       const displacedName = state.grid.items[result.displacedId]?.name ?? 'Item';
 
@@ -571,7 +585,13 @@ export function createBackpackSlice(
         },
         toastMessage: featCheck.featToast ?? `Swapped ${sourceName} ⇄ ${displacedName}`,
       });
-      sfx.playSocketSettle();
+      const hasSynergy =
+        synced.loadout.activeSynergies.some(
+          (link) => link.sourceId === sourceId || link.targetId === sourceId,
+        ) || synced.loadout.activeSetBonuses.length > state.loadout.activeSetBonuses.length;
+      if (!featCheck.featToast) {
+        sfx.playItemPlace(sourceItem?.category, hasSynergy);
+      }
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return true;
@@ -653,7 +673,7 @@ export function createBackpackSlice(
 
         const nextRotation = nextClockwiseRotation(item.rotation);
         if (!canMoveItem(state.grid, item.instanceId, item.row, item.col, nextRotation)) {
-          sfx.playInvalidDrop();
+          sfx.playItemInvalidDrop();
           set({
             lastInvalidShake: {
               source: 'grid',
@@ -666,7 +686,7 @@ export function createBackpackSlice(
         }
 
         const nextGrid = moveItem(state.grid, item.instanceId, item.row, item.col, nextRotation);
-        sfx.playGridSnap();
+        sfx.playItemRotate(item.category);
         set({
           ...deriveAndSyncCombat(nextGrid, state.companions, state.combat),
           lastRotatedEffect: {
@@ -687,7 +707,7 @@ export function createBackpackSlice(
 
       const currentRotation = state.trayRotations[trayItem.instanceId] ?? 0;
       const nextRotation = nextClockwiseRotation(currentRotation);
-      sfx.playGridSnap();
+      sfx.playItemRotate(trayItem.category);
       set({
         trayRotations: {
           ...state.trayRotations,
@@ -725,8 +745,9 @@ export function createBackpackSlice(
           ? { source: 'grid', instanceId }
           : state.selectedItem;
 
+      const synced = deriveAndSyncCombat(nextGrid, state.companions, state.combat);
       set({
-        ...deriveAndSyncCombat(nextGrid, state.companions, state.combat),
+        ...synced,
         lootTray: nextTray,
         trayRotations: nextTrayRotations,
         selectedItem: nextSelection,
@@ -737,7 +758,11 @@ export function createBackpackSlice(
         },
         toastMessage: `Auto-fitted ${item.name} into backpack.`,
       });
-      sfx.playSocketSettle();
+      const hasSynergy =
+        synced.loadout.activeSynergies.some(
+          (link) => link.sourceId === instanceId || link.targetId === instanceId,
+        ) || synced.loadout.activeSetBonuses.length > state.loadout.activeSetBonuses.length;
+      sfx.playItemPlace(item.category, hasSynergy);
       return true;
     },
 
@@ -783,13 +808,23 @@ export function createBackpackSlice(
         toastMessage = `Auto-fitted ${placedCount} item${placedCount === 1 ? '' : 's'} into backpack.`;
       }
 
+      const synced = deriveAndSyncCombat(workingGrid, state.companions, state.combat);
       set({
-        ...deriveAndSyncCombat(workingGrid, state.companions, state.combat),
+        ...synced,
         lootTray: remainingTray,
         trayRotations: nextTrayRotations,
         selectedItem: nextSelection,
         toastMessage,
       });
+      if (placedCount > 0) {
+        const firstPlaced = orderedTray.find((entry) => placedIds.has(entry.instanceId));
+        const hasAnySynergy =
+          synced.loadout.activeSynergies.length > state.loadout.activeSynergies.length ||
+          synced.loadout.activeSetBonuses.length > state.loadout.activeSetBonuses.length;
+        sfx.playItemPlace(firstPlaced?.category, hasAnySynergy);
+      } else {
+        sfx.playItemInvalidDrop();
+      }
       return placedCount;
     },
 
@@ -820,7 +855,7 @@ export function createBackpackSlice(
           selectedItem: clearSelection,
           toastMessage: `Salvaged ${existing.name} (+${gain} Scrap)`,
         });
-        sfx.playSalvageClink();
+        sfx.playItemSalvage(existing.category);
         vibrateLight();
         persistBetweenWavesIfClear(get, set);
         return gain;
@@ -839,7 +874,7 @@ export function createBackpackSlice(
         selectedItem: clearSelection,
         toastMessage: `Salvaged ${trayItem.name} (+${gain} Scrap)`,
       });
-      sfx.playSalvageClink();
+      sfx.playItemSalvage(trayItem.category);
       vibrateLight();
       persistBetweenWavesIfClear(get, set);
       return gain;

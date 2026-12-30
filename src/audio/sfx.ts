@@ -1,9 +1,17 @@
 import type {
   CombatEvent,
+  ItemCategory,
   Rarity,
   RoadChoiceKind,
   WeaponVisualArchetype,
 } from '../engine';
+
+export type UiSlabClickVariant = 'primary' | 'secondary' | 'tab' | 'close';
+
+function normalizeItemCategory(category?: ItemCategory | string): ItemCategory {
+  if (category === 'armor' || category === 'relic') return category;
+  return 'weapon';
+}
 
 const AUDIO_STORAGE_KEY = 'mergeblade_audio_v1';
 
@@ -92,9 +100,10 @@ function resolveAudioContextCtor(): AudioContextCtor | null {
 export const MAX_CONCURRENT_SFX_VOICES = 12;
 
 type NoiseFlavor = 'white' | 'pink';
+type VoicePriority = 0 | 1 | 2 | 3;
 
 interface TrackedSfxVoice {
-  priority: 1 | 2 | 3;
+  priority: VoicePriority;
   stopAndCleanup: () => void;
 }
 
@@ -122,6 +131,8 @@ export class ProceduralSfxEngine {
   private pendingSignatureStrike = false;
   private pendingGuardOutcome = false;
   private lastGuardRaiseMs = 0;
+  private lastRotateAudioSec = -1;
+  private lastCompanionCastAudioSec = -1;
   private readonly companionLevels = new Map<string, number>();
 
   public setCompanionLevel(instanceId: string, level: number): void {
@@ -154,6 +165,8 @@ export class ProceduralSfxEngine {
     this.masterBusInput = mockCtx ? mockCtx.destination : null;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
+    this.lastRotateAudioSec = -1;
+    this.lastCompanionCastAudioSec = -1;
     if (mockCtx) {
       this.initNoiseBuffers(mockCtx);
     }
@@ -166,13 +179,17 @@ export class ProceduralSfxEngine {
     }
   }
 
-  private reserveVoiceSlot(priority: 1 | 2 | 3): boolean {
+  private reserveVoiceSlot(priority: VoicePriority): boolean {
     if (this.activeVoices.length < MAX_CONCURRENT_SFX_VOICES) {
       return true;
     }
+    // Lowest-priority ambient casts (priority 0) yield gracefully whenever pool is busy
+    if (priority === 0) {
+      return false;
+    }
     // Evict oldest lowest-priority voice (<= incoming priority)
     let evictIdx = -1;
-    let lowestPrio = priority;
+    let lowestPrio: VoicePriority = priority;
     for (let i = 0; i < this.activeVoices.length; i++) {
       const v = this.activeVoices[i];
       if (v.priority <= lowestPrio) {
@@ -191,7 +208,7 @@ export class ProceduralSfxEngine {
   }
 
   private registerVoice(
-    priority: 1 | 2 | 3,
+    priority: VoicePriority,
     sourceNode: OscillatorNode | AudioBufferSourceNode,
     nodesToDisconnect: AudioNode[],
   ): void {
@@ -445,7 +462,7 @@ export class ProceduralSfxEngine {
     endFreq: number,
     type: OscillatorType,
     peakGain: number,
-    priority: 1 | 2 | 3 = 2,
+    priority: VoicePriority = 2,
   ): void {
     if (!this.reserveVoiceSlot(priority)) return;
     const osc = ctx.createOscillator();
@@ -466,6 +483,46 @@ export class ProceduralSfxEngine {
     osc.stop(startTime + durationSec + 0.02);
   }
 
+  private playFilteredTone(
+    ctx: AudioContext,
+    startTime: number,
+    durationSec: number,
+    startFreq: number,
+    endFreq: number,
+    type: OscillatorType,
+    filterType: BiquadFilterType,
+    filterFreq: number,
+    q: number,
+    peakGain: number,
+    priority: VoicePriority = 2,
+  ): void {
+    if (!this.reserveVoiceSlot(priority)) return;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(30, startFreq), startTime);
+    if (endFreq !== startFreq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), startTime + durationSec);
+    }
+
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(Math.max(40, filterFreq), startTime);
+    filter.Q.setValueAtTime(q, startTime);
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, peakGain), startTime + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.getMasterDestination(ctx));
+    this.registerVoice(priority, osc, [osc, filter, gain]);
+    osc.start(startTime);
+    osc.stop(startTime + durationSec + 0.02);
+  }
+
   private playFilteredNoise(
     ctx: AudioContext,
     startTime: number,
@@ -475,7 +532,8 @@ export class ProceduralSfxEngine {
     q: number,
     peakGain: number,
     flavor: NoiseFlavor = 'white',
-    priority: 1 | 2 | 3 = 2,
+    priority: VoicePriority = 2,
+    endFrequency?: number,
   ): void {
     const buffer = this.getNoiseBuffer(ctx, flavor);
     if (!buffer) return;
@@ -485,7 +543,14 @@ export class ProceduralSfxEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = filterType;
-    filter.frequency.setValueAtTime(Math.max(40, frequency), startTime);
+    const safeStart = Math.max(40, frequency);
+    filter.frequency.setValueAtTime(safeStart, startTime);
+    if (endFrequency !== undefined && endFrequency !== frequency) {
+      filter.frequency.exponentialRampToValueAtTime(
+        Math.max(40, endFrequency),
+        startTime + durationSec,
+      );
+    }
     filter.Q.setValueAtTime(q, startTime);
 
     const gain = ctx.createGain();
@@ -1129,6 +1194,296 @@ export class ProceduralSfxEngine {
     });
   }
 
+  /**
+   * Material-aware inventory pickup cue (`~55–80ms`, light crisp gain):
+   * Weapon = steel draw clink, Armor = damped iron/leather lift, Relic = crystalline sparkle.
+   */
+  public playItemPickup(category?: ItemCategory): void {
+    this.withActiveContext((ctx, now, master) => {
+      const mat = normalizeItemCategory(category);
+      const j = this.nextJitter(0.045);
+
+      if (mat === 'armor') {
+        this.playFilteredNoise(ctx, now, 0.075, 'lowpass', 420 * j, 1.0, 0.088 * master, 'pink', 1);
+        this.playFilteredTone(
+          ctx,
+          now,
+          0.078,
+          165 * j,
+          210 * j,
+          'triangle',
+          'lowpass',
+          520 * j,
+          0.9,
+          0.092 * master,
+          1,
+        );
+      } else if (mat === 'relic') {
+        this.playTone(ctx, now, 0.068, 1320 * j, 1332 * j, 'sine', 0.068 * master, 1);
+        this.playTone(ctx, now + 0.014, 0.062, 1980 * j, 2005 * j, 'sine', 0.052 * master, 1);
+      } else {
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.055,
+          'bandpass',
+          2450 * j,
+          2.2,
+          0.068 * master,
+          'white',
+          1,
+        );
+        this.playTone(ctx, now, 0.072, 980 * j, 1240 * j, 'triangle', 0.072 * master, 1);
+      }
+    });
+  }
+
+  /**
+   * Material-aware item rotation mechanical tick (`~38–48ms`) throttled to `55ms` min spacing
+   * so rapid `R` key tapping stays crisp and non-fatiguing.
+   */
+  public playItemRotate(category?: ItemCategory): void {
+    this.withActiveContext((ctx, now, master) => {
+      if (
+        this.lastRotateAudioSec >= 0 &&
+        now >= this.lastRotateAudioSec &&
+        now - this.lastRotateAudioSec < 0.055
+      ) {
+        return;
+      }
+      this.lastRotateAudioSec = now;
+
+      const mat = normalizeItemCategory(category);
+      const j = this.nextJitter(0.05);
+
+      if (mat === 'armor') {
+        this.playFilteredTone(
+          ctx,
+          now,
+          0.046,
+          340 * j,
+          210 * j,
+          'triangle',
+          'lowpass',
+          680 * j,
+          1.0,
+          0.092 * master,
+          1,
+        );
+      } else if (mat === 'relic') {
+        this.playTone(ctx, now, 0.044, 1760 * j, 1820 * j, 'sine', 0.068 * master, 1);
+      } else {
+        this.playTone(ctx, now, 0.042, 1650 * j, 1320 * j, 'triangle', 0.078 * master, 1);
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.028,
+          'bandpass',
+          2600 * j,
+          2.8,
+          0.045 * master,
+          'white',
+          1,
+        );
+      }
+    });
+  }
+
+  /**
+   * Material-aware tactile socket placement (`~70–95ms`):
+   * Weapon = steel lock-in, Armor = weighty lowpass plate thud, Relic = resonant crystal lock
+   * (with an optional airy cyan fifth sparkle when `hasSynergy` is true).
+   */
+  public playItemPlace(category?: ItemCategory, hasSynergy: boolean = false): void {
+    this.withActiveContext((ctx, now, master) => {
+      const mat = normalizeItemCategory(category);
+      const j = this.nextJitter(0.04);
+
+      if (mat === 'armor') {
+        this.playFilteredTone(
+          ctx,
+          now,
+          0.092,
+          148 * j,
+          78,
+          'triangle',
+          'lowpass',
+          360 * j,
+          1.0,
+          0.15 * master,
+          2,
+        );
+        this.playFilteredNoise(
+          ctx,
+          now + 0.006,
+          0.062,
+          'lowpass',
+          460 * j,
+          1.2,
+          0.095 * master,
+          'pink',
+          1,
+        );
+      } else if (mat === 'relic') {
+        this.playTone(ctx, now, 0.085, 880 * j, 884 * j, 'sine', 0.095 * master, 2);
+        this.playTone(ctx, now + 0.014, 0.082, 1320 * j, 1328 * j, 'triangle', 0.076 * master, 2);
+      } else {
+        this.playTone(ctx, now, 0.075, 260 * j, 140 * j, 'triangle', 0.125 * master, 2);
+        this.playTone(ctx, now + 0.01, 0.08, 1850 * j, 1810 * j, 'sine', 0.072 * master, 2);
+      }
+
+      if (hasSynergy) {
+        this.playTone(ctx, now + 0.026, 0.085, 1760 * j, 1775 * j, 'sine', 0.056 * master, 1);
+      }
+    });
+  }
+
+  /**
+   * Restrained dull obsidian-knock double-tap rejection thud (`~65ms`) for invalid drops.
+   */
+  public playItemInvalidDrop(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.035);
+      this.playFilteredTone(
+        ctx,
+        now,
+        0.036,
+        135 * j,
+        98,
+        'triangle',
+        'lowpass',
+        380 * j,
+        1.0,
+        0.095 * master,
+        2,
+      );
+      this.playFilteredTone(
+        ctx,
+        now + 0.032,
+        0.038,
+        112 * j,
+        88,
+        'sine',
+        'lowpass',
+        320 * j,
+        1.0,
+        0.082 * master,
+        2,
+      );
+    });
+  }
+
+  /**
+   * Tactile grinding scrap crunch (`~165ms`): two-stage segmented pooled-noise crush decaying
+   * into a bright scrap-coin tumble, shaded deeper for armor and brighter for relics.
+   */
+  public playItemSalvage(category?: ItemCategory): void {
+    this.withActiveContext((ctx, now, master) => {
+      const mat = normalizeItemCategory(category);
+      const shade = mat === 'armor' ? 0.84 : mat === 'relic' ? 1.18 : 1.0;
+      const j = this.nextJitter(0.04);
+
+      this.playFilteredNoise(
+        ctx,
+        now,
+        0.052,
+        'bandpass',
+        1150 * shade * j,
+        1.8,
+        0.135 * master,
+        'pink',
+        2,
+      );
+      this.playFilteredNoise(
+        ctx,
+        now + 0.042,
+        0.055,
+        'highpass',
+        2400 * shade * j,
+        1.6,
+        0.105 * master,
+        'white',
+        2,
+      );
+      this.playTone(ctx, now + 0.082, 0.075, 1480 * j, 1520 * j, 'sine', 0.09 * master, 2);
+      this.playTone(ctx, now + 0.118, 0.072, 1975 * j, 2010 * j, 'triangle', 0.082 * master, 1);
+    });
+  }
+
+  /**
+   * Subtle, atmospheric leather-clasp & obsidian drawer latch for user-triggered Bag open/close
+   * (~0.45-0.55x of combat SFX gain, never fired on initial mount).
+   */
+  public playBagToggle(isOpen: boolean): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.035);
+      if (isOpen) {
+        // Leather-clasp unlatch click + rising lowpass obsidian drawer slide (~115ms)
+        this.playTone(ctx, now, 0.032, 680 * j, 520 * j, 'triangle', 0.058 * master, 1);
+        this.playFilteredNoise(
+          ctx,
+          now + 0.015,
+          0.1,
+          'lowpass',
+          280 * j,
+          0.9,
+          0.072 * master,
+          'pink',
+          1,
+          720 * j,
+        );
+      } else {
+        // Soft descending drawer tuck + muted obsidian latch shut (~95ms)
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.072,
+          'lowpass',
+          640 * j,
+          0.9,
+          0.064 * master,
+          'pink',
+          1,
+          240 * j,
+        );
+        this.playFilteredTone(
+          ctx,
+          now + 0.052,
+          0.044,
+          420 * j,
+          260 * j,
+          'triangle',
+          'lowpass',
+          520 * j,
+          0.9,
+          0.068 * master,
+          1,
+        );
+      }
+    });
+  }
+
+  /**
+   * Chunky sculpted obsidian slab button click across primary, secondary, tab, and close controls.
+   */
+  public playUiSlabClick(variant: UiSlabClickVariant = 'secondary'): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.035);
+      if (variant === 'primary') {
+        this.playTone(ctx, now, 0.058, 210 * j, 92, 'triangle', 0.105 * master, 1);
+        this.playTone(ctx, now, 0.022, 1150 * j, 860 * j, 'sine', 0.055 * master, 1);
+        this.playTone(ctx, now + 0.008, 0.05, 315 * j, 310 * j, 'sine', 0.04 * master, 1);
+      } else if (variant === 'tab') {
+        this.playTone(ctx, now, 0.04, 320 * j, 190 * j, 'triangle', 0.068 * master, 1);
+      } else if (variant === 'close') {
+        this.playTone(ctx, now, 0.048, 190 * j, 105, 'triangle', 0.072 * master, 1);
+      } else {
+        this.playTone(ctx, now, 0.045, 250 * j, 130, 'triangle', 0.082 * master, 1);
+        this.playTone(ctx, now, 0.02, 1350 * j, 1080 * j, 'sine', 0.044 * master, 1);
+      }
+    });
+  }
+
   public playHoverTick(): void {
     this.withActiveContext((ctx, now, master) => {
       const j = this.nextJitter(0.055);
@@ -1137,26 +1492,15 @@ export class ProceduralSfxEngine {
   }
 
   public playGridSnap(): void {
-    this.withActiveContext((ctx, now, master) => {
-      const j = this.nextJitter(0.055);
-      this.playTone(ctx, now, 0.055, 320 * j, 480 * j, 'triangle', 0.11 * master, 1);
-    });
+    this.playItemRotate('weapon');
   }
 
   public playSocketSettle(): void {
-    this.withActiveContext((ctx, now, master) => {
-      const j = this.nextJitter(0.05);
-      this.playTone(ctx, now, 0.075, 165 * j, 78, 'sine', 0.14 * master);
-      this.playTone(ctx, now + 0.012, 0.045, 520 * j, 680 * j, 'triangle', 0.08 * master);
-    });
+    this.playItemPlace('weapon', false);
   }
 
   public playInvalidDrop(): void {
-    this.withActiveContext((ctx, now, master) => {
-      const j = this.nextJitter(0.04);
-      this.playTone(ctx, now, 0.08, 138 * j, 86, 'triangle', 0.13 * master);
-      this.playTone(ctx, now + 0.05, 0.07, 112 * j, 72, 'sine', 0.11 * master);
-    });
+    this.playItemInvalidDrop();
   }
 
   public playAnvilStrike(): void {
@@ -1361,69 +1705,112 @@ export class ProceduralSfxEngine {
   }
 
   /**
-   * Airy, parry-safe role-coded companion battlefield cast cue (`priority: 1`,
-   * zero BGM ducking, ~55% of player weapon/parry gain) with subtle +2/+4 semitone
-   * star-level brilliance at `★★` and `★★★`.
+   * Soft, de-clashed companion battlefield cast cue (`priority: 0`, zero BGM ducking,
+   * `140ms` anti-cluster throttle, `-5.5 dB` volume pull-back, warm lowpass `<= 2200 Hz`,
+   * zero sub-220 Hz thumps, `<= 125ms` envelope) so 1–3 companions enrich texture without
+   * competing against weapon swings, telegraphs, or Perfect Defend clashes.
    */
   public playCompanionCast(
     role: 'attack' | 'defend' | 'heal',
     level: number = 1,
   ): void {
     this.withActiveContext((ctx, now, master) => {
+      if (
+        this.lastCompanionCastAudioSec >= 0 &&
+        now >= this.lastCompanionCastAudioSec &&
+        now - this.lastCompanionCastAudioSec < 0.14
+      ) {
+        return;
+      }
+      this.lastCompanionCastAudioSec = now;
+
       const clampedLv = Math.max(1, Math.min(3, Math.floor(level)));
       const starSemitones = clampedLv >= 3 ? 4 : clampedLv === 2 ? 2 : 0;
       const starMult = Math.pow(2, starSemitones / 12) * this.nextJitter(0.03);
 
       if (role === 'attack') {
-        // Brisk high-velocity arcane dart zip + light impact snap (~110ms)
+        // Soft muted dart (~88ms, lowpass <= 2100 Hz)
         this.playFilteredNoise(
           ctx,
           now,
-          0.065,
-          'highpass',
-          2480 * starMult,
-          1.7,
-          0.072 * master,
-          'white',
-          1,
+          0.052,
+          'lowpass',
+          1950,
+          0.9,
+          0.032 * master,
+          'pink',
+          0,
         );
-        this.playTone(
+        this.playFilteredTone(
           ctx,
           now,
-          0.088,
-          680 * starMult,
-          1140 * starMult,
+          0.082,
+          520 * starMult,
+          780 * starMult,
           'triangle',
-          0.078 * master,
-          1,
+          'lowpass',
+          2100,
+          0.85,
+          0.038 * master,
+          0,
         );
       } else if (role === 'defend') {
-        // Short crystalline cyan ward fifth shimmer (~150ms)
-        const root = 523.25 * starMult;
-        this.playTone(ctx, now, 0.135, root, root, 'triangle', 0.072 * master, 1);
-        this.playTone(
+        // Warm low-volume cyan hum-chime (~110ms, lowpass <= 2150 Hz)
+        const root = 440 * starMult;
+        this.playFilteredTone(
           ctx,
-          now + 0.025,
-          0.125,
-          root * 1.5,
-          root * 1.5,
+          now,
+          0.098,
+          root,
+          root,
           'sine',
-          0.068 * master,
-          1,
+          'lowpass',
+          2000,
+          0.8,
+          0.036 * master,
+          0,
+        );
+        this.playFilteredTone(
+          ctx,
+          now + 0.018,
+          0.092,
+          root * 1.5,
+          root * 1.5,
+          'triangle',
+          'lowpass',
+          2150,
+          0.8,
+          0.032 * master,
+          0,
         );
       } else {
-        // Warm airy emerald 2-note ascending harp/bell sparkle (~170ms)
-        const root = 587.33 * starMult;
-        this.playTone(ctx, now, 0.12, root, root, 'sine', 0.072 * master, 1);
-        this.playTone(
+        // Gentle warm emerald bell (~125ms, lowpass <= 2200 Hz)
+        const root = 493.88 * starMult;
+        this.playFilteredTone(
           ctx,
-          now + 0.05,
-          0.12,
+          now,
+          0.09,
+          root,
+          root,
+          'sine',
+          'lowpass',
+          2100,
+          0.8,
+          0.036 * master,
+          0,
+        );
+        this.playFilteredTone(
+          ctx,
+          now + 0.035,
+          0.09,
           root * 1.5,
           root * 1.503,
-          'triangle',
-          0.075 * master,
-          1,
+          'sine',
+          'lowpass',
+          2200,
+          0.8,
+          0.036 * master,
+          0,
         );
       }
     });
@@ -1498,11 +1885,7 @@ export class ProceduralSfxEngine {
   }
 
   public playSalvageClink(): void {
-    this.withActiveContext((ctx, now, master) => {
-      const j = this.nextJitter(0.055);
-      this.playTone(ctx, now, 0.09, 1180 * j, 1480 * j, 'sine', 0.11 * master);
-      this.playTone(ctx, now + 0.045, 0.11, 1620 * j, 1920 * j, 'triangle', 0.1 * master);
-    });
+    this.playItemSalvage();
   }
 
   public playChestPop(): void {
