@@ -16,29 +16,65 @@ export interface AmbientParticle {
 }
 
 export type FloatingTextLane =
-  | 'damage_right'
-  | 'tick_left'
-  | 'sustain_left'
-  | 'player_hit_right';
+  | 'basic_right'
+  | 'hero_center'
+  | 'ability_crest'
+  | 'dot_left'
+  | 'companion_right'
+  | 'player_vitality';
 
-export type FloatingTextTier = 'major' | 'crit' | 'standard' | 'micro';
+export type FloatingTextTier =
+  | 'basic'
+  | 'crit'
+  | 'punish'
+  | 'punish_crit'
+  | 'ability'
+  | 'dot'
+  | 'companion'
+  | 'vitality_heal'
+  | 'vitality_shield'
+  | 'vitality_hit'
+  | 'callout';
 
+export type FloatingTextPipKind =
+  | 'none'
+  | 'crit_diamond'
+  | 'burn_diamond'
+  | 'bleed_caret'
+  | 'shock_zig'
+  | 'companion_chev'
+  | 'heal_plus'
+  | 'shield_hex';
+
+/**
+ * Pre-allocated zero-allocation slot inside the 28-entry Floating Combat Text ring buffer.
+ */
 export interface FloatingText {
+  active: boolean;
   text: string;
+  kicker: string;
   lane: FloatingTextLane;
   tier: FloatingTextTier;
-  xNorm: number;
-  yNorm: number;
-  vxNorm: number;
-  vyNorm: number;
-  gravityYNorm: number;
+  pip: FloatingTextPipKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
   color: string;
+  rimColor: string;
+  fontPx: number;
+  strokePx: number;
+  popPeakScale: number;
+  popDurationSec: number;
+  fadeTailSec: number;
   elapsed: number;
   duration: number;
-  coalesceKey?: string;
-  coalescePrefix?: string;
-  coalesceSuffix?: string;
-  numericValue?: number;
+  coalesceKey: string;
+  coalescePrefix: string;
+  coalesceSuffix: string;
+  numericValue: number;
+  hasNumericValue: boolean;
 }
 
 export interface VerdictBanner {
@@ -52,9 +88,28 @@ export interface VerdictBanner {
 }
 
 export interface FloatingTextState {
-  floatingTexts: FloatingText[];
+  slots: FloatingText[];
+  overwriteCursor: number;
+  activeCount: number;
   verdictBanner: VerdictBanner | null;
-  damageRightSlot: number;
+  basicLaneCursor: number;
+  heroLaneCursor: number;
+  dotLaneCursor: number;
+  companionLaneCursor: number;
+}
+
+export type HitStopTier = 0 | 1 | 2 | 3;
+
+/**
+ * Zero-allocation renderer-side visual micro hit-stop state.
+ * Never alters `stepCombat` / `tickCombat` or `drawTelegraphOverlay` convergence.
+ */
+export interface HitStopState {
+  remainingSec: number;
+  cooldownSec: number;
+  releaseSnapSec: number;
+  intensity: number;
+  activeTier: HitStopTier;
 }
 
 export interface HitParticle {

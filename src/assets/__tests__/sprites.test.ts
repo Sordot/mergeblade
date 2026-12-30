@@ -13,6 +13,7 @@ import {
   ENV_SPRITE_MANIFEST,
   ITEM_ICON_MANIFEST,
   parseAsepriteMetadata,
+  ROAD_FORK_VIGNETTE_MANIFEST,
   SpriteAtlas,
   WEAPON_SPRITE_MANIFEST,
 } from '../sprites';
@@ -78,6 +79,16 @@ describe('SpriteAtlas Manifest & Fallback Safety', () => {
       expect(BIOME_PROP_MANIFEST[biome.id]).toBe(`/assets/env/prop_${biome.id}.png`);
       expect(atlas.getEnvSpriteUrl(`bg_${biome.id}`)).toBe(BIOME_BACKDROP_MANIFEST[biome.id]);
       expect(atlas.getEnvSpriteUrl(`prop_${biome.id}`)).toBe(BIOME_PROP_MANIFEST[biome.id]);
+    }
+
+    for (const kind of [
+      'standard',
+      'elite_ambush',
+      'blood_shrine',
+      'wandering_tinker',
+    ] as const) {
+      expect(ROAD_FORK_VIGNETTE_MANIFEST[kind]).toBe(`/assets/ui/road_${kind}.png`);
+      expect(atlas.getRoadForkVignetteUrl(kind)).toBe(ROAD_FORK_VIGNETTE_MANIFEST[kind]);
     }
   });
 

@@ -1,4 +1,9 @@
-import type { BiomeId, EnemyArchetype, WeaponVisualArchetype } from '../engine';
+import type {
+  BiomeId,
+  EnemyArchetype,
+  RoadChoiceKind,
+  WeaponVisualArchetype,
+} from '../engine';
 
 export type EnemySpriteTag =
   | 'idle'
@@ -232,6 +237,13 @@ export const ENV_SPRITE_MANIFEST: Readonly<Record<EnvSpriteId, string>> = {
   prop_iron_citadel: BIOME_PROP_MANIFEST.iron_citadel,
 } as const;
 
+export const ROAD_FORK_VIGNETTE_MANIFEST: Readonly<Record<RoadChoiceKind, string>> = {
+  standard: '/assets/ui/road_standard.png',
+  elite_ambush: '/assets/ui/road_elite_ambush.png',
+  blood_shrine: '/assets/ui/road_blood_shrine.png',
+  wandering_tinker: '/assets/ui/road_wandering_tinker.png',
+} as const;
+
 const DEFAULT_ENEMY_TAGS: Readonly<Record<EnemySpriteTag, SpriteTagRange>> = {
   idle: { from: 0, to: 1, direction: 'pingpong' },
   approach: { from: 2, to: 3, direction: 'forward' },
@@ -460,6 +472,7 @@ export class SpriteAtlas {
     const iconWarmups = [
       ...Object.values(ITEM_ICON_MANIFEST),
       ...Object.values(COMPANION_ICON_MANIFEST),
+      ...Object.values(ROAD_FORK_VIGNETTE_MANIFEST),
       ...chestAndBoxUrls,
     ].map((url) => loadHtmlImage(url));
 
@@ -499,6 +512,10 @@ export class SpriteAtlas {
 
   public getEnvSpriteUrl(envId: EnvSpriteId): string | null {
     return ENV_SPRITE_MANIFEST[envId] ?? null;
+  }
+
+  public getRoadForkVignetteUrl(kind: RoadChoiceKind): string {
+    return ROAD_FORK_VIGNETTE_MANIFEST[kind] ?? ROAD_FORK_VIGNETTE_MANIFEST.standard;
   }
 
   public getBiomeBackdropImage(biomeId: BiomeId): HTMLImageElement | null {

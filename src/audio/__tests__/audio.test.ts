@@ -1040,6 +1040,13 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
     ]);
     expect(duckDurations).toEqual([0.75, 0.65, 0.45]);
 
+    // Road Fork encounter selection cues (4 kinds; blood_shrine applies subtle 0.45s ritual duck)
+    for (const kind of ['standard', 'elite_ambush', 'wandering_tinker', 'blood_shrine'] as const) {
+      bossSfx.playRoadForkSelect(kind);
+      expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+    }
+    expect(duckDurations).toEqual([0.75, 0.65, 0.45, 0.45]);
+
     expect(createdBuffers).toHaveLength(2);
     for (const n of createdNodes) {
       if (n.onended) n.onended();

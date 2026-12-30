@@ -39,6 +39,8 @@ export interface DrawEnemyParams {
   enemyStaggerAnimRemainingSec: number;
   knockdownSquashRemainingSec?: number;
   bossArrivalSettleRatio?: number;
+  /** Damped directional recoil release offset (px) fired on visual micro hit-stop exit. */
+  hitStopReleaseSnapPx?: number;
   entranceStrideScaleMult?: number;
   entranceStrideDepthOffsetY?: number;
   entranceStrideAlpha?: number;
@@ -225,6 +227,7 @@ export function drawEnemy(
     enemyStaggerAnimRemainingSec,
     knockdownSquashRemainingSec = 0,
     bossArrivalSettleRatio = 0,
+    hitStopReleaseSnapPx = 0,
     entranceStrideScaleMult = 1,
     entranceStrideDepthOffsetY = 0,
     entranceStrideAlpha = 1,
@@ -271,9 +274,19 @@ export function drawEnemy(
       ? Math.min(1, knockdownSquashRemainingSec / 0.22)
       : 0;
   const arrivalT = !reducedMotion && bossArrivalSettleRatio > 0 ? bossArrivalSettleRatio : 0;
+  const releaseSnap =
+    !reducedMotion && hitStopReleaseSnapPx > 0 && recoilScale > 0
+      ? hitStopReleaseSnapPx * recoilScale
+      : 0;
   const recoilDy =
-    (-2.3 * enemyRecoilStrength * recoilT + 7.5 * knockdownT + 6.5 * arrivalT) * scale * recoilScale;
-  const recoilDx = Math.min(1.0, 0.75 * recoilScale) * recoilT * scale;
+    (-2.3 * enemyRecoilStrength * recoilT +
+      7.5 * knockdownT +
+      6.5 * arrivalT -
+      releaseSnap * 0.72) *
+    scale *
+    recoilScale;
+  const recoilDx =
+    (Math.min(1.0, 0.75 * recoilScale) * recoilT + releaseSnap * 0.75) * scale;
   const recoilScaleX = 1 + (0.03 * recoilT + 0.09 * knockdownT + 0.07 * arrivalT) * recoilScale;
   const recoilScaleY = 1 - (0.04 * recoilT + 0.12 * knockdownT + 0.09 * arrivalT) * recoilScale;
 

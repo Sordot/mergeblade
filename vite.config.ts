@@ -9,13 +9,17 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');
-          if (
-            normalized.includes('/node_modules/react/') ||
-            normalized.includes('/node_modules/react-dom/') ||
-            normalized.includes('/node_modules/scheduler/') ||
-            normalized.includes('/node_modules/zustand/')
-          ) {
+          if (normalized.includes('/node_modules/')) {
             return 'vendor';
+          }
+          if (
+            normalized.includes('/src/engine/') ||
+            normalized.includes('/src/data/')
+          ) {
+            return 'engine';
+          }
+          if (normalized.includes('/src/renderer/')) {
+            return 'renderer';
           }
         },
       },

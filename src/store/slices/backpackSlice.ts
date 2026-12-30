@@ -246,7 +246,7 @@ export function createBackpackSlice(
             toastMessage: `Blood Shrine Pact: +${bonusScrap} Scrap! (Next wave starts at 75% HP)`,
           });
         }
-        sfx.playChestPop();
+        sfx.playRoadForkSelect('blood_shrine');
         vibrateDefendSuccess();
         persistBetweenWavesIfClear(get, set);
         return true;
@@ -259,7 +259,7 @@ export function createBackpackSlice(
           tinkerDiscountActive: true,
           toastMessage: 'Wandering Tinker: 50% off your next Forge craft or Companion Box!',
         });
-        sfx.playSalvageClink();
+        sfx.playRoadForkSelect('wandering_tinker');
         vibrateLight();
         persistBetweenWavesIfClear(get, set);
         return true;
@@ -272,7 +272,7 @@ export function createBackpackSlice(
             ? 'Road Chosen: Elite Ambush (+20% HP / +10% ATK for bonus spoils!)'
             : 'Road Chosen: Standard Road.',
       });
-      sfx.playGridSnap();
+      sfx.playRoadForkSelect(choice.kind);
       persistBetweenWavesIfClear(get, set);
       return true;
     },

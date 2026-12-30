@@ -313,25 +313,42 @@ export const BIOME_ROAD_PROFILES: Readonly<Record<BiomeId, BiomeRoadProfile>> = 
   },
 } as const;
 
-/** Minimum interval (s) between standard hitstops so rapid bursts never chain freezes. */
-export const HITSTOP_COOLDOWN_SEC = 0.22;
+/** Anti-chatter cooldown (s) after a visual micro hit-stop ends (allows strictly higher-tier override). */
+export const HITSTOP_COOLDOWN_SEC = 0.12;
 
 export const HITSTOP_TUNING = {
-  ultimate: 0.048,
-  special: 0.036,
-  punish: 0.022,
-  crit: 0.022,
-  perfectParry: 0.045,
-  perfectDodge: 0.032,
+  /** Tier 0 (0ms): Basic swings, elemental DOT ticks, companion bolts, and Flurry ticks 0-3 never freeze. */
+  tier0BasicSec: 0,
+  /** Tier 1 (30ms): Standard Crit or 1.5x Punish counter. */
+  tier1CritOrPunishSec: 0.03,
+  /** Tier 2 (42ms): Weapon Special, Punish+Crit combo, or 5th Flurry finisher. */
+  tier2SpecialOrFinisherSec: 0.042,
+  /** Tier 3 (55ms): Vanguard Knockdown, Runesmith Lightning Strike, Champion/Boss KO, or Boss Phase 2 Enrage. */
+  tier3UltimateOrBossSec: 0.055,
+  /** Anti-chatter cooldown (120ms) blocking lower/equal-tier triggers while permitting strictly higher overrides. */
+  antiChatterCooldownSec: 0.12,
+  /** Crisp 70ms damped directional recoil release snap (1.5-2.5px) on freeze exit. */
+  releaseSnapDurationSec: 0.07,
+  releaseSnapMinPx: 1.5,
+  releaseSnapMaxPx: 2.5,
+  // Named aliases matching tiered durations
+  ultimate: 0.055,
+  special: 0.042,
+  punish: 0.03,
+  crit: 0.03,
+  punishCrit: 0.042,
+  flurryFinisher: 0.042,
+  perfectParry: 0.042,
   guardCrush: 0.055,
-  comboDefended: 0.036,
+  comboDefended: 0.042,
   counterReflected: 0.042,
-  counterShattered: 0.044,
-  enemyDefeated: 0.042,
-  bossDefeated: 0.056,
-  shockDischarge: 0.022,
-  waveOutro: 0.065,
-  armorCracked: 0.038,
+  counterShattered: 0.042,
+  enemyDefeated: 0,
+  championDefeated: 0.055,
+  bossDefeated: 0.055,
+  shockDischarge: 0,
+  waveOutro: 0.055,
+  armorCracked: 0.042,
   bossEnraged: 0.055,
 } as const;
 
@@ -421,27 +438,54 @@ export const TELEGRAPH_TUNING = {
 } as const;
 
 export const FLOATING_TEXT_TUNING = {
-  maxActiveDamageNumbers: 5,
+  /** Pre-allocated ring buffer capacity (0 per-hit allocations; recycles oldest slot cleanly on overflow). */
+  maxSlots: 28,
+  /** Coalesce window (s) for rapid same-lane DOT/sustain/player-hit micro-ticks. */
   tickCoalesceWindowSec: 0.18,
-  minLaneSeparationYNorm: 24 / VIEWPORT_REF_HEIGHT, // >= 24px vertical separation at 640px ref height
+  /** Anti-overlap scan window (s), vertical/horizontal collision thresholds, and nudge step (px). */
+  antiOverlapWindowSec: 0.15,
+  antiOverlapMinDyPx: 20,
+  antiOverlapMinDxPx: 34,
+  antiOverlapNudgeYPx: 18,
+  antiOverlapJitterXPx: 10,
+  /** Hard minimum font size floor (px) across all floating text tiers and kickers. */
+  minFontPx: 12,
+  /** Reduced-motion steady upward drift velocity (px/s). */
+  reducedMotionDriftVyPx: -26,
+  /** Deterministic 5-hit Skirmisher Shadow Flurry horizontal fan offsets around enemy center (px). */
+  flurryFanOffsetsPx: [-56, -28, 0, 28, 56] as readonly number[],
   fadeStartProgress: 0.65,
   fadeTailSpan: 0.35,
-  popInDurationSec: 0.085,
+  popInDurationSec: 0.11,
   verdictYFrac: 0.74,
   verdictPeakProtectSec: 0.18,
   outlineColor: '#08050e',
   shadowOffsetPx: 2,
   tierFontPx: {
-    major: 25,
-    crit: 23,
-    standard: 18,
-    micro: 13.5,
+    basic: 15,
+    crit: 20,
+    punish: 20,
+    punish_crit: 23,
+    ability: 22,
+    dot: 12.5,
+    companion: 13.5,
+    vitality_heal: 14,
+    vitality_shield: 13.5,
+    vitality_hit: 16,
+    callout: 16,
   } as Record<FloatingTextTier, number>,
   tierStrokePx: {
-    major: 5.5,
-    crit: 5.2,
-    standard: 4.8,
-    micro: 4.5,
+    basic: 3.6,
+    crit: 4.2,
+    punish: 4.2,
+    punish_crit: 4.5,
+    ability: 4.4,
+    dot: 3.5,
+    companion: 3.5,
+    vitality_heal: 3.6,
+    vitality_shield: 3.6,
+    vitality_hit: 4.0,
+    callout: 4.0,
   } as Record<FloatingTextTier, number>,
 } as const;
 

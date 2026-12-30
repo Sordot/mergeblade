@@ -7,6 +7,7 @@ import type {
   EnemyArchetype,
   EnemyAttackAnimVariant,
   Rarity,
+  RoadChoiceKind,
   WeaponVisualArchetype,
 } from '../engine';
 import {
@@ -44,7 +45,6 @@ import {
   getFeelConfig,
   getRefScale,
   GUARD_CLASH_TUNING,
-  HITSTOP_COOLDOWN_SEC,
   HITSTOP_TUNING,
   MAX_BACKING_DPR,
   SHAKE_TUNING,
@@ -71,16 +71,21 @@ import {
 } from './combat/enemyRenderer';
 import {
   createFloatingTextState,
-  drawFloatingTexts,
+  drawFloatingCombatText,
   drawScreenFlash,
   drawVerdictBanner,
   drawWaveOutroBanner,
   invalidateFloatingTextCaches,
   resetFloatingTextState,
   setVerdictBanner,
-  spawnCoalescedFlankTick,
-  spawnDamageNumber,
+  spawnAbilityDamageText,
+  spawnBasicDamageText,
+  spawnCompanionDamageText,
+  spawnDotTickText,
+  spawnHeroDamageText,
+  spawnPlayerVitalityText,
   updateFloatingTextState,
+  type FctAnchorContext,
 } from './combat/floatingText';
 import {
   createAmbientParticlePool,
@@ -128,7 +133,10 @@ import type {
   CompanionCastPool,
   EnemyGhostHpState,
   EnemyKoTier,
+  FloatingTextState,
   ForegroundGuardState,
+  HitStopState,
+  HitStopTier,
   KoDissolveState,
   RenderedEnemyBounds,
   RoadAdvanceState,
@@ -145,6 +153,17 @@ import {
 
 export type { CanvasRenderOptions } from './combat/types';
 
+type RoadForkPayoffHandler = (kind: RoadChoiceKind) => void;
+let activeRoadForkPayoffHandler: RoadForkPayoffHandler | null = null;
+
+/**
+ * Fires an event-matched canvas shimmer burst & edge glow behind `RoadForkBar`
+ * whenever a Road Fork encounter is chosen (zero Zustand state churn).
+ */
+export function emitRoadForkPayoff(kind: RoadChoiceKind): void {
+  activeRoadForkPayoffHandler?.(kind);
+}
+
 /**
  * Orchestrates the first-person Canvas 2D combat view: DPR/resize, cached context,
  * combat event ingestion, VFX timing, camera motion, and delegation to focused
@@ -153,8 +172,14 @@ export type { CanvasRenderOptions } from './combat/types';
 export class CombatCanvasRenderer {
   private cachedCanvas: HTMLCanvasElement | null = null;
   private cachedCtx: CanvasRenderingContext2D | null = null;
-  private hitstopRemainingSec = 0;
-  private hitstopCooldownRemainingSec = 0;
+  private readonly hitStop: HitStopState = {
+    remainingSec: 0,
+    cooldownSec: 0,
+    releaseSnapSec: 0,
+    intensity: 1,
+    activeTier: 0,
+  };
+  private hitStopFrozenRoadScroll: number | null = null;
   private outroSlowMoRemainingSec = 0;
   private shakeElapsed = 0;
   private shakeDuration = 0;
@@ -231,6 +256,11 @@ export class CombatCanvasRenderer {
     hpBarTopY: 0,
     valid: false,
   };
+  private readonly fctAnchor: FctAnchorContext = {
+    viewportW: 640,
+    viewportH: 640,
+    enemyBounds: this.renderedEnemyBounds,
+  };
   private readonly lastStrikeApex: ApexScreenSnapshot = {
     x: 0,
     y: 0,
@@ -251,8 +281,12 @@ export class CombatCanvasRenderer {
   private lastViewportH = 640;
 
   public resetVfx(): void {
-    this.hitstopRemainingSec = 0;
-    this.hitstopCooldownRemainingSec = 0;
+    this.hitStop.remainingSec = 0;
+    this.hitStop.cooldownSec = 0;
+    this.hitStop.releaseSnapSec = 0;
+    this.hitStop.intensity = 1;
+    this.hitStop.activeTier = 0;
+    this.hitStopFrozenRoadScroll = null;
     this.outroSlowMoRemainingSec = 0;
     this.shakeElapsed = 0;
     this.shakeDuration = 0;
@@ -300,8 +334,103 @@ export class CombatCanvasRenderer {
     resetHitParticlePool(this.particles);
   }
 
+  /**
+   * Always returns `false`: micro hit-stop is strictly visual-only inside the renderer
+   * so `stepCombat(dt)`, wave timers, player inputs, and Defend telegraphs NEVER stall.
+   */
   public isInHitstop(): boolean {
-    return this.hitstopRemainingSec > 0;
+    return false;
+  }
+
+  public isVisualHitStopActive(): boolean {
+    return this.hitStop.remainingSec > 0;
+  }
+
+  public getHitStopState(): Readonly<HitStopState> {
+    return this.hitStop;
+  }
+
+  public getFloatingTextState(): Readonly<FloatingTextState> {
+    return this.floatingTextState;
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotionActive = enabled;
+    if (enabled) {
+      this.hitStop.remainingSec = 0;
+      this.hitStop.releaseSnapSec = 0;
+      this.hitStopFrozenRoadScroll = null;
+    }
+  }
+
+  /**
+   * Triggers a strictly visual-only micro hit-stop (`30ms / 42ms / 55ms`) with a `120ms`
+   * anti-chatter cooldown. Lower or equal tiers are ignored while active or cooling down;
+   * strictly higher tiers (e.g., `55ms` Tier 3 Boss KO) override cleanly. Disabled under `reducedMotion`.
+   */
+  public triggerHitStop(
+    durationSec: number,
+    intensity: number = 1,
+    tier: HitStopTier = 1,
+  ): boolean {
+    if (this.reducedMotionActive || durationSec <= 0 || tier <= 0) {
+      return false;
+    }
+    const scaled = durationSec * getFeelConfig().hitstopScale;
+    if (scaled <= 0.001) {
+      return false;
+    }
+    if (
+      (this.hitStop.remainingSec > 0 || this.hitStop.cooldownSec > 0) &&
+      tier <= this.hitStop.activeTier
+    ) {
+      return false;
+    }
+    this.hitStop.remainingSec = scaled;
+    this.hitStop.intensity = Math.max(0.5, Math.min(1.5, intensity));
+    this.hitStop.activeTier = tier;
+    this.hitStop.cooldownSec = 0;
+    this.hitStop.releaseSnapSec = 0;
+    return true;
+  }
+
+  /**
+   * Triggers a brief event-matched edge flash and (when `!reducedMotion`) a pooled
+   * horizon shimmer burst when the player locks in a Road Fork encounter.
+   */
+  public triggerRoadForkPayoff(kind: RoadChoiceKind): void {
+    const color =
+      kind === 'elite_ambush'
+        ? '#f97316'
+        : kind === 'blood_shrine'
+          ? '#e11d48'
+          : kind === 'wandering_tinker'
+            ? '#38bdf8'
+            : '#f5c84c';
+    const accent =
+      kind === 'elite_ambush'
+        ? '#fde047'
+        : kind === 'blood_shrine'
+          ? '#fda4af'
+          : '#ffe793';
+
+    this.screenFlash = {
+      color,
+      style: 'edge',
+      elapsed: 0,
+      duration: 0.36,
+      maxAlpha: kind === 'standard' ? 0.3 : 0.44,
+    };
+
+    if (this.reducedMotionActive) {
+      return;
+    }
+
+    spawnBurstParticles(this.particles, 0.5, 0.46, color, kind === 'standard' ? 8 : 11);
+    spawnBurstParticles(this.particles, 0.5, 0.46, accent, 5);
+    if (kind === 'elite_ambush' || kind === 'blood_shrine') {
+      this.triggerShake(0.75, SHAKE_TUNING.normalDurationSec);
+    }
   }
 
   public ingestEvents(events: readonly CombatEvent[]): void {
@@ -331,9 +460,8 @@ export class CombatCanvasRenderer {
               event.kind === 'ultimate' || event.kind === 'special' || event.isPunish || event.crit
                 ? 1.25
                 : 1.0;
-            const normalHitstopSec = profile.hitstopMs / 1000;
-            const critHitstopSec = profile.critHitstopMs / 1000;
             const shakeScale = profile.cameraShakeScale;
+            let didTriggerHitStop = false;
 
             if (event.kind === 'ultimate') {
               // Class-specific ultimate_cast / flurry_hit events drive floating numbers & bursts
@@ -341,21 +469,30 @@ export class CombatCanvasRenderer {
                 (e) => e.type === 'ultimate_cast' || e.type === 'flurry_hit',
               );
               if (!hasRichUlt) {
-                this.triggerHitstop(Math.max(HITSTOP_TUNING.ultimate, critHitstopSec));
+                didTriggerHitStop = this.triggerHitStop(
+                  HITSTOP_TUNING.tier3UltimateOrBossSec,
+                  1.35,
+                  3,
+                );
                 this.triggerShake(
                   SHAKE_TUNING.ultimateBasePx * shakeScale,
                   SHAKE_TUNING.majorDurationSec,
                 );
                 spawnBurstParticles(this.particles, 0.5, 0.47, '#fbbf24', 14);
-                spawnDamageNumber(
+                spawnAbilityDamageText(
                   this.floatingTextState,
-                  `⚡ ${event.damage}!`,
+                  event.damage,
                   '#ffe793',
-                  'major',
+                  this.fctAnchor,
+                  { isCrit: event.crit },
                 );
               }
             } else if (event.kind === 'special') {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.special, critHitstopSec));
+              didTriggerHitStop = this.triggerHitStop(
+                HITSTOP_TUNING.tier2SpecialOrFinisherSec,
+                1.0,
+                2,
+              );
               this.triggerShake(
                 SHAKE_TUNING.specialBasePx * shakeScale,
                 SHAKE_TUNING.normalDurationSec,
@@ -376,51 +513,66 @@ export class CombatCanvasRenderer {
                       : '#f5c84c',
                 12,
               );
-              spawnDamageNumber(
+              spawnAbilityDamageText(
                 this.floatingTextState,
-                `⚡ ${event.damage}!`,
-                event.isPunish ? '#f5c84c' : '#ffe793',
-                'major',
+                event.damage,
+                event.isPunish
+                  ? '#f5c84c'
+                  : event.weaponArchetype === 'arcane_staff'
+                    ? '#c084fc'
+                    : '#ffe793',
+                this.fctAnchor,
+                { kicker: event.isPunish ? 'PUNISH' : 'SPECIAL', isCrit: event.crit },
+              );
+            } else if (event.isPunish && event.crit) {
+              didTriggerHitStop = this.triggerHitStop(
+                HITSTOP_TUNING.tier2SpecialOrFinisherSec,
+                1.1,
+                2,
+              );
+              this.triggerShake(
+                SHAKE_TUNING.critPunishBasePx * shakeScale,
+                SHAKE_TUNING.normalDurationSec,
+              );
+              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 12 + sheenBonus);
+              if (this.lastEquippedRarity === 'legendary') {
+                spawnBurstParticles(this.particles, 0.5, 0.48, '#fffbeb', 4);
+              }
+              spawnHeroDamageText(
+                this.floatingTextState,
+                event.damage,
+                'punish_crit',
+                this.fctAnchor,
               );
             } else if (event.isPunish) {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.punish, critHitstopSec));
+              didTriggerHitStop = this.triggerHitStop(
+                HITSTOP_TUNING.tier1CritOrPunishSec,
+                0.8,
+                1,
+              );
               this.triggerShake(
                 SHAKE_TUNING.critPunishBasePx * shakeScale,
                 SHAKE_TUNING.normalDurationSec,
               );
               spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 10);
-              spawnDamageNumber(
-                this.floatingTextState,
-                `⚡ ${event.damage}!`,
-                '#f5c84c',
-                'major',
-              );
+              spawnHeroDamageText(this.floatingTextState, event.damage, 'punish', this.fctAnchor);
             } else if (event.crit) {
-              this.triggerHitstop(Math.max(HITSTOP_TUNING.crit, critHitstopSec));
+              didTriggerHitStop = this.triggerHitStop(
+                HITSTOP_TUNING.tier1CritOrPunishSec,
+                0.75,
+                1,
+              );
               this.triggerShake(
                 SHAKE_TUNING.critPunishBasePx * shakeScale,
                 SHAKE_TUNING.normalDurationSec,
               );
-              spawnBurstParticles(
-                this.particles,
-                0.5,
-                0.48,
-                '#fde047',
-                8 + sheenBonus,
-              );
+              spawnBurstParticles(this.particles, 0.5, 0.48, '#fde047', 8 + sheenBonus);
               if (this.lastEquippedRarity === 'legendary') {
                 spawnBurstParticles(this.particles, 0.5, 0.48, '#fffbeb', 4);
               }
-              spawnDamageNumber(
-                this.floatingTextState,
-                `★ ${event.damage}!`,
-                '#ffe793',
-                'crit',
-              );
+              spawnHeroDamageText(this.floatingTextState, event.damage, 'crit', this.fctAnchor);
             } else {
-              if (normalHitstopSec > 0) {
-                this.triggerHitstop(normalHitstopSec);
-              }
+              // Tier 0 (0ms): Basic non-crit swings never trigger visual micro hit-stop
               if (profile.normalShakePx > 0) {
                 this.triggerShake(profile.normalShakePx, SHAKE_TUNING.normalDurationSec);
               }
@@ -445,7 +597,12 @@ export class CombatCanvasRenderer {
                     ? 8
                     : 5) + sheenBonus,
               );
-              spawnDamageNumber(this.floatingTextState, `-${event.damage}`, '#ffffff', 'standard');
+              spawnBasicDamageText(this.floatingTextState, event.damage, this.fctAnchor);
+            }
+
+            if (didTriggerHitStop) {
+              // Snap weapon viewmodel directly onto impact contact & active slash ribbon while frozen
+              this.weaponAnim.elapsed = animDuration * 0.34;
             }
 
             if (event.weaponArchetype === 'arcane_staff') {
@@ -471,15 +628,16 @@ export class CombatCanvasRenderer {
         case 'ultimate_cast': {
           triggerUltimateCastVfx(this.abilityVfx, event.heroClassId);
           if (event.heroClassId === 'vanguard') {
-            this.triggerHitstop(HITSTOP_TUNING.ultimate, true);
+            this.triggerHitStop(HITSTOP_TUNING.tier3UltimateOrBossSec, 1.35, 3);
             this.triggerShake(SHAKE_TUNING.ultimateBasePx * 1.2, 0.11);
             spawnBurstParticles(this.particles, 0.5, 0.58, '#ffe793', 10);
             spawnBurstParticles(this.particles, 0.5, 0.6, '#94a3b8', 7);
-            spawnDamageNumber(
+            spawnAbilityDamageText(
               this.floatingTextState,
-              `★ ${event.damage}!`,
+              event.damage,
               '#ffe793',
-              'major',
+              this.fctAnchor,
+              { kicker: 'KNOCKDOWN', isCrit: true },
             );
             setVerdictBanner(
               this.floatingTextState,
@@ -501,15 +659,16 @@ export class CombatCanvasRenderer {
               0.74,
             );
           } else if (event.heroClassId === 'runesmith') {
-            this.triggerHitstop(HITSTOP_TUNING.ultimate, true);
+            this.triggerHitStop(HITSTOP_TUNING.tier3UltimateOrBossSec, 1.35, 3);
             this.triggerShake(SHAKE_TUNING.ultimateBasePx, SHAKE_TUNING.majorDurationSec);
             spawnBurstParticles(this.particles, 0.5, 0.46, '#38bdf8', 9);
             spawnBurstParticles(this.particles, 0.5, 0.48, '#ffe793', 7);
-            spawnDamageNumber(
+            spawnAbilityDamageText(
               this.floatingTextState,
-              `⚡ ${event.damage}!`,
-              '#67e8f9',
-              'major',
+              event.damage,
+              '#7dd3fc',
+              this.fctAnchor,
+              { kicker: 'SUNDER', pip: 'shock_zig' },
             );
             setVerdictBanner(
               this.floatingTextState,
@@ -530,16 +689,22 @@ export class CombatCanvasRenderer {
           this.enemyHitAnimRemainingSec = 0.065;
           this.enemyRecoilRemainingSec = 0.065;
           this.enemyRecoilStrength = event.hitIndex >= 4 ? 1.2 : 0.72;
+          // Ticks 0-3 never freeze (0ms); final 5th finisher triggers Tier 2 (42ms)
           if (event.hitIndex >= 4) {
-            this.triggerHitstop(HITSTOP_TUNING.crit);
+            this.triggerHitStop(HITSTOP_TUNING.tier2SpecialOrFinisherSec, 1.05, 2);
             this.triggerShake(SHAKE_TUNING.critPunishBasePx, SHAKE_TUNING.normalDurationSec);
           }
           spawnBleedDroplets(this.particles, 0.5, 0.48, 6, false);
-          spawnDamageNumber(
+          spawnAbilityDamageText(
             this.floatingTextState,
-            `🩸 -${event.damage}`,
-            event.crit ? '#ffe793' : '#fda4af',
-            event.hitIndex >= 4 || event.crit ? 'crit' : 'standard',
+            event.damage,
+            event.crit ? '#ffe793' : event.hitIndex >= 4 ? '#f5d0fe' : '#fb7185',
+            this.fctAnchor,
+            {
+              flurryHitIndex: event.hitIndex,
+              isCrit: event.crit,
+              pip: 'bleed_caret',
+            },
           );
           break;
         }
@@ -620,7 +785,7 @@ export class CombatCanvasRenderer {
             event.perfect ? SHAKE_TUNING.impactDurationSec : SHAKE_TUNING.normalDurationSec,
           );
           if (event.perfect) {
-            this.triggerHitstop(HITSTOP_TUNING.perfectParry, true);
+            this.triggerHitStop(HITSTOP_TUNING.perfectParry, 0.95, 2);
           }
           this.screenFlash = {
             color: event.perfect ? '#fde047' : '#94a3b8',
@@ -675,7 +840,7 @@ export class CombatCanvasRenderer {
 
           setVerdictBanner(
             this.floatingTextState,
-            event.perfect ? 'PERFECT!' : 'EARLY BLOCK',
+            event.perfect ? 'PERFECT!' : 'BLOCKED',
             event.perfect ? '#ffe793' : '#e2e8f0',
             event.perfect ? '#f5c84c' : '#94a3b8',
             event.perfect ? 'rgba(68, 43, 9, 0.78)' : 'rgba(22, 16, 36, 0.78)',
@@ -683,22 +848,18 @@ export class CombatCanvasRenderer {
             event.perfect ? 0.74 : 0.58,
           );
           if (!event.perfect && event.damageTaken > 0) {
-            spawnCoalescedFlankTick(
+            spawnPlayerVitalityText(
               this.floatingTextState,
-              'player_hit_right',
               'player_hp',
-              '-',
-              '',
               event.damageTaken,
-              '#fb7185',
-              'standard',
+              this.fctAnchor,
             );
           }
           break;
         }
 
         case 'combo_defended': {
-          this.triggerHitstop(HITSTOP_TUNING.comboDefended);
+          this.triggerHitStop(HITSTOP_TUNING.comboDefended, 1.0, 2);
           this.screenFlash = {
             color: '#f5c84c',
             style: 'edge',
@@ -721,7 +882,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'counter_reflected': {
-          this.triggerHitstop(HITSTOP_TUNING.counterReflected);
+          this.triggerHitStop(HITSTOP_TUNING.counterReflected, 1.0, 2);
           this.triggerShake(SHAKE_TUNING.counterReflectedPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#f59e0b',
@@ -749,7 +910,7 @@ export class CombatCanvasRenderer {
             this.enemyStaggerAnimRemainingSec,
             TIMING_TUNING.enemyBreakStaggerAnimSec,
           );
-          this.triggerHitstop(HITSTOP_TUNING.counterShattered);
+          this.triggerHitStop(HITSTOP_TUNING.counterShattered, 1.0, 2);
           this.triggerShake(SHAKE_TUNING.counterShatteredPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
             color: '#ffe793',
@@ -790,6 +951,15 @@ export class CombatCanvasRenderer {
             if (!this.reducedMotionActive) {
               spawnForegroundClashSparks(this.particles, 0.52, 0.74, 'guard_shatter', 8);
             }
+            setVerdictBanner(
+              this.floatingTextState,
+              'GUARD BREAK!',
+              '#fb7185',
+              '#ef4444',
+              'rgba(69, 10, 18, 0.92)',
+              2,
+              0.72,
+            );
           }
           this.triggerShake(SHAKE_TUNING.playerHitPx, SHAKE_TUNING.impactDurationSec);
           this.screenFlash = {
@@ -800,27 +970,19 @@ export class CombatCanvasRenderer {
             maxAlpha: 0.58,
           };
           if (event.hpDamage > 0) {
-            spawnCoalescedFlankTick(
+            spawnPlayerVitalityText(
               this.floatingTextState,
-              'player_hit_right',
               'player_hp',
-              '-',
-              '',
               event.hpDamage,
-              '#fb7185',
-              'standard',
+              this.fctAnchor,
             );
           }
           if (event.shieldAbsorbed > 0) {
-            spawnCoalescedFlankTick(
+            spawnPlayerVitalityText(
               this.floatingTextState,
-              'player_hit_right',
               'player_shd',
-              'SHD -',
-              '',
               event.shieldAbsorbed,
-              '#67e8f9',
-              'micro',
+              this.fctAnchor,
             );
           }
           break;
@@ -834,10 +996,10 @@ export class CombatCanvasRenderer {
             this.lastLiveEnemyTier === 'champion',
           );
           const isBossArchetype = koTier === 'boss';
-          this.triggerHitstop(
-            isBossArchetype ? HITSTOP_TUNING.bossDefeated : HITSTOP_TUNING.enemyDefeated,
-            isBossArchetype,
-          );
+          // Champion & Road Boss KOs trigger Tier 3 (55ms); standard mobs never freeze (0ms)
+          if (koTier === 'champion' || koTier === 'boss') {
+            this.triggerHitStop(HITSTOP_TUNING.tier3UltimateOrBossSec, 1.4, 3);
+          }
           this.triggerShake(
             isBossArchetype ? SHAKE_TUNING.bossDefeatedPx : SHAKE_TUNING.enemyDefeatedPx,
             SHAKE_TUNING.impactDurationSec,
@@ -917,18 +1079,9 @@ export class CombatCanvasRenderer {
           });
 
           if (action.type === 'attack') {
-            // Subtle hit-flash + floating damage + arcing crimson-gold lance bolt
+            // Subtle hit-flash + companion lower-right flank damage (0ms hit-stop)
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashCompanionSec;
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'tick_left',
-              'pet_atk',
-              '🐾 -',
-              '',
-              action.damage,
-              '#fda4af',
-              'micro',
-            );
+            spawnCompanionDamageText(this.floatingTextState, action.damage, this.fctAnchor);
           } else if (action.type === 'defend') {
             if (!this.reducedMotionActive) {
               const laneSpan = Math.max(1, Math.min(this.lastViewportW, this.lastViewportH * 0.72));
@@ -942,15 +1095,11 @@ export class CombatCanvasRenderer {
                 castSlot.level,
               );
             }
-            spawnCoalescedFlankTick(
+            spawnPlayerVitalityText(
               this.floatingTextState,
-              'sustain_left',
-              'sustain_shd',
-              '+',
-              ' SHD',
+              'shield',
               action.shieldAmount,
-              '#67e8f9',
-              'micro',
+              this.fctAnchor,
             );
           } else if (action.type === 'heal') {
             if (!this.reducedMotionActive) {
@@ -965,66 +1114,35 @@ export class CombatCanvasRenderer {
                 castSlot.level,
               );
             }
-            spawnCoalescedFlankTick(
+            spawnPlayerVitalityText(
               this.floatingTextState,
-              'sustain_left',
-              'sustain_hp',
-              '+',
-              ' HP',
+              'heal',
               action.healAmount,
-              '#4ade80',
-              'micro',
+              this.fctAnchor,
             );
           }
           break;
         }
 
         case 'status_tick': {
+          // Elemental DOT ticks never trigger visual micro hit-stop (0ms)
           if (event.status === 'burn') {
             spawnBurstParticles(this.particles, 0.5, 0.45, '#fb923c', 4);
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'tick_left',
-              'status_burn',
-              '🔥 -',
-              '',
-              event.damage,
-              '#fb923c',
-              'micro',
-            );
+            spawnDotTickText(this.floatingTextState, 'burn', event.damage, this.fctAnchor);
           } else if (event.status === 'bleed') {
             spawnBurstParticles(this.particles, 0.5, 0.48, '#f43f5e', 5);
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'tick_left',
-              'status_bleed',
-              '🩸 -',
-              '',
-              event.damage,
-              '#fb7185',
-              'micro',
-            );
+            spawnDotTickText(this.floatingTextState, 'bleed', event.damage, this.fctAnchor);
           } else if (event.status === 'shock') {
-            this.triggerHitstop(HITSTOP_TUNING.shockDischarge);
             this.triggerShake(SHAKE_TUNING.shockDischargePx, SHAKE_TUNING.normalDurationSec);
             spawnBurstParticles(this.particles, 0.5, 0.44, '#38bdf8', 9);
             spawnBurstParticles(this.particles, 0.5, 0.44, '#fde047', 6);
-            spawnCoalescedFlankTick(
-              this.floatingTextState,
-              'tick_left',
-              'status_shock',
-              '⚡ -',
-              '',
-              event.damage,
-              '#67e8f9',
-              'standard',
-            );
+            spawnDotTickText(this.floatingTextState, 'shock', event.damage, this.fctAnchor);
           }
           break;
         }
 
         case 'wave_outro_start': {
-          this.triggerHitstop(HITSTOP_TUNING.waveOutro);
+          this.triggerHitStop(HITSTOP_TUNING.waveOutro, 1.4, 3);
           this.outroSlowMoRemainingSec = TIMING_TUNING.outroSlowMoSec;
           this.triggerShake(SHAKE_TUNING.waveOutroPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
@@ -1044,7 +1162,7 @@ export class CombatCanvasRenderer {
             this.enemyStaggerAnimRemainingSec,
             TIMING_TUNING.enemyBreakStaggerAnimSec,
           );
-          this.triggerHitstop(HITSTOP_TUNING.armorCracked);
+          this.triggerHitStop(HITSTOP_TUNING.armorCracked, 1.0, 2);
           this.triggerShake(SHAKE_TUNING.armorCrackedPx, SHAKE_TUNING.impactDurationSec);
           spawnBurstParticles(this.particles, 0.5, 0.45, '#38bdf8', 12);
           spawnBurstParticles(this.particles, 0.5, 0.45, '#fde047', 8);
@@ -1061,7 +1179,7 @@ export class CombatCanvasRenderer {
         }
 
         case 'boss_enraged': {
-          this.triggerHitstop(HITSTOP_TUNING.bossEnraged);
+          this.triggerHitStop(HITSTOP_TUNING.bossEnraged, 1.4, 3);
           this.triggerShake(SHAKE_TUNING.bossEnragedPx, SHAKE_TUNING.majorDurationSec);
           this.screenFlash = {
             color: '#ef4444',
@@ -1104,16 +1222,29 @@ export class CombatCanvasRenderer {
 
   public updateVfx(dt: number, isMarching: boolean): void {
     const safeDt = Math.min(Math.max(dt, 0), TIMING_TUNING.maxVfxDt);
+    const isFrozen = this.hitStop.remainingSec > 0;
 
-    if (this.hitstopRemainingSec > 0) {
-      const consumedSec = Math.min(this.hitstopRemainingSec, safeDt);
-      this.hitstopRemainingSec = Math.max(0, this.hitstopRemainingSec - safeDt);
+    if (isFrozen) {
+      const consumedSec = Math.min(this.hitStop.remainingSec, safeDt);
+      this.hitStop.remainingSec = Math.max(0, this.hitStop.remainingSec - safeDt);
       recordHitstopFrozenMs(consumedSec * 1000);
-      return;
-    }
-
-    if (this.hitstopCooldownRemainingSec > 0) {
-      this.hitstopCooldownRemainingSec = Math.max(0, this.hitstopCooldownRemainingSec - safeDt);
+      if (this.hitStop.remainingSec === 0) {
+        this.hitStop.cooldownSec = HITSTOP_TUNING.antiChatterCooldownSec;
+        this.hitStop.releaseSnapSec = this.reducedMotionActive
+          ? 0
+          : HITSTOP_TUNING.releaseSnapDurationSec;
+        this.hitStopFrozenRoadScroll = null;
+      }
+    } else {
+      if (this.hitStop.cooldownSec > 0) {
+        this.hitStop.cooldownSec = Math.max(0, this.hitStop.cooldownSec - safeDt);
+        if (this.hitStop.cooldownSec === 0) {
+          this.hitStop.activeTier = 0;
+        }
+      }
+      if (this.hitStop.releaseSnapSec > 0) {
+        this.hitStop.releaseSnapSec = Math.max(0, this.hitStop.releaseSnapSec - safeDt);
+      }
     }
 
     let vfxDt = safeDt;
@@ -1122,24 +1253,35 @@ export class CombatCanvasRenderer {
       vfxDt = safeDt * TIMING_TUNING.outroSlowMoScale;
     }
 
+    // Visual-only freeze split: local impact visuals pause while FCT, HUD timers, and telegraphs keep ticking
+    const localImpactDt = isFrozen ? 0 : vfxDt;
+
     this.bobClock +=
       vfxDt * (isMarching ? TIMING_TUNING.bobSpeedMarching : TIMING_TUNING.bobSpeedIdle);
     this.sheenClockSec += vfxDt;
 
-    if (this.enemyFlashRemainingSec > 0) {
-      this.enemyFlashRemainingSec = Math.max(0, this.enemyFlashRemainingSec - safeDt);
-    }
-    if (this.enemyHitAnimRemainingSec > 0) {
-      this.enemyHitAnimRemainingSec = Math.max(0, this.enemyHitAnimRemainingSec - vfxDt);
-    }
-    if (this.enemyRecoilRemainingSec > 0) {
-      this.enemyRecoilRemainingSec = Math.max(0, this.enemyRecoilRemainingSec - vfxDt);
-    }
-    if (this.enemyStrikeAnimRemainingSec > 0) {
-      this.enemyStrikeAnimRemainingSec = Math.max(0, this.enemyStrikeAnimRemainingSec - vfxDt);
-    }
-    if (this.enemyStaggerAnimRemainingSec > 0) {
-      this.enemyStaggerAnimRemainingSec = Math.max(0, this.enemyStaggerAnimRemainingSec - vfxDt);
+    if (localImpactDt > 0) {
+      if (this.enemyFlashRemainingSec > 0) {
+        this.enemyFlashRemainingSec = Math.max(0, this.enemyFlashRemainingSec - localImpactDt);
+      }
+      if (this.enemyHitAnimRemainingSec > 0) {
+        this.enemyHitAnimRemainingSec = Math.max(0, this.enemyHitAnimRemainingSec - localImpactDt);
+      }
+      if (this.enemyRecoilRemainingSec > 0) {
+        this.enemyRecoilRemainingSec = Math.max(0, this.enemyRecoilRemainingSec - localImpactDt);
+      }
+      if (this.enemyStrikeAnimRemainingSec > 0) {
+        this.enemyStrikeAnimRemainingSec = Math.max(
+          0,
+          this.enemyStrikeAnimRemainingSec - localImpactDt,
+        );
+      }
+      if (this.enemyStaggerAnimRemainingSec > 0) {
+        this.enemyStaggerAnimRemainingSec = Math.max(
+          0,
+          this.enemyStaggerAnimRemainingSec - localImpactDt,
+        );
+      }
     }
 
     if (this.enemyGhostHp.holdSec > 0) {
@@ -1159,8 +1301,8 @@ export class CombatCanvasRenderer {
       }
     }
 
-    if (this.weaponAnim.kind !== 'idle') {
-      this.weaponAnim.elapsed += vfxDt;
+    if (localImpactDt > 0 && this.weaponAnim.kind !== 'idle') {
+      this.weaponAnim.elapsed += localImpactDt;
       if (this.weaponAnim.elapsed >= this.weaponAnim.duration) {
         this.weaponAnim = { kind: 'idle', elapsed: 0, duration: 0.01 };
         this.weaponAnimPunish = false;
@@ -1169,11 +1311,11 @@ export class CombatCanvasRenderer {
       }
     }
 
-    if (!this.reducedMotionActive) {
-      updateAmbientParticles(this.ambientParticles, vfxDt);
+    if (!this.reducedMotionActive && localImpactDt > 0) {
+      updateAmbientParticles(this.ambientParticles, localImpactDt);
       const sheen = resolveRaritySheenProfile(this.lastEquippedRarity);
       if (sheen.emitsTipMote) {
-        this.epicMoteAccumSec += vfxDt;
+        this.epicMoteAccumSec += localImpactDt;
         const moteInterval = sheen.rarity === 'legendary' ? 0.72 : 0.98;
         if (this.epicMoteAccumSec >= moteInterval) {
           this.epicMoteAccumSec = 0;
@@ -1196,8 +1338,10 @@ export class CombatCanvasRenderer {
       }
     }
 
-    advanceKoDissolve(this.koDissolve, vfxDt);
-    advanceRoadAdvance(this.roadAdvance, vfxDt, this.reducedMotionActive);
+    if (localImpactDt > 0) {
+      advanceKoDissolve(this.koDissolve, localImpactDt);
+      advanceRoadAdvance(this.roadAdvance, localImpactDt, this.reducedMotionActive);
+    }
     advanceCompanionCasts(
       this.companionCasts,
       vfxDt,
@@ -1264,8 +1408,11 @@ export class CombatCanvasRenderer {
       spawnEnrageMarginEmber(this.particles, dramaStep.emberSide);
     }
 
-    updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
-    updateHitParticles(this.particles, vfxDt);
+    // Floating Combat Text NEVER freezes during visual hit-stop (always ticks with realDt)
+    updateFloatingTextState(this.floatingTextState, safeDt, this.reducedMotionActive);
+    if (localImpactDt > 0) {
+      updateHitParticles(this.particles, localImpactDt);
+    }
   }
 
   public render(
@@ -1280,11 +1427,14 @@ export class CombatCanvasRenderer {
     if (cssW <= 0 || cssH <= 0) return;
     this.lastViewportW = cssW;
     this.lastViewportH = cssH;
+    this.fctAnchor.viewportW = cssW;
+    this.fctAnchor.viewportH = cssH;
+    activeRoadForkPayoffHandler = (kind) => this.triggerRoadForkPayoff(kind);
 
     const palette = biomePalette ?? DEFAULT_BIOME_PALETTE;
     const biomeId: BiomeId = options?.biomeId ?? 'twilight_road';
     const reducedMotion = Boolean(options?.reducedMotion);
-    this.reducedMotionActive = reducedMotion;
+    this.setReducedMotion(reducedMotion);
     const highContrast = Boolean(options?.highContrastTelegraphs);
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_BACKING_DPR);
     const backingW = Math.round(cssW * dpr);
@@ -1357,10 +1507,19 @@ export class CombatCanvasRenderer {
     const backdropSwayPx = reducedMotion
       ? 0
       : cam.tx + shakeX * 0.45 + Math.sin(this.bobClock * 0.65) * 2.8;
-    const effectiveRoadScroll =
+    const rawEffectiveRoadScroll =
       reducedMotion || combat.enemy?.isBoss
         ? combat.roadScrollDistance
         : combat.roadScrollDistance + this.roadAdvance.extraScrollDistance;
+    let effectiveRoadScroll = rawEffectiveRoadScroll;
+    if (this.hitStop.remainingSec > 0) {
+      if (this.hitStopFrozenRoadScroll === null) {
+        this.hitStopFrozenRoadScroll = rawEffectiveRoadScroll;
+      }
+      effectiveRoadScroll = this.hitStopFrozenRoadScroll;
+    } else {
+      this.hitStopFrozenRoadScroll = null;
+    }
     drawSkyAndHorizon(
       ctx,
       cssW,
@@ -1470,6 +1629,19 @@ export class CombatCanvasRenderer {
         reducedMotion,
       );
 
+      let hitStopReleaseSnapPx = 0;
+      if (!reducedMotion && this.hitStop.releaseSnapSec > 0) {
+        const snapT = Math.min(
+          1,
+          this.hitStop.releaseSnapSec / HITSTOP_TUNING.releaseSnapDurationSec,
+        );
+        const intensityT = Math.min(1, Math.max(0, this.hitStop.intensity - 0.5));
+        const mag =
+          HITSTOP_TUNING.releaseSnapMinPx +
+          (HITSTOP_TUNING.releaseSnapMaxPx - HITSTOP_TUNING.releaseSnapMinPx) * intensityT;
+        hitStopReleaseSnapPx = mag * snapT * snapT;
+      }
+
       drawEnemy(ctx, cssW, cssH, {
         enemy: combat.enemy,
         bobClock: this.bobClock,
@@ -1482,6 +1654,7 @@ export class CombatCanvasRenderer {
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
         knockdownSquashRemainingSec: this.abilityVfx.knockdownSquashRemainingSec,
         bossArrivalSettleRatio: getBossArrivalSettleRatio(this.bossDrama, reducedMotion),
+        hitStopReleaseSnapPx,
         entranceStrideScaleMult: stride.scaleMult,
         entranceStrideDepthOffsetY: stride.depthOffsetY,
         entranceStrideAlpha: stride.alpha,
@@ -1593,6 +1766,12 @@ export class CombatCanvasRenderer {
       reducedMotion,
     );
 
+    // 4d. Impact particles, 5-lane Floating Combat Text & Verdict Banner
+    // Drawn strictly BEFORE drawTelegraphOverlay so numbers never occlude the 0.28s Defend reticle
+    drawHitParticles(ctx, cssW, cssH, this.particles);
+    drawFloatingCombatText(ctx, cssW, cssH, this.floatingTextState, reducedMotion);
+    drawVerdictBanner(ctx, cssW, cssH, this.floatingTextState, reducedMotion);
+
     // 5. Obsidian-Gold Blade-Lock strike-apex attack indicator (sole on-canvas telegraph cue)
     if (combat.enemy && combat.enemy.phase === 'telegraph') {
       drawTelegraphOverlay(ctx, cssW, cssH, combat.enemy, {
@@ -1610,10 +1789,7 @@ export class CombatCanvasRenderer {
       drawApexParryFlare(ctx, cssH, this.apexParryFlare, reducedMotion);
     }
 
-    // 6. Particles, zoned floating combat text, single verdict banner & edge/vignette flashes
-    drawHitParticles(ctx, cssW, cssH, this.particles);
-    drawFloatingTexts(ctx, cssW, cssH, this.floatingTextState, reducedMotion);
-    drawVerdictBanner(ctx, cssW, cssH, this.floatingTextState, reducedMotion);
+    // 6. Edge/vignette flashes
     drawScreenFlash(ctx, cssW, cssH, this.screenFlash, reducedMotion);
 
     // 7. Bold celebratory WAVE CLEAR! outro banner during the 1.2s outro beat
@@ -1633,7 +1809,7 @@ export class CombatCanvasRenderer {
       recordCanvasDrawSample(
         performance.now() - drawStartMs,
         this.particles.activeCount,
-        this.floatingTextState.floatingTexts.length,
+        this.floatingTextState.activeCount,
       );
     }
   }
@@ -1664,18 +1840,6 @@ export class CombatCanvasRenderer {
                 : '#fde047';
       spawnBurstParticles(this.particles, 0.5, 0.54, burstColor, 14);
     }
-  }
-
-  private triggerHitstop(durationSec: number, bypassCooldown: boolean = false): void {
-    if (!bypassCooldown && this.hitstopCooldownRemainingSec > 0) {
-      return;
-    }
-    const feel = getFeelConfig();
-    const motionFactor = this.reducedMotionActive ? 0.3 : 1;
-    const scaled = durationSec * feel.hitstopScale * motionFactor;
-    if (scaled <= 0.001) return;
-    this.hitstopRemainingSec = Math.max(this.hitstopRemainingSec, scaled);
-    this.hitstopCooldownRemainingSec = HITSTOP_COOLDOWN_SEC;
   }
 
   private triggerShake(magnitude: number, duration: number): void {

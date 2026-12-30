@@ -125,6 +125,29 @@ async function main() {
     }
   }
 
+  // Enforce 48x48 pixel-art Road Fork vignette PNG contract across all 4 RoadChoiceKind events
+  const ROAD_FORK_KINDS = ['standard', 'elite_ambush', 'blood_shrine', 'wandering_tinker'];
+  const uiDir = path.join(assetsDir, 'ui');
+  const roadVignetteChecks = [];
+  const roadVignetteContractFailures = [];
+
+  for (const kind of ROAD_FORK_KINDS) {
+    const file = `road_${kind}.png`;
+    const fullPath = path.join(uiDir, file);
+    if (!fs.existsSync(fullPath)) {
+      roadVignetteContractFailures.push(`${file} missing`);
+    } else {
+      const size = readPngSize(fullPath);
+      if (size.width !== 48 || size.height !== 48) {
+        roadVignetteContractFailures.push(
+          `${file}: expected 48x48, got ${size.width}x${size.height}`,
+        );
+      } else {
+        roadVignetteChecks.push({ id: kind, width: size.width, height: size.height });
+      }
+    }
+  }
+
   // Enforce expanded per-tier sprite sheet contract across all 15 enemies & Road Bosses:
   // - 10 standard enemies: 1088x64 (17 frames, 9 tags)
   // - 5 Road Bosses (*_boss): 1408x64 (22 frames, 11 tags)
@@ -247,6 +270,8 @@ async function main() {
           biomeBackdropsVerified320x160: biomeBackdropChecks.length,
           biomePropsVerified48x64: biomePropChecks.length,
           biomeEnvContractFailures,
+          roadVignettesVerified48x48: roadVignetteChecks.length,
+          roadVignetteContractFailures,
         },
         null,
         2,
@@ -257,7 +282,8 @@ async function main() {
       missingFromSw.length > 0 ||
       extraInSw.length > 0 ||
       enemyContractFailures.length > 0 ||
-      biomeEnvContractFailures.length > 0
+      biomeEnvContractFailures.length > 0 ||
+      roadVignetteContractFailures.length > 0
     ) {
       process.exitCode = 1;
     }

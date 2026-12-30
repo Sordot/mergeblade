@@ -1,4 +1,9 @@
-import type { CombatEvent, Rarity, WeaponVisualArchetype } from '../engine';
+import type {
+  CombatEvent,
+  Rarity,
+  RoadChoiceKind,
+  WeaponVisualArchetype,
+} from '../engine';
 
 const AUDIO_STORAGE_KEY = 'mergeblade_audio_v1';
 
@@ -1005,6 +1010,46 @@ export class ProceduralSfxEngine {
       const j = this.nextJitter(0.045);
       this.playFilteredNoise(ctx, now, 0.135, 'lowpass', 460 * j, 0.95, 0.068 * master, 'pink', 1);
       this.playTone(ctx, now + 0.015, 0.075, 118 * j, 64, 'sine', 0.055 * master, 1);
+    });
+  }
+
+  /**
+   * Event-matched dark-fantasy audio signature when selecting one of the 4 Road Fork encounters.
+   */
+  public playRoadForkSelect(kind: RoadChoiceKind): void {
+    if (kind === 'blood_shrine') {
+      this.emitFanfareDuck(0.45);
+    }
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.025);
+      switch (kind) {
+        case 'elite_ambush':
+          // Crossed-steel blade draw scrape + low war-drum challenge pulse (~260ms)
+          this.playFilteredNoise(ctx, now, 0.11, 'highpass', 2150 * j, 1.7, 0.15 * master, 'white', 2);
+          this.playTone(ctx, now, 0.24, 116.54 * j, 58.27, 'sawtooth', 0.18 * master, 2);
+          this.playTone(ctx, now + 0.03, 0.2, 587.33 * j, 698.46 * j, 'triangle', 0.13 * master, 2);
+          break;
+        case 'blood_shrine':
+          // Deep sacrificial altar pulse + crimson minor pact chord (~300ms)
+          this.playTone(ctx, now, 0.28, 98 * j, 49, 'sine', 0.21 * master, 3);
+          this.playTone(ctx, now + 0.025, 0.26, 440, 438, 'triangle', 0.14 * master, 3);
+          this.playTone(ctx, now + 0.06, 0.26, 523.25, 521, 'sine', 0.135 * master, 3);
+          this.playTone(ctx, now + 0.1, 0.24, 1046.5, 1042, 'sine', 0.1 * master, 2);
+          break;
+        case 'wandering_tinker':
+          // Roadside hammer-on-anvil ping + bright brass/cyan gear chime (~240ms)
+          this.playFilteredNoise(ctx, now, 0.08, 'bandpass', 1880 * j, 2.1, 0.15 * master, 'white', 2);
+          this.playTone(ctx, now, 0.16, 880 * j, 872 * j, 'triangle', 0.14 * master, 2);
+          this.playTone(ctx, now + 0.055, 0.18, 1174.66 * j, 1318.51 * j, 'sine', 0.13 * master, 2);
+          break;
+        case 'standard':
+        default:
+          // Grounded waystone settle + warm golden lantern fifth (~200ms)
+          this.playTone(ctx, now, 0.14, 148 * j, 68, 'sine', 0.15 * master, 2);
+          this.playTone(ctx, now + 0.02, 0.16, 523.25 * j, 523.25 * j, 'triangle', 0.115 * master, 2);
+          this.playTone(ctx, now + 0.06, 0.16, 783.99 * j, 783.99 * j, 'sine', 0.11 * master, 2);
+          break;
+      }
     });
   }
 

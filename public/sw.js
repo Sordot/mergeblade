@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mergeblade-offline-v9';
+const CACHE_NAME = 'mergeblade-offline-v10';
 
 const PRECACHE_URLS = [
   '/',
@@ -72,6 +72,10 @@ const PRECACHE_URLS = [
   '/assets/items/sword.png',
   '/assets/items/titan_core.png',
   '/assets/items/warhammer.png',
+  '/assets/ui/road_blood_shrine.png',
+  '/assets/ui/road_elite_ambush.png',
+  '/assets/ui/road_standard.png',
+  '/assets/ui/road_wandering_tinker.png',
   '/assets/weapons/arcane_staff.png',
   '/assets/weapons/axe.png',
   '/assets/weapons/dagger.png',
