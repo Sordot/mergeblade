@@ -117,6 +117,12 @@ export class ProceduralSfxEngine {
   private pendingSignatureStrike = false;
   private pendingGuardOutcome = false;
   private lastGuardRaiseMs = 0;
+  private readonly companionLevels = new Map<string, number>();
+
+  public setCompanionLevel(instanceId: string, level: number): void {
+    if (!instanceId) return;
+    this.companionLevels.set(instanceId, Math.max(1, Math.min(3, Math.floor(level))));
+  }
 
   public getActiveVoiceCount(): number {
     return this.activeVoices.length;
@@ -954,11 +960,51 @@ export class ProceduralSfxEngine {
     });
   }
 
-  public playEnemyDefeated(): void {
+  /**
+   * Pixelated obsidian-ash crumble & gold-shard chime on enemy KO, escalated
+   * across `'standard'`, `'champion'`, and `'boss'` tiers via pooled noise buffers.
+   */
+  public playEnemyDissolve(tier: 'standard' | 'champion' | 'boss' = 'standard'): void {
+    if (tier === 'boss') {
+      this.emitFanfareDuck(0.45);
+    }
     this.withActiveContext((ctx, now, master) => {
-      const j = this.nextJitter(0.04);
-      this.playTone(ctx, now, 0.16, 150 * j, 55, 'sine', 0.22 * master);
-      this.playFilteredNoise(ctx, now, 0.11, 'lowpass', 620 * j, 1.1, 0.13 * master);
+      const j = this.nextJitter(0.035);
+      if (tier === 'boss') {
+        // Weighty obsidian monolith shatter + radiant dual-octave gold overtone tail
+        this.playTone(ctx, now, 0.3, 108 * j, 38, 'sine', 0.24 * master, 3);
+        this.playFilteredNoise(ctx, now, 0.26, 'bandpass', 560 * j, 1.15, 0.2 * master, 'pink', 3);
+        this.playTone(ctx, now + 0.03, 0.28, 587.33, 584, 'triangle', 0.13 * master, 3);
+        this.playTone(ctx, now + 0.065, 0.32, 880, 876, 'sine', 0.125 * master, 3);
+        this.playTone(ctx, now + 0.1, 0.3, 1318.51, 1312, 'sine', 0.1 * master, 2);
+      } else if (tier === 'champion') {
+        // Deeper resonant obsidian shatter + burnished-gold fifth overtone tail
+        this.playTone(ctx, now, 0.22, 132 * j, 46, 'sine', 0.22 * master, 2);
+        this.playFilteredNoise(ctx, now, 0.2, 'bandpass', 640 * j, 1.25, 0.17 * master, 'pink', 2);
+        this.playTone(ctx, now + 0.025, 0.21, 783.99 * j, 778 * j, 'triangle', 0.115 * master, 2);
+        this.playTone(ctx, now + 0.055, 0.23, 1174.66 * j, 1168 * j, 'sine', 0.1 * master, 2);
+      } else {
+        // Crisp dark-obsidian ash-crumble sweep + subtle metallic gold glint
+        this.playTone(ctx, now, 0.16, 152 * j, 54, 'sine', 0.21 * master, 2);
+        this.playFilteredNoise(ctx, now, 0.14, 'bandpass', 720 * j, 1.35, 0.14 * master, 'pink', 2);
+        this.playTone(ctx, now + 0.018, 0.11, 880 * j, 660 * j, 'triangle', 0.075 * master, 1);
+      }
+    });
+  }
+
+  public playEnemyDefeated(): void {
+    this.playEnemyDissolve('standard');
+  }
+
+  /**
+   * Ultra-subtle, low-volume brisk forward road-rush & grounded footstep cue (~140ms,
+   * priority 1) played on mid-wave enemy-advance transitions without listener fatigue.
+   */
+  public playRoadAdvance(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.045);
+      this.playFilteredNoise(ctx, now, 0.135, 'lowpass', 460 * j, 0.95, 0.068 * master, 'pink', 1);
+      this.playTone(ctx, now + 0.015, 0.075, 118 * j, 64, 'sine', 0.055 * master, 1);
     });
   }
 
@@ -972,11 +1018,49 @@ export class ProceduralSfxEngine {
     });
   }
 
-  public playBossEnraged(): void {
+  /**
+   * Deep resonant dark-fantasy low-brass/obsidian warhorn fifth (110 Hz + 165 Hz) +
+   * grounded anvil boom on Road Boss spawn, with smooth -8 dB BGM ducking (~0.75s).
+   */
+  public playBossIntro(): void {
+    this.emitFanfareDuck(0.75);
     this.withActiveContext((ctx, now, master) => {
-      this.playTone(ctx, now, 0.52, 92, 68, 'sawtooth', 0.22 * master);
-      this.playTone(ctx, now + 0.04, 0.48, 138, 102, 'triangle', 0.18 * master);
-      this.playFilteredNoise(ctx, now, 0.35, 'lowpass', 360, 0.8, 0.16 * master);
+      // Grounded anvil arrival boom
+      this.playTone(ctx, now, 0.36, 78, 36, 'sine', 0.22 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.22, 'lowpass', 320, 1.0, 0.16 * master, 'pink', 3);
+      // Resonant obsidian warhorn fifth (110 Hz + 165 Hz)
+      this.playTone(ctx, now + 0.03, 0.58, 110, 108.5, 'sawtooth', 0.16 * master, 3);
+      this.playTone(ctx, now + 0.05, 0.54, 165, 163.5, 'triangle', 0.14 * master, 3);
+    });
+  }
+
+  /**
+   * Rising tension obsidian gong + jagged crimson power-swell (~420ms) on Boss Phase 2
+   * Enrage, paired with -8 dB BGM ducking (~0.65s).
+   */
+  public playBossEnrage(): void {
+    this.emitFanfareDuck(0.65);
+    this.withActiveContext((ctx, now, master) => {
+      this.playTone(ctx, now, 0.42, 92, 146.83, 'sawtooth', 0.21 * master, 3);
+      this.playTone(ctx, now + 0.035, 0.38, 184, 277.18, 'triangle', 0.17 * master, 3);
+      this.playFilteredNoise(ctx, now, 0.32, 'bandpass', 780, 1.2, 0.18 * master, 'pink', 3);
+    });
+  }
+
+  public playBossEnraged(): void {
+    this.playBossEnrage();
+  }
+
+  /**
+   * Brisk, noble 2-note burnished-gold steel chime (~220ms, no heavy BGM duck)
+   * announcing Wave 5 Mid-Bosses & Elite Ambush Champions.
+   */
+  public playChampionAppear(): void {
+    this.withActiveContext((ctx, now, master) => {
+      const j = this.nextJitter(0.025);
+      this.playTone(ctx, now, 0.16, 587.33 * j, 587.33 * j, 'triangle', 0.115 * master, 2);
+      this.playTone(ctx, now + 0.065, 0.18, 880 * j, 880 * j, 'sine', 0.125 * master, 2);
+      this.playFilteredNoise(ctx, now, 0.055, 'highpass', 2200 * j, 1.6, 0.065 * master, 'white', 1);
     });
   }
 
@@ -1231,6 +1315,75 @@ export class ProceduralSfxEngine {
     });
   }
 
+  /**
+   * Airy, parry-safe role-coded companion battlefield cast cue (`priority: 1`,
+   * zero BGM ducking, ~55% of player weapon/parry gain) with subtle +2/+4 semitone
+   * star-level brilliance at `★★` and `★★★`.
+   */
+  public playCompanionCast(
+    role: 'attack' | 'defend' | 'heal',
+    level: number = 1,
+  ): void {
+    this.withActiveContext((ctx, now, master) => {
+      const clampedLv = Math.max(1, Math.min(3, Math.floor(level)));
+      const starSemitones = clampedLv >= 3 ? 4 : clampedLv === 2 ? 2 : 0;
+      const starMult = Math.pow(2, starSemitones / 12) * this.nextJitter(0.03);
+
+      if (role === 'attack') {
+        // Brisk high-velocity arcane dart zip + light impact snap (~110ms)
+        this.playFilteredNoise(
+          ctx,
+          now,
+          0.065,
+          'highpass',
+          2480 * starMult,
+          1.7,
+          0.072 * master,
+          'white',
+          1,
+        );
+        this.playTone(
+          ctx,
+          now,
+          0.088,
+          680 * starMult,
+          1140 * starMult,
+          'triangle',
+          0.078 * master,
+          1,
+        );
+      } else if (role === 'defend') {
+        // Short crystalline cyan ward fifth shimmer (~150ms)
+        const root = 523.25 * starMult;
+        this.playTone(ctx, now, 0.135, root, root, 'triangle', 0.072 * master, 1);
+        this.playTone(
+          ctx,
+          now + 0.025,
+          0.125,
+          root * 1.5,
+          root * 1.5,
+          'sine',
+          0.068 * master,
+          1,
+        );
+      } else {
+        // Warm airy emerald 2-note ascending harp/bell sparkle (~170ms)
+        const root = 587.33 * starMult;
+        this.playTone(ctx, now, 0.12, root, root, 'sine', 0.072 * master, 1);
+        this.playTone(
+          ctx,
+          now + 0.05,
+          0.12,
+          root * 1.5,
+          root * 1.503,
+          'triangle',
+          0.075 * master,
+          1,
+        );
+      }
+    });
+  }
+
   public playCompanionUnsealSwell(role: 'attack' | 'defend' | 'heal' = 'attack'): void {
     this.withActiveContext((ctx, now, master) => {
       const baseFreq = role === 'defend' ? 293.66 : role === 'heal' ? 329.63 : 261.63;
@@ -1360,6 +1513,11 @@ export class ProceduralSfxEngine {
             this.playHeavyStagger();
           }
           break;
+        case 'companion_action': {
+          const level = this.companionLevels.get(event.action.companionInstanceId) ?? 1;
+          this.playCompanionCast(event.action.type, level);
+          break;
+        }
         case 'player_blocked': {
           this.pendingGuardOutcome = false;
           const prevTracked = this.lastTrackedStreak;
@@ -1447,11 +1605,17 @@ export class ProceduralSfxEngine {
         case 'armor_cracked':
           this.playArmorCracked();
           break;
-        case 'enemy_defeated':
+        case 'enemy_defeated': {
           this.pendingSignatureStrike = false;
           this.pendingGuardOutcome = false;
-          this.playEnemyDefeated();
+          const koTier: 'standard' | 'champion' | 'boss' = event.archetype.endsWith('_boss')
+            ? 'boss'
+            : /champion|elite/i.test(event.enemyName)
+              ? 'champion'
+              : 'standard';
+          this.playEnemyDissolve(koTier);
           break;
+        }
         case 'wave_outro_start':
           this.pendingGuardOutcome = false;
           this.playWaveOutro();

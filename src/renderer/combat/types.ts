@@ -124,6 +124,28 @@ export interface StreakMomentumState {
   edgeMoteAccumSec: number;
 }
 
+/**
+ * Reusable zero-allocation state for Road Boss Intro beats, Phase 2 Enrage arena
+ * transformation, and On-Road Champion arrival accents.
+ */
+export interface BossDramaState {
+  seenEnemyInstanceId: string | null;
+  bossIntroActive: boolean;
+  bossIntroElapsedSec: number;
+  bossIntroName: string;
+  bossIntroKicker: 'ROAD BOSS' | 'ENDLESS BOSS';
+  prevEnraged: boolean;
+  enrageArenaActive: boolean;
+  enrageBurstActive: boolean;
+  enrageBurstElapsedSec: number;
+  enrageCrestActive: boolean;
+  enrageCrestElapsedSec: number;
+  enrageEmberAccumSec: number;
+  enrageEmberSideParity: boolean;
+  championArrivalActive: boolean;
+  championArrivalElapsedSec: number;
+}
+
 export interface ScreenFlashState {
   color: string;
   style: 'vignette' | 'edge';
@@ -132,11 +154,40 @@ export interface ScreenFlashState {
   maxAlpha: number;
 }
 
-export interface DyingEnemyVfx {
+export type EnemyKoTier = 'standard' | 'champion' | 'boss';
+
+/**
+ * Pre-allocated zero-allocation snapshot for the integer horizontal strip-slice
+ * obsidian-dissolve KO effect (~320ms standard, ~420ms champion/boss).
+ */
+export interface KoDissolveState {
+  active: boolean;
   archetype: EnemyArchetype;
-  isBoss: boolean;
-  elapsed: number;
-  duration: number;
+  tier: EnemyKoTier;
+  frameIndex: number;
+  x: number;
+  y: number;
+  size: number;
+  footY: number;
+  scale: number;
+  sliceCount: 8 | 10;
+  elapsedSec: number;
+  durationSec: number;
+}
+
+/**
+ * Pre-allocated zero-allocation state for mid-wave road-scroll surge (~340ms)
+ * and next-enemy depth stride-in (~240ms).
+ */
+export interface RoadAdvanceState {
+  surgeActive: boolean;
+  surgeElapsedSec: number;
+  extraScrollDistance: number;
+  strideActive: boolean;
+  strideElapsedSec: number;
+  seenWaveNumber: number;
+  seenEnemyKey: string | null;
+  hadEnemyInWave: boolean;
 }
 
 export interface CameraMotionOffset {
@@ -183,4 +234,30 @@ export interface BossSignatureVfxState {
   archetype: EnemyArchetype;
   elapsed: number;
   duration: number;
+}
+
+export type CompanionCastRole = 'attack' | 'defend' | 'heal';
+export type CompanionCastLevel = 1 | 2 | 3;
+
+/**
+ * Pre-allocated reusable slot in the 6-entry companion battlefield cast ring buffer.
+ */
+export interface CompanionCastSlot {
+  active: boolean;
+  role: CompanionCastRole;
+  level: CompanionCastLevel;
+  slotIndex: number;
+  slotCount: number;
+  elapsedSec: number;
+  durationSec: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  impactSpawned: boolean;
+}
+
+export interface CompanionCastPool {
+  slots: CompanionCastSlot[];
+  overwriteCursor: number;
 }

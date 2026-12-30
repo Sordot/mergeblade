@@ -11,10 +11,8 @@ import {
   TELEGRAPH_TUNING,
   TIMING_TUNING,
 } from './constants';
-import { drawEnemyStatusMicroParticles } from './particles';
 import type {
   BossSignatureVfxState,
-  DyingEnemyVfx,
   EnemyGhostHpState,
   RenderedEnemyBounds,
 } from './types';
@@ -40,6 +38,10 @@ export interface DrawEnemyParams {
   enemyStrikeAnimVariant?: EnemyAttackAnimVariant;
   enemyStaggerAnimRemainingSec: number;
   knockdownSquashRemainingSec?: number;
+  bossArrivalSettleRatio?: number;
+  entranceStrideScaleMult?: number;
+  entranceStrideDepthOffsetY?: number;
+  entranceStrideAlpha?: number;
   blockWindowBonusSec: number;
   ghostHp: EnemyGhostHpState;
   isPunishActive: boolean;
@@ -48,6 +50,8 @@ export interface DrawEnemyParams {
   highContrast: boolean;
   /** Optional reusable struct populated in-place with exact rendered sprite bounds & HUD ceiling. */
   outBounds?: RenderedEnemyBounds;
+  /** Optional reusable snapshot populated in-place with last rendered sprite frame index & footY. */
+  outRenderSample?: { frameIndex: number; footY: number };
 }
 
 export interface EnemyAnimSelectionInput {
@@ -220,6 +224,10 @@ export function drawEnemy(
     enemyStrikeAnimVariant = 'primary',
     enemyStaggerAnimRemainingSec,
     knockdownSquashRemainingSec = 0,
+    bossArrivalSettleRatio = 0,
+    entranceStrideScaleMult = 1,
+    entranceStrideDepthOffsetY = 0,
+    entranceStrideAlpha = 1,
     blockWindowBonusSec,
     ghostHp,
     isPunishActive,
@@ -227,8 +235,12 @@ export function drawEnemy(
     reducedMotion,
     highContrast,
     outBounds,
+    outRenderSample,
   } = params;
-  const { x, footY, scale } = getEnemyScreenAnchor(w, h, enemy.distance);
+  const anchor = getEnemyScreenAnchor(w, h, enemy.distance);
+  const x = anchor.x;
+  const footY = anchor.footY + entranceStrideDepthOffsetY;
+  const scale = anchor.scale * entranceStrideScaleMult;
   const refScale = getRefScale(h);
   const feel = getFeelConfig();
   const strideCadence = Math.max(
@@ -258,10 +270,12 @@ export function drawEnemy(
     !reducedMotion && knockdownSquashRemainingSec > 0
       ? Math.min(1, knockdownSquashRemainingSec / 0.22)
       : 0;
-  const recoilDy = (-2.3 * enemyRecoilStrength * recoilT + 7.5 * knockdownT) * scale * recoilScale;
+  const arrivalT = !reducedMotion && bossArrivalSettleRatio > 0 ? bossArrivalSettleRatio : 0;
+  const recoilDy =
+    (-2.3 * enemyRecoilStrength * recoilT + 7.5 * knockdownT + 6.5 * arrivalT) * scale * recoilScale;
   const recoilDx = Math.min(1.0, 0.75 * recoilScale) * recoilT * scale;
-  const recoilScaleX = 1 + (0.03 * recoilT + 0.09 * knockdownT) * recoilScale;
-  const recoilScaleY = 1 - (0.04 * recoilT + 0.12 * knockdownT) * recoilScale;
+  const recoilScaleX = 1 + (0.03 * recoilT + 0.09 * knockdownT + 0.07 * arrivalT) * recoilScale;
+  const recoilScaleY = 1 - (0.04 * recoilT + 0.12 * knockdownT + 0.09 * arrivalT) * recoilScale;
 
   const ex = x + recoilDx;
   const ey = footY - strideBob + strikeLungeY + recoilDy;
@@ -312,6 +326,7 @@ export function drawEnemy(
     footY + 4 * scale + strikeLungeY * 0.55 + recoilDy * 0.35,
     shadowRx,
     shadowRy,
+    entranceStrideAlpha,
   );
 
   // Boss Signature Telegraph Charge-Up Ground Sigil Ring (zero shadowBlur, zero allocations)
@@ -355,6 +370,9 @@ export function drawEnemy(
   ctx.save();
   ctx.translate(ex, ey);
   ctx.scale(scale * recoilScaleX, scale * recoilScaleY);
+  if (entranceStrideAlpha < 0.999) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, entranceStrideAlpha));
+  }
 
   const flash = enemyFlashRemainingSec > 0;
   const isStaggered =
@@ -364,6 +382,7 @@ export function drawEnemy(
   const enemySprite = spriteAtlas.getEnemySprite(enemy.archetype);
   const spriteDrawSize = enemy.isBoss ? 182 : enemy.isMidBoss ? 168 : 156;
   let feintJitterX = 0;
+  let renderedFrameIndex = 0;
 
   if (enemySprite) {
     const sweetSpotSec = Math.min(
@@ -381,6 +400,7 @@ export function drawEnemy(
       isPunishActive,
       sweetSpotSec,
     });
+    renderedFrameIndex = frameIndex;
 
     const rect = enemySprite.frames[frameIndex] ?? enemySprite.frames[0];
     const isTelegraphTag =
@@ -394,7 +414,7 @@ export function drawEnemy(
 
     ctx.imageSmoothingEnabled = false;
     if (enemy.phase === 'staggered') {
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = 0.88 * entranceStrideAlpha;
     }
     ctx.drawImage(
       enemySprite.image,
@@ -457,8 +477,10 @@ export function drawEnemy(
 
   ctx.restore();
 
-  // Subtle status-effect micro-particles orbiting/rising around afflicted enemies
-  drawEnemyStatusMicroParticles(ctx, ex, ey, scale, enemy, bobClock, reducedMotion);
+  if (outRenderSample) {
+    outRenderSample.frameIndex = renderedFrameIndex;
+    outRenderSample.footY = footY;
+  }
 
   // Reflective Counter-Stance amber jagged aura + clear HOLD FIRE banner (zero shadowBlur)
   if (enemy.counterStanceRemainingSec > 0 && enemy.hp > 0) {
@@ -714,51 +736,6 @@ export function drawEnemy(
     ctx.fillText(`PUNISH x${punishMultiplier.toFixed(2)}!`, ex, pillY + pillH * 0.5);
     ctx.restore();
   }
-}
-
-export function drawDyingEnemySprite(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  vfx: DyingEnemyVfx,
-): void {
-  const enemySprite = spriteAtlas.getEnemySprite(vfx.archetype);
-  if (!enemySprite) return;
-
-  const progress = Math.min(1, vfx.elapsed / Math.max(0.01, vfx.duration));
-  const { x, footY, scale } = getEnemyScreenAnchor(w, h, progress * 0.14);
-  const deathFrameIdx = enemySprite.tags.death.from;
-  const rect =
-    enemySprite.frames[deathFrameIdx] ?? enemySprite.frames[enemySprite.frames.length - 1];
-  const spriteDrawSize = vfx.isBoss ? 182 : 156;
-  const fadeAlpha = Math.max(0, 1 - progress);
-
-  drawGroundedContactShadow(
-    ctx,
-    x,
-    footY + 4 * scale,
-    (vfx.isBoss ? 58 : 46) * scale,
-    (vfx.isBoss ? 15.5 : 12.5) * scale,
-    fadeAlpha,
-  );
-
-  ctx.save();
-  ctx.globalAlpha = fadeAlpha;
-  ctx.translate(x, footY - progress * 10 * scale);
-  ctx.scale(scale, scale);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(
-    enemySprite.image,
-    rect.x,
-    rect.y,
-    rect.w,
-    rect.h,
-    -spriteDrawSize * 0.5,
-    -spriteDrawSize + 10,
-    spriteDrawSize,
-    spriteDrawSize,
-  );
-  ctx.restore();
 }
 
 /**

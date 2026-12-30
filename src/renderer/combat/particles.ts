@@ -1,6 +1,12 @@
-import type { ActiveEnemy, BiomeId, BiomePalette } from '../../engine';
+import type { BiomeId, BiomePalette } from '../../engine';
 import { getRefScale, PARTICLE_TUNING } from './constants';
-import type { AmbientParticle, HitParticle } from './types';
+import type {
+  AmbientParticle,
+  CompanionCastLevel,
+  CompanionCastRole,
+  EnemyKoTier,
+  HitParticle,
+} from './types';
 
 export const MAX_BURST_PARTICLES = PARTICLE_TUNING.maxBurstParticles;
 
@@ -367,6 +373,37 @@ export function spawnBleedDroplets(
   }
 }
 
+/**
+ * Emits a single sparse rising crimson-gold Phase 2 Boss Enrage ember strictly inside
+ * the outer left/right `12%` viewport margins into the fixed `HitParticlePool`.
+ */
+export function spawnEnrageMarginEmber(
+  pool: HitParticlePool,
+  side: 'left' | 'right',
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
+
+  let slot: HitParticle;
+  if (pool.activeCount < capacity) {
+    slot = pool.items[pool.activeCount];
+    pool.activeCount += 1;
+  } else {
+    slot = pool.items[pool.overwriteCursor % capacity];
+    pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
+  }
+
+  const marginOffset = 0.02 + Math.random() * 0.085;
+  slot.xNorm = side === 'left' ? marginOffset : 1 - marginOffset;
+  slot.yNorm = 0.65 + Math.random() * 0.25;
+  slot.vxNorm = (side === 'left' ? 1 : -1) * (0.005 + Math.random() * 0.008);
+  slot.vyNorm = -0.085 - Math.random() * 0.05;
+  slot.size = 1.5 + Math.random() * 0.5;
+  slot.color = Math.random() > 0.42 ? '#fb7185' : '#f5c84c';
+  slot.elapsed = 0;
+  slot.duration = 0.85 + Math.random() * 0.3;
+}
+
 export function updateHitParticles(pool: HitParticlePool, vfxDt: number): void {
   const items = pool.items;
   let i = 0;
@@ -415,75 +452,142 @@ export function drawHitParticles(
   ctx.restore();
 }
 
-export function drawEnemyStatusMicroParticles(
-  ctx: CanvasRenderingContext2D,
-  ex: number,
-  ey: number,
-  scale: number,
-  enemy: ActiveEnemy,
-  bobClock: number,
+/**
+ * Spawns pixelated obsidian-ash chips (`#08050e` / `#4b3570`) and shining gold embers
+ * (`#ffe793` / `#f5c84c`) into the fixed `HitParticlePool` on enemy KO (`13` standard,
+ * `20` champion/boss; minimal `4`-mote calm puff under `reducedMotion`).
+ */
+export function spawnKoObsidianScatter(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  tier: EnemyKoTier,
   reducedMotion: boolean,
 ): void {
-  const { burnStacks, chillRemainingSec, bleedStacks, shockStacks } = enemy.statuses;
-  if (burnStacks <= 0 && chillRemainingSec <= 0 && bleedStacks <= 0 && shockStacks <= 0) {
-    return;
-  }
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
 
-  const t = bobClock;
-  ctx.save();
+  const count = reducedMotion ? 4 : tier === 'standard' ? 13 : 20;
+  const speedScale = reducedMotion ? 0.35 : tier === 'boss' ? 1.22 : tier === 'champion' ? 1.1 : 1;
 
-  if (burnStacks > 0) {
-    const n = reducedMotion ? 2 : Math.min(6, 2 + burnStacks);
-    for (let i = 0; i < n; i++) {
-      const phase = (t * 0.55 + i * 0.37) % 1;
-      const px = ex + Math.sin(t * 2.1 + i * 2.3) * 32 * scale;
-      const py = ey - (18 + phase * 94) * scale;
-      ctx.globalAlpha = (1 - phase) * 0.85;
-      ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
-      ctx.fillRect(px, py, 3 * scale, 3 * scale);
+  for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
     }
-  }
 
-  if (chillRemainingSec > 0) {
-    const n = reducedMotion ? 2 : 4;
-    for (let i = 0; i < n; i++) {
-      const ang = t * 0.7 + i * 1.57;
-      const px = ex + Math.cos(ang) * 42 * scale;
-      const py = ey - (52 + Math.sin(ang * 1.5) * 26) * scale;
-      ctx.globalAlpha = 0.65;
-      ctx.fillStyle = '#a5f3fc';
-      ctx.fillRect(px - 2 * scale, py - 2 * scale, 4 * scale, 4 * scale);
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.32;
+    const speed = (0.11 + Math.random() * 0.21) * speedScale;
+    const bandOffsetY = ((i % 5) - 2) * 0.028;
+
+    slot.xNorm = xNorm + (Math.random() - 0.5) * 0.06;
+    slot.yNorm = yNorm + bandOffsetY;
+    slot.vxNorm = Math.cos(angle) * speed;
+    slot.vyNorm = Math.sin(angle) * speed - (0.09 + Math.random() * 0.07) * speedScale;
+    slot.size =
+      (i % 3 === 0 ? 2.8 : 2.1) * (tier === 'boss' ? 1.18 : 1) + Math.random() * 0.8;
+    slot.color =
+      i % 4 === 0
+        ? '#ffe793'
+        : i % 4 === 1
+          ? '#08050e'
+          : i % 4 === 2
+            ? '#4b3570'
+            : '#f5c84c';
+    slot.elapsed = 0;
+    slot.duration = reducedMotion
+      ? 0.2 + Math.random() * 0.06
+      : (tier === 'standard' ? 0.32 : 0.42) + Math.random() * 0.14;
+  }
+}
+
+/**
+ * Emits `6` (`★`), `8` (`★★`), or `10` (`★★★`) crimson-gold sparks into the fixed
+ * `HitParticlePool` at the exact moment an Attack companion lance strikes the enemy.
+ */
+export function spawnCompanionAttackImpactSparks(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  level: CompanionCastLevel,
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
+
+  const count = level >= 3 ? 10 : level === 2 ? 8 : 6;
+  for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
     }
-  }
 
-  if (bleedStacks > 0) {
-    const n = reducedMotion ? 2 : Math.min(5, 1 + bleedStacks);
-    for (let i = 0; i < n; i++) {
-      const phase = (t * 0.65 + i * 0.43) % 1;
-      const px = ex + Math.cos(i * 1.9) * 28 * scale;
-      const py = ey - (78 - phase * 68) * scale;
-      ctx.globalAlpha = (1 - phase) * 0.85;
-      ctx.fillStyle = '#f43f5e';
-      ctx.fillRect(px, py, 2.5 * scale, 4.5 * scale);
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.26;
+    const speed = 0.14 + Math.random() * 0.18;
+    slot.xNorm = xNorm;
+    slot.yNorm = yNorm;
+    slot.vxNorm = Math.cos(angle) * speed;
+    slot.vyNorm = Math.sin(angle) * speed - 0.06;
+    slot.size = 1.9 + (level >= 2 ? 0.4 : 0) + Math.random() * 0.8;
+    slot.color = i % 3 === 0 ? '#ffe793' : i % 2 === 0 ? '#fb7185' : '#fff1f2';
+    slot.elapsed = 0;
+    slot.duration = 0.24 + Math.random() * 0.12;
+  }
+}
+
+/**
+ * Emits `5` (`★`), `6` (`★★`), or `8` (`★★★`) lower-foreground upward-glinting cyan
+ * shield motes (`'defend'`) or emerald-gold restorative sparkles (`'heal'`) strictly
+ * inside the lower third (`yNorm >= 0.72`).
+ */
+export function spawnCompanionCradleParticles(
+  pool: HitParticlePool,
+  xNorm: number,
+  yNorm: number,
+  role: Exclude<CompanionCastRole, 'attack'>,
+  level: CompanionCastLevel,
+): void {
+  const capacity = pool.items.length;
+  if (capacity === 0) return;
+
+  const count = level >= 3 ? 8 : level === 2 ? 6 : 5;
+  const clampedBaseY = Math.max(0.76, Math.min(0.92, yNorm));
+  for (let i = 0; i < count; i++) {
+    let slot: HitParticle;
+    if (pool.activeCount < capacity) {
+      slot = pool.items[pool.activeCount];
+      pool.activeCount += 1;
+    } else {
+      slot = pool.items[pool.overwriteCursor % capacity];
+      pool.overwriteCursor = (pool.overwriteCursor + 1) % capacity;
     }
-  }
 
-  if (shockStacks > 0) {
-    const n = reducedMotion ? 1 : Math.min(3, shockStacks);
-    ctx.strokeStyle = '#7dd3fc';
-    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
-    ctx.globalAlpha = 0.82;
-    for (let i = 0; i < n; i++) {
-      const baseAng = t * 2.4 + i * 2.1;
-      const sx = ex + Math.cos(baseAng) * 34 * scale;
-      const sy = ey - (58 + Math.sin(baseAng) * 28) * scale;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + 7 * scale, sy - 6 * scale);
-      ctx.lineTo(sx + 3 * scale, sy - 13 * scale);
-      ctx.stroke();
-    }
+    const spread = ((i / Math.max(1, count - 1)) - 0.5) * 0.18;
+    slot.xNorm = xNorm + spread + (Math.random() - 0.5) * 0.02;
+    slot.yNorm = clampedBaseY - Math.random() * 0.03;
+    slot.vxNorm = spread * 0.35;
+    slot.vyNorm = -(0.16 + Math.random() * 0.08);
+    slot.size = 1.8 + (level >= 3 ? 0.45 : 0) + Math.random() * 0.6;
+    slot.color =
+      role === 'defend'
+        ? i % 3 === 0
+          ? '#ffe793'
+          : i % 2 === 0
+            ? '#38bdf8'
+            : '#e0f2fe'
+        : i % 3 === 0
+          ? '#ffe793'
+          : i % 2 === 0
+            ? '#34d399'
+            : '#a7f3d0';
+    slot.elapsed = 0;
+    slot.duration = 0.28 + Math.random() * 0.1;
   }
-
-  ctx.restore();
 }

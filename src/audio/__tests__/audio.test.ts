@@ -199,6 +199,9 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       for (const w of ['dagger', 'sword', 'axe', 'warhammer', 'greatsword', 'arcane_staff'] as const) {
         sfx.playWeaponSpecial(w);
       }
+      sfx.playBossIntro();
+      sfx.playBossEnrage();
+      sfx.playChampionAppear();
       sfx.playCombatEvents(sampleEvents, 4);
       sfx.playHoverTick();
       sfx.playGridSnap();
@@ -897,6 +900,151 @@ describe('Procedural Web Audio SFX, Adaptive Obsidian BGM & Mobile Haptics (Head
       if (n.onended) n.onended();
     }
     expect(abilitySfx.getActiveVoiceCount()).toBe(0);
+    expect(createdNodes.every((n) => n.disconnected)).toBe(true);
+    unsubDuck();
+  });
+
+  it('plays playBossIntro, playBossEnrage (with -8 dB BGM ducking), and playChampionAppear within voice cap & 2-buffer pool', () => {
+    const createdBuffers: unknown[] = [];
+    const createdNodes: Array<{
+      onended?: (() => void) | null;
+      disconnected: boolean;
+    }> = [];
+    const duckDurations: number[] = [];
+
+    const makeParam = () => ({
+      value: 1,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+
+    const mockCtx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { connect: () => {}, disconnect: () => {} },
+      resume: () => Promise.resolve(),
+      createBuffer: (_channels: number, length: number) => {
+        const data = new Float32Array(length);
+        const buf = { getChannelData: () => data };
+        createdBuffers.push(buf);
+        return buf;
+      },
+      createOscillator: () => {
+        const node = {
+          type: 'sine',
+          frequency: makeParam(),
+          detune: makeParam(),
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBufferSource: () => {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: () => {},
+          disconnect: () => {
+            node.disconnected = true;
+          },
+          start: () => {},
+          stop: () => {},
+        };
+        createdNodes.push(node);
+        return node;
+      },
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createGain: () => ({
+        gain: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    } as unknown as AudioContext;
+
+    const bossSfx = new ProceduralSfxEngine();
+    bossSfx.setMuted(false);
+    bossSfx.setVolume(0.8);
+    bossSfx.bindContextForTest(mockCtx);
+    const unsubDuck = bossSfx.onFanfareDuck((sec) => duckDurations.push(sec));
+
+    // Boss Intro ducks BGM (~0.75s) and fires warhorn fifth + anvil boom
+    bossSfx.playBossIntro();
+    expect(duckDurations).toEqual([0.75]);
+    expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Boss Enrage ducks BGM (~0.65s) and fires rising gong + crimson swell
+    bossSfx.playBossEnrage();
+    expect(duckDurations).toEqual([0.75, 0.65]);
+    expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Champion Appear fires light 2-note burnished-gold chime without heavy BGM duck
+    bossSfx.playChampionAppear();
+    expect(duckDurations).toEqual([0.75, 0.65]);
+    expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Tiered KO Dissolve & Mid-Wave Road Advance cues stay within 12-voice cap & 2 pooled buffers
+    bossSfx.playEnemyDissolve('standard');
+    bossSfx.playEnemyDissolve('champion');
+    bossSfx.playRoadAdvance();
+    expect(duckDurations).toEqual([0.75, 0.65]);
+    bossSfx.playCombatEvents([
+      {
+        type: 'enemy_defeated',
+        enemyInstanceId: 'warlord_boss_1',
+        enemyName: 'Iron Warlord',
+        archetype: 'warlord_boss',
+      },
+    ]);
+    expect(duckDurations).toEqual([0.75, 0.65, 0.45]);
+    expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+
+    // Parry-safe Companion battlefield casts (all 3 roles x levels 1..3) cause 0 BGM ducking & obey 12-voice cap
+    for (const role of ['attack', 'defend', 'heal'] as const) {
+      for (const level of [1, 2, 3] as const) {
+        bossSfx.playCompanionCast(role, level);
+        expect(bossSfx.getActiveVoiceCount()).toBeLessThanOrEqual(MAX_CONCURRENT_SFX_VOICES);
+      }
+    }
+    bossSfx.setCompanionLevel('fox_lv3', 3);
+    bossSfx.playCombatEvents([
+      {
+        type: 'companion_action',
+        action: {
+          type: 'attack',
+          companionId: 'ember_fox',
+          companionInstanceId: 'fox_lv3',
+          companionName: 'Ember Fox',
+          triggeredAtSec: 2.0,
+          reason: 'interval',
+          damage: 18,
+        },
+      },
+    ]);
+    expect(duckDurations).toEqual([0.75, 0.65, 0.45]);
+
+    expect(createdBuffers).toHaveLength(2);
+    for (const n of createdNodes) {
+      if (n.onended) n.onended();
+    }
+    expect(bossSfx.getActiveVoiceCount()).toBe(0);
     expect(createdNodes.every((n) => n.disconnected)).toBe(true);
     unsubDuck();
   });

@@ -1,4 +1,4 @@
-import type { BiomePalette, Rarity, WeaponVisualArchetype } from '../../engine';
+import type { BiomeId, BiomePalette, Rarity, WeaponVisualArchetype } from '../../engine';
 import type { EnemyScreenAnchor, FloatingTextTier } from './types';
 
 export interface WeaponFeelProfile {
@@ -203,6 +203,114 @@ export const ROAD_PERSPECTIVE = {
   parallaxFactor: 0.35,
   silhouetteCount: 6,
   segmentCount: 7,
+  surfaceCourseCount: 12,
+  timberCourseCount: 14,
+  centerSafeCorridorFrac: 0.56,
+  horizonFogTopSpanFrac: 0.22,
+} as const;
+
+export type RoadSurfaceStyle =
+  | 'obsidian_flagstones'
+  | 'timber_causeway'
+  | 'volcanic_basalt'
+  | 'frosted_flagstones'
+  | 'citadel_plates';
+
+export interface BiomeRoadProfile {
+  readonly biomeId: BiomeId;
+  readonly surfaceStyle: RoadSurfaceStyle;
+  /** Three stepped ground-plane bands below horizonY (zero createLinearGradient). */
+  readonly vergeGroundBands: readonly [string, string, string];
+  /** Alternating perspective course base colors (kept intentionally deep/dark). */
+  readonly courseColors: readonly [string, string];
+  /** Low-luminance, low-noise central combat corridor color (< 0.025 relative luminance). */
+  readonly centerCorridorColor: string;
+  readonly centerCorridorAlpha: number;
+  /** Recessed mortar, plank gap, basalt fracture, or plate grid seam color. */
+  readonly seamColor: string;
+  /** Restrained top-edge bevel highlight on outer course slabs/planks. */
+  readonly bevelHighlightColor: string;
+  /** Primary shoulder curb block / stringer / basalt ridge / snow base / steel trim color. */
+  readonly curbBaseColor: string;
+  /** Outer curb accent (silver-lavender rim / moss tuft / magma vein / frost ridge / gold inlay). */
+  readonly curbHighlightColor: string;
+  /** Secondary curb detail (dark-moss pip / iron bolt / deep ember / snow shadow / bronze-gold rail). */
+  readonly curbSecondaryColor: string;
+  /** Stepped top-of-road atmospheric fog bands blending cleanly into each 320x160 biome vista. */
+  readonly horizonFogBands: readonly [string, string, string];
+}
+
+export const BIOME_ROAD_PROFILES: Readonly<Record<BiomeId, BiomeRoadProfile>> = {
+  twilight_road: {
+    biomeId: 'twilight_road',
+    surfaceStyle: 'obsidian_flagstones',
+    vergeGroundBands: ['#131926', '#0e131e', '#080b12'],
+    courseColors: ['#1b162c', '#161224'],
+    centerCorridorColor: '#0d0917',
+    centerCorridorAlpha: 0.52,
+    seamColor: '#08050e',
+    bevelHighlightColor: '#2d2246',
+    curbBaseColor: '#231c38',
+    curbHighlightColor: '#7c72a0',
+    curbSecondaryColor: '#233a2e',
+    horizonFogBands: ['#242e49', '#1b2238', '#15192c'],
+  },
+  blighted_mire: {
+    biomeId: 'blighted_mire',
+    surfaceStyle: 'timber_causeway',
+    vergeGroundBands: ['#12241d', '#0c1914', '#07110d'],
+    courseColors: ['#1e1b16', '#181512'],
+    centerCorridorColor: '#0c0d0b',
+    centerCorridorAlpha: 0.5,
+    seamColor: '#070b0a',
+    bevelHighlightColor: '#2b261e',
+    curbBaseColor: '#14120f',
+    curbHighlightColor: '#354f3c',
+    curbSecondaryColor: '#64748b',
+    horizonFogBands: ['#1a3d31', '#132d24', '#0e211b'],
+  },
+  ashen_wastes: {
+    biomeId: 'ashen_wastes',
+    surfaceStyle: 'volcanic_basalt',
+    vergeGroundBands: ['#1e110d', '#150c09', '#0d0706'],
+    courseColors: ['#161015', '#1f151b'],
+    centerCorridorColor: '#0c080b',
+    centerCorridorAlpha: 0.58,
+    seamColor: '#08050e',
+    bevelHighlightColor: '#2c1e26',
+    curbBaseColor: '#120b0f',
+    curbHighlightColor: '#ea580c',
+    curbSecondaryColor: '#b45309',
+    horizonFogBands: ['#4c1a10', '#2e120d', '#1c0c0b'],
+  },
+  frostspire_keep: {
+    biomeId: 'frostspire_keep',
+    surfaceStyle: 'frosted_flagstones',
+    vergeGroundBands: ['#13273d', '#0d1c2d', '#08121f'],
+    courseColors: ['#131829', '#1b233a'],
+    centerCorridorColor: '#0b0f1c',
+    centerCorridorAlpha: 0.52,
+    seamColor: '#080c17',
+    bevelHighlightColor: '#283654',
+    curbBaseColor: '#94a3b8',
+    curbHighlightColor: '#cbd5e1',
+    curbSecondaryColor: '#475569',
+    horizonFogBands: ['#204468', '#17314d', '#112338'],
+  },
+  iron_citadel: {
+    biomeId: 'iron_citadel',
+    surfaceStyle: 'citadel_plates',
+    vergeGroundBands: ['#151324', '#0e0c1a', '#080710'],
+    courseColors: ['#120c1d', '#1c142c'],
+    centerCorridorColor: '#0d0816',
+    centerCorridorAlpha: 0.56,
+    seamColor: '#08050e',
+    bevelHighlightColor: '#2c2044',
+    curbBaseColor: '#1b152a',
+    curbHighlightColor: '#ca8a04',
+    curbSecondaryColor: '#a16207',
+    horizonFogBands: ['#2c204c', '#1e1636', '#150f26'],
+  },
 } as const;
 
 /** Minimum interval (s) between standard hitstops so rapid bursts never chain freezes. */
@@ -397,6 +505,74 @@ export const STREAK_MOMENTUM_TUNING = {
   edgeMoteIntervalSec: 0.56,
   /** Smoothed visual intensity ramp rate (1/s). */
   intensityRampRate: 5.5,
+} as const;
+
+export const BOSS_DRAMA_TUNING = {
+  /** Total duration of the Wave 10 / Endless Road Boss intro beat (~0.95s). */
+  bossIntroDurationSec: 0.95,
+  /** Initial weighty arrival settle & dust ring duration (~360ms). */
+  bossIntroSettleDurationSec: 0.36,
+  /** Boss title crest visible window (auto-yields immediately on telegraph). */
+  bossIntroTitleStartSec: 0.08,
+  bossIntroTitleEndSec: 0.9,
+  bossIntroTitleFadeInSec: 0.14,
+  bossIntroTitleFadeOutSec: 0.18,
+  /** Maximum upper sky/horizon dim opacity during Boss arrival. */
+  bossIntroHorizonMaxAlpha: 0.28,
+  /** One-shot Phase 2 Enrage shockwave duration (~560ms). */
+  enrageBurstDurationSec: 0.56,
+  /** Phase 2 Enrage callout crest duration (~750ms, auto-yields on telegraph). */
+  enrageCrestDurationSec: 0.75,
+  /** Restrained persistent crimson-obsidian sky/horizon tint alpha ceiling. */
+  enrageSkyMaxAlpha: 0.14,
+  /** Sparse outer-margin crimson-gold ember cadence (<= 3/sec, disabled under reducedMotion). */
+  enrageEmberIntervalSec: 0.36,
+  /** Brief Champion arrival gold dust ring flare (~320ms). */
+  championArrivalDurationSec: 0.32,
+} as const;
+
+export const ELEMENTAL_KO_TUNING = {
+  /** Standard mob integer strip-slice KO dissolve duration (~320ms). */
+  koStandardDurationSec: 0.32,
+  /** Champion & Road Boss integer strip-slice KO dissolve duration (~420ms). */
+  koEliteDurationSec: 0.42,
+  /** Stationary opacity fade duration under reducedMotion (~220ms). */
+  koReducedDurationSec: 0.22,
+  /** Initial high-contrast white-gold death snap window (0..70ms). */
+  koSnapFlashSec: 0.07,
+  /** Integer horizontal slice counts for 64x64 sprite frames. */
+  koStandardSlices: 8 as const,
+  koEliteSlices: 10 as const,
+  /** Mid-wave road-scroll surge duration (~340ms) and peak multiplier delta (1.0x -> 2.4x -> 1.0x). */
+  roadSurgeDurationSec: 0.34,
+  roadSurgePeakExtraMult: 1.4,
+  /** Base forward scroll velocity factor integrated during the 340ms surge. */
+  roadSurgeBaseRate: 0.85,
+  /** Peak window (s) during which subtle outer-10% edge speed-lines appear (~180ms). */
+  roadSpeedLineWindowSec: 0.18,
+  roadSpeedLineMaxAlpha: 0.16,
+  roadOuterMarginFrac: 0.1,
+  /** Next-enemy perspective depth stride-in (~240ms from 0.76x -> 1.0x scale). */
+  enemyStrideDurationSec: 0.24,
+  enemyStrideReducedFadeSec: 0.15,
+  enemyStrideStartScale: 0.76,
+  enemyStrideDepthLiftPx: 22,
+} as const;
+
+export const COMPANION_VFX_TUNING = {
+  maxCasts: 6,
+  launchYFrac: 0.89,
+  maxSlotPitchPx: 96,
+  slotPitchWidthFrac: 0.14,
+  attackDurationSec: 0.3,
+  attackImpactSplitRatio: 0.66,
+  attackReducedDurationSec: 0.22,
+  defendDurationSec: 0.36,
+  defendReducedDurationSec: 0.24,
+  defendMinYFrac: 0.64,
+  healDurationSec: 0.42,
+  healReducedDurationSec: 0.26,
+  healMinYFrac: 0.66,
 } as const;
 
 /**

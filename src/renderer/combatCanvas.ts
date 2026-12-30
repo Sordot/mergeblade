@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx';
 import type {
   BiomeId,
   BiomePalette,
@@ -20,8 +21,26 @@ import {
   type AbilityVfxState,
 } from './combat/abilityVfxRenderer';
 import {
+  advanceBossDramaTimers,
+  createBossDramaState,
+  drawBehindEnemyDrama,
+  drawBossArenaAtmosphere,
+  drawBossDramaCrest,
+  getBossArrivalSettleRatio,
+  resetBossDramaState,
+  syncBossDramaState,
+} from './combat/bossDramaRenderer';
+import {
+  advanceCompanionCasts,
+  createCompanionCastPool,
+  drawCompanionCasts,
+  resetCompanionCastPool,
+  spawnCompanionCast,
+} from './combat/companionVfxRenderer';
+import {
   CAMERA_TUNING,
   DEFAULT_BIOME_PALETTE,
+  getEnemyScreenAnchor,
   getFeelConfig,
   getRefScale,
   GUARD_CLASH_TUNING,
@@ -33,8 +52,21 @@ import {
   WEAPON_FEEL_PROFILES,
 } from './combat/constants';
 import {
+  advanceKoDissolve,
+  advanceRoadAdvance,
+  captureKoDissolveSnapshot,
+  createKoDissolveState,
+  createRoadAdvanceState,
+  drawKoDissolveGhost,
+  drawRoadAdvanceSpeedLines,
+  getEnemyEntranceStrideTransform,
+  resetKoDissolveState,
+  resetRoadAdvanceState,
+  resolveEnemyKoTier,
+  syncRoadAdvanceOnFrame,
+} from './combat/elementalVfxRenderer';
+import {
   drawBossSignatureImpactVfx,
-  drawDyingEnemySprite,
   drawEnemy,
 } from './combat/enemyRenderer';
 import {
@@ -58,7 +90,10 @@ import {
   resetHitParticlePool,
   spawnBleedDroplets,
   spawnBurstParticles,
+  spawnCompanionCradleParticles,
+  spawnEnrageMarginEmber,
   spawnForegroundClashSparks,
+  spawnKoObsidianScatter,
   spawnStreakEdgeMote,
   spawnWeaponTipMote,
   updateAmbientParticles,
@@ -86,13 +121,17 @@ import {
 } from './combat/telegraphRenderer';
 import type {
   AmbientParticle,
+  BossDramaState,
   BossSignatureVfxState,
   CameraMotionOffset,
   CanvasRenderOptions,
-  DyingEnemyVfx,
+  CompanionCastPool,
   EnemyGhostHpState,
+  EnemyKoTier,
   ForegroundGuardState,
+  KoDissolveState,
   RenderedEnemyBounds,
+  RoadAdvanceState,
   ScreenFlashState,
   StreakMomentumState,
   WeaponAnimState,
@@ -153,9 +192,25 @@ export class CombatCanvasRenderer {
   private wasDefendHeldLastFrame = false;
   private readonly foregroundGuard: ForegroundGuardState = createForegroundGuardState();
   private readonly streakMomentum: StreakMomentumState = createStreakMomentumState();
+  private readonly bossDrama: BossDramaState = createBossDramaState();
+  private readonly koDissolve: KoDissolveState = createKoDissolveState();
+  private readonly roadAdvance: RoadAdvanceState = createRoadAdvanceState();
+  private readonly companionCasts: CompanionCastPool = createCompanionCastPool();
+  private readonly companionRosterSlots = [
+    { instanceId: '', level: 1 },
+    { instanceId: '', level: 1 },
+    { instanceId: '', level: 1 },
+  ];
+  private companionRosterCount = 1;
+  private readonly lastEnemyRenderSample = { frameIndex: 0, footY: 0 };
+  private hasLiveEnemySnapshot = false;
+  private lastLiveEnemyTier: EnemyKoTier = 'standard';
+  private lastLiveEnemyX = 0;
+  private lastLiveEnemyY = 0;
+  private lastLiveEnemySize = 156;
+  private lastLiveEnemyScale = 1;
   private reducedMotionActive = false;
   private screenFlash: ScreenFlashState | null = null;
-  private dyingEnemy: DyingEnemyVfx | null = null;
   private enemyGhostHp: EnemyGhostHpState = {
     enemyId: null,
     ghostHpRatio: 1,
@@ -213,7 +268,11 @@ export class CombatCanvasRenderer {
     this.bossSignatureVfx.active = false;
     this.bossSignatureVfx.elapsed = 0;
     this.activeEnemyBleeding = false;
+    this.hasLiveEnemySnapshot = false;
     resetAbilityVfxState(this.abilityVfx);
+    resetKoDissolveState(this.koDissolve);
+    resetRoadAdvanceState(this.roadAdvance);
+    resetCompanionCastPool(this.companionCasts);
     this.lastStrikeApex.valid = false;
     this.apexParryFlare.active = false;
     this.apexParryFlare.elapsed = 0;
@@ -229,8 +288,8 @@ export class CombatCanvasRenderer {
     this.wasDefendHeldLastFrame = false;
     resetForegroundGuardState(this.foregroundGuard);
     resetStreakMomentumState(this.streakMomentum);
+    resetBossDramaState(this.bossDrama);
     this.screenFlash = null;
-    this.dyingEnemy = null;
     this.enemyGhostHp = {
       enemyId: null,
       ghostHpRatio: 1,
@@ -768,7 +827,13 @@ export class CombatCanvasRenderer {
         }
 
         case 'enemy_defeated': {
-          const isBossArchetype = event.archetype.endsWith('_boss');
+          const koTier = resolveEnemyKoTier(
+            event.archetype,
+            event.enemyName,
+            event.archetype.endsWith('_boss'),
+            this.lastLiveEnemyTier === 'champion',
+          );
+          const isBossArchetype = koTier === 'boss';
           this.triggerHitstop(
             isBossArchetype ? HITSTOP_TUNING.bossDefeated : HITSTOP_TUNING.enemyDefeated,
             isBossArchetype,
@@ -781,13 +846,29 @@ export class CombatCanvasRenderer {
           this.enemyRecoilRemainingSec = 0;
           this.enemyStrikeAnimRemainingSec = 0;
           this.enemyStaggerAnimRemainingSec = 0;
-          this.dyingEnemy = {
+          captureKoDissolveSnapshot(this.koDissolve, {
             archetype: event.archetype,
-            isBoss: isBossArchetype,
-            elapsed: 0,
-            duration: TIMING_TUNING.dyingEnemyDurationSec,
-          };
-          spawnBurstParticles(this.particles, 0.5, 0.46, '#fbbf24', 14);
+            tier: koTier,
+            frameIndex: this.lastEnemyRenderSample.frameIndex,
+            x: this.lastLiveEnemyX,
+            y: this.lastLiveEnemyY,
+            size: this.lastLiveEnemySize,
+            footY: this.lastEnemyRenderSample.footY,
+            scale: this.lastLiveEnemyScale,
+            viewportW: this.lastViewportW,
+            viewportH: this.lastViewportH,
+            hasLiveSnapshot:
+              this.hasLiveEnemySnapshot && this.activeEnemyArchetype === event.archetype,
+            reducedMotion: this.reducedMotionActive,
+          });
+          this.hasLiveEnemySnapshot = false;
+          spawnKoObsidianScatter(
+            this.particles,
+            0.5,
+            0.5,
+            koTier,
+            this.reducedMotionActive,
+          );
           setVerdictBanner(
             this.floatingTextState,
             `${event.enemyName.toUpperCase()} KO!`,
@@ -802,10 +883,42 @@ export class CombatCanvasRenderer {
 
         case 'companion_action': {
           const { action } = event;
+          let slotIndex = 0;
+          let level = 1;
+          for (let i = 0; i < this.companionRosterCount; i++) {
+            if (this.companionRosterSlots[i].instanceId === action.companionInstanceId) {
+              slotIndex = i;
+              level = this.companionRosterSlots[i].level;
+              break;
+            }
+          }
+          const fallbackAnchor = getEnemyScreenAnchor(
+            this.lastViewportW,
+            this.lastViewportH,
+            0,
+          );
+          const targetX = this.renderedEnemyBounds.valid
+            ? this.renderedEnemyBounds.centerX
+            : fallbackAnchor.x;
+          const targetY = this.renderedEnemyBounds.valid
+            ? this.renderedEnemyBounds.y + this.renderedEnemyBounds.height * 0.46
+            : fallbackAnchor.footY - 72 * fallbackAnchor.scale;
+
+          const castSlot = spawnCompanionCast(this.companionCasts, {
+            role: action.type,
+            level,
+            slotIndex,
+            slotCount: this.companionRosterCount,
+            viewportW: this.lastViewportW,
+            viewportH: this.lastViewportH,
+            targetX,
+            targetY,
+            reducedMotion: this.reducedMotionActive,
+          });
+
           if (action.type === 'attack') {
-            // Subtle hit-flash + floating damage only — suppress body recoil on companion micro-hits
+            // Subtle hit-flash + floating damage + arcing crimson-gold lance bolt
             this.enemyFlashRemainingSec = TIMING_TUNING.enemyFlashCompanionSec;
-            spawnBurstParticles(this.particles, 0.52, 0.46, '#f87171', 6);
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'tick_left',
@@ -817,6 +930,18 @@ export class CombatCanvasRenderer {
               'micro',
             );
           } else if (action.type === 'defend') {
+            if (!this.reducedMotionActive) {
+              const laneSpan = Math.max(1, Math.min(this.lastViewportW, this.lastViewportH * 0.72));
+              const xNorm = 0.5 + (castSlot.startX - this.lastViewportW * 0.5) / laneSpan;
+              const yNorm = castSlot.startY / Math.max(1, this.lastViewportH);
+              spawnCompanionCradleParticles(
+                this.particles,
+                xNorm,
+                yNorm,
+                'defend',
+                castSlot.level,
+              );
+            }
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'sustain_left',
@@ -828,6 +953,18 @@ export class CombatCanvasRenderer {
               'micro',
             );
           } else if (action.type === 'heal') {
+            if (!this.reducedMotionActive) {
+              const laneSpan = Math.max(1, Math.min(this.lastViewportW, this.lastViewportH * 0.72));
+              const xNorm = 0.5 + (castSlot.startX - this.lastViewportW * 0.5) / laneSpan;
+              const yNorm = castSlot.startY / Math.max(1, this.lastViewportH);
+              spawnCompanionCradleParticles(
+                this.particles,
+                xNorm,
+                yNorm,
+                'heal',
+                castSlot.level,
+              );
+            }
             spawnCoalescedFlankTick(
               this.floatingTextState,
               'sustain_left',
@@ -1059,12 +1196,16 @@ export class CombatCanvasRenderer {
       }
     }
 
-    if (this.dyingEnemy) {
-      this.dyingEnemy.elapsed += vfxDt;
-      if (this.dyingEnemy.elapsed >= this.dyingEnemy.duration) {
-        this.dyingEnemy = null;
-      }
-    }
+    advanceKoDissolve(this.koDissolve, vfxDt);
+    advanceRoadAdvance(this.roadAdvance, vfxDt, this.reducedMotionActive);
+    advanceCompanionCasts(
+      this.companionCasts,
+      vfxDt,
+      this.particles,
+      this.lastViewportW,
+      this.lastViewportH,
+      this.reducedMotionActive,
+    );
 
     if (this.bossSignatureVfx.active) {
       this.bossSignatureVfx.elapsed += vfxDt;
@@ -1106,20 +1247,21 @@ export class CombatCanvasRenderer {
       }
     }
 
-    if (
-      updateAbilityVfxState(
-        this.abilityVfx,
-        vfxDt,
-        this.activeEnemyBleeding,
-        this.reducedMotionActive,
-      )
-    ) {
-      spawnBleedDroplets(this.particles, 0.5, 0.49, 2, true);
-    }
+    updateAbilityVfxState(
+      this.abilityVfx,
+      vfxDt,
+      this.activeEnemyBleeding,
+      this.reducedMotionActive,
+    );
 
     if (advanceStreakMomentum(this.streakMomentum, vfxDt, this.reducedMotionActive)) {
       this.streakEdgeMoteParity = !this.streakEdgeMoteParity;
       spawnStreakEdgeMote(this.particles, this.streakEdgeMoteParity ? 'left' : 'right');
+    }
+
+    const dramaStep = advanceBossDramaTimers(this.bossDrama, vfxDt, this.reducedMotionActive);
+    if (dramaStep.spawnEnrageEmber) {
+      spawnEnrageMarginEmber(this.particles, dramaStep.emberSide);
     }
 
     updateFloatingTextState(this.floatingTextState, vfxDt, this.reducedMotionActive);
@@ -1180,30 +1322,94 @@ export class CombatCanvasRenderer {
     if (cam.scale !== 1) ctx.scale(cam.scale, cam.scale);
     ctx.translate(-cssW * 0.5, -cssH * 0.5);
 
+    // Sync mid-wave road-advance surge & next-enemy depth stride-in (read-only)
+    const triggeredRoadAdvance = syncRoadAdvanceOnFrame(this.roadAdvance, combat);
+    if (triggeredRoadAdvance) {
+      sfx.playRoadAdvance();
+      if (!reducedMotion && combat.enemy && !combat.enemy.isBoss) {
+        spawnBurstParticles(this.particles, 0.5, 0.65, '#94a3b8', 5);
+      }
+    }
+
+    // Sync Boss Intro, Phase 2 Enrage Arena & Champion arrival states read-only from live combat
+    const dramaSync = syncBossDramaState(this.bossDrama, combat);
+    if (dramaSync.triggeredBossIntro) {
+      sfx.playBossIntro();
+      if (!reducedMotion) {
+        spawnBurstParticles(this.particles, 0.5, 0.64, '#f5c84c', 6);
+        spawnBurstParticles(this.particles, 0.5, 0.65, '#94a3b8', 6);
+      }
+    } else if (dramaSync.triggeredChampion) {
+      sfx.playChampionAppear();
+      if (!reducedMotion) {
+        spawnBurstParticles(this.particles, 0.5, 0.64, '#ffe793', 6);
+      }
+    }
+    if (dramaSync.triggeredEnrage) {
+      this.triggerShake(SHAKE_TUNING.bossEnragedPx, 0.12);
+      if (!reducedMotion) {
+        spawnBurstParticles(this.particles, 0.5, 0.62, '#fb7185', 9);
+        spawnBurstParticles(this.particles, 0.5, 0.62, '#f5c84c', 7);
+      }
+    }
+
     // 1. Handcrafted pixel-art biome vista (or fallback) & horizon ground plane
     const backdropSwayPx = reducedMotion
       ? 0
       : cam.tx + shakeX * 0.45 + Math.sin(this.bobClock * 0.65) * 2.8;
+    const effectiveRoadScroll =
+      reducedMotion || combat.enemy?.isBoss
+        ? combat.roadScrollDistance
+        : combat.roadScrollDistance + this.roadAdvance.extraScrollDistance;
     drawSkyAndHorizon(
       ctx,
       cssW,
       cssH,
       palette,
       biomeId,
-      combat.roadScrollDistance,
+      effectiveRoadScroll,
       backdropSwayPx,
       reducedMotion,
     );
 
+    // 1b. Boss Intro horizon dim & persistent Phase 2 Enrage crimson-obsidian sky tint
+    drawBossArenaAtmosphere(ctx, cssW, cssH, this.bossDrama);
+
     // 2. First-person perspective road with scrolling dashes & 5-biome roadside props
-    drawPerspectiveRoad(ctx, cssW, cssH, combat.roadScrollDistance, palette, biomeId);
+    drawPerspectiveRoad(
+      ctx,
+      cssW,
+      cssH,
+      effectiveRoadScroll,
+      palette,
+      biomeId,
+      this.bossDrama.enrageArenaActive,
+    );
+
+    // 2a. Subtle outer-10% edge forward speed-lines during peak 180ms of mid-wave road advance
+    drawRoadAdvanceSpeedLines(ctx, cssW, cssH, this.roadAdvance, reducedMotion);
 
     // 2b. Ambient biome weather particles (fireflies / rising embers / citadel sparks)
     drawBiomeWeather(ctx, cssW, cssH, this.ambientParticles, biomeId, palette, reducedMotion);
 
-    // 3. Dying enemy knockback/collapse sprite (during brief post-KO fade)
-    if (this.dyingEnemy) {
-      drawDyingEnemySprite(ctx, cssW, cssH, this.dyingEnemy);
+    // 3. Pixelated integer strip-slice obsidian-dissolve KO ghost (decoupled from next enemy)
+    if (this.koDissolve.active) {
+      drawKoDissolveGhost(ctx, this.koDissolve, reducedMotion);
+    }
+
+    // Sync read-only companion slot indices & star levels (zero allocations)
+    const liveCompanions = combat.companions.companions;
+    this.companionRosterCount = Math.max(1, Math.min(3, liveCompanions.length));
+    for (let i = 0; i < 3; i++) {
+      const entry = liveCompanions[i];
+      if (entry) {
+        this.companionRosterSlots[i].instanceId = entry.companion.instanceId;
+        this.companionRosterSlots[i].level = entry.companion.level;
+        sfx.setCompanionLevel(entry.companion.instanceId, entry.companion.level);
+      } else {
+        this.companionRosterSlots[i].instanceId = '';
+        this.companionRosterSlots[i].level = 1;
+      }
     }
 
     // 3b. Active enemy scaled along perspective road
@@ -1246,6 +1452,24 @@ export class CombatCanvasRenderer {
       Boolean(combat.enemy && combat.enemy.hp > 0) && combat.player.punishWindowRemainingSec > 0;
 
     if (combat.enemy) {
+      const stride = getEnemyEntranceStrideTransform(
+        this.roadAdvance,
+        combat.enemy.isBoss,
+        cssH,
+        reducedMotion,
+      );
+
+      // 3a. Ground sigils, Champion gilded halo/pedestal & Boss arrival/enrage rings (BEHIND sprite)
+      drawBehindEnemyDrama(
+        ctx,
+        cssW,
+        cssH,
+        combat.enemy,
+        this.bossDrama,
+        this.sheenClockSec,
+        reducedMotion,
+      );
+
       drawEnemy(ctx, cssW, cssH, {
         enemy: combat.enemy,
         bobClock: this.bobClock,
@@ -1257,6 +1481,10 @@ export class CombatCanvasRenderer {
         enemyStrikeAnimVariant: this.lastEnemyStrikeAnimVariant,
         enemyStaggerAnimRemainingSec: this.enemyStaggerAnimRemainingSec,
         knockdownSquashRemainingSec: this.abilityVfx.knockdownSquashRemainingSec,
+        bossArrivalSettleRatio: getBossArrivalSettleRatio(this.bossDrama, reducedMotion),
+        entranceStrideScaleMult: stride.scaleMult,
+        entranceStrideDepthOffsetY: stride.depthOffsetY,
+        entranceStrideAlpha: stride.alpha,
         blockWindowBonusSec: effectiveBlockBonusSec,
         ghostHp: this.enemyGhostHp,
         isPunishActive: isLivePunishActive,
@@ -1264,9 +1492,25 @@ export class CombatCanvasRenderer {
         reducedMotion,
         highContrast,
         outBounds: this.renderedEnemyBounds,
+        outRenderSample: this.lastEnemyRenderSample,
       });
+
+      if (this.renderedEnemyBounds.valid) {
+        this.hasLiveEnemySnapshot = true;
+        this.lastLiveEnemyTier = resolveEnemyKoTier(
+          combat.enemy.archetype,
+          combat.enemy.name,
+          combat.enemy.isBoss,
+          combat.enemy.isMidBoss,
+        );
+        this.lastLiveEnemyX = this.renderedEnemyBounds.x;
+        this.lastLiveEnemyY = this.renderedEnemyBounds.y;
+        this.lastLiveEnemySize = this.renderedEnemyBounds.width;
+        this.lastLiveEnemyScale = this.renderedEnemyBounds.scale;
+      }
     } else {
       this.lastStrikeApex.valid = false;
+      this.hasLiveEnemySnapshot = false;
     }
 
     // 3c. Persistent enemy Stun halo & Runesmith Sunder crackle + Boss signature impact VFX
@@ -1295,6 +1539,9 @@ export class CombatCanvasRenderer {
       this.renderedEnemyBounds,
       reducedMotion,
     );
+
+    // 3e. Role-coded bottom-cradle Companion battlefield casts (drawn strictly BEFORE drawTelegraphOverlay)
+    drawCompanionCasts(ctx, cssW, cssH, this.companionCasts, reducedMotion);
 
     // 4. First-person foreground weapon rig, bespoke slash/arcane trails & rarity sheen
     // Drawn strictly BEFORE drawTelegraphOverlay so swings never occlude incoming Defend reticles
@@ -1332,6 +1579,17 @@ export class CombatCanvasRenderer {
       cssH,
       this.streakMomentum,
       this.sheenClockSec,
+      reducedMotion,
+    );
+
+    // 4c. Sculpted Boss Intro / Phase 2 Enrage title crest (safe sky band; yields immediately on telegraph)
+    drawBossDramaCrest(
+      ctx,
+      cssW,
+      cssH,
+      combat.enemy,
+      this.renderedEnemyBounds,
+      this.bossDrama,
       reducedMotion,
     );
 

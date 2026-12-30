@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { spriteAtlas } from '../assets/sprites';
 import {
   MAX_COMPANION_LEVEL,
@@ -23,6 +23,18 @@ export const CompanionBar = memo(function CompanionBar() {
   const reducedMotion = useGameStore((state) => state.settings.reducedMotion);
 
   const [activeFuse, setActiveFuse] = useState<CompanionFuseFlash | null>(null);
+  const [castingMap, setCastingMap] = useState<Record<string, boolean>>({});
+  const prevTriggersRef = useRef<Record<string, number>>({});
+  const castTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = castTimersRef.current;
+    return () => {
+      for (const key of Object.keys(timers)) {
+        window.clearTimeout(timers[key]);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!lastCompanionFuse) return;
@@ -39,21 +51,64 @@ export const CompanionBar = memo(function CompanionBar() {
     return () => window.clearTimeout(timer);
   }, [lastCompanionFuse, reducedMotion, clearLastCompanionFuse]);
 
-  // Primitive quantized signature (~10-15Hz bar steps + immediate trigger pulse toggle)
+  // Primitive quantized signature (~10-15Hz bar steps + discrete triggerCount counter)
   const progressSignature = useGameStore((state) => {
-    const { companions, elapsedSec } = state.combat.companions;
+    const { companions } = state.combat.companions;
     return companions
-      .map(({ companion, cooldownRemainingSec, lastTriggeredAtSec }) => {
+      .map(({ companion, cooldownRemainingSec, triggerCount }) => {
         const rawPct =
           ((companion.cooldownSec - cooldownRemainingSec) / Math.max(0.01, companion.cooldownSec)) *
           100;
         const bucketPct = Math.min(100, Math.max(0, Math.round(rawPct / 5) * 5));
-        const pulse =
-          lastTriggeredAtSec !== null && Math.abs(elapsedSec - lastTriggeredAtSec) < 0.35 ? 1 : 0;
-        return `${bucketPct}:${pulse}`;
+        return `${companion.instanceId}:${bucketPct}:${triggerCount}`;
       })
       .join('|');
   });
+
+  useEffect(() => {
+    if (!progressSignature) return;
+    const parts = progressSignature.split('|');
+    const prevMap = prevTriggersRef.current;
+    const firedIds: string[] = [];
+
+    for (let i = 0; i < parts.length; i++) {
+      const [instId = '', , trigStr = '0'] = parts[i].split(':');
+      if (!instId) continue;
+      const trig = Number(trigStr) || 0;
+      const prev = prevMap[instId];
+      if (prev === undefined || trig < prev) {
+        prevMap[instId] = trig;
+      } else if (trig > prev) {
+        prevMap[instId] = trig;
+        firedIds.push(instId);
+      }
+    }
+
+    if (firedIds.length === 0) return;
+
+    setCastingMap((curr) => {
+      const next = { ...curr };
+      for (const id of firedIds) {
+        next[id] = true;
+      }
+      return next;
+    });
+
+    for (const id of firedIds) {
+      if (castTimersRef.current[id] !== undefined) {
+        window.clearTimeout(castTimersRef.current[id]);
+      }
+      castTimersRef.current[id] = window.setTimeout(() => {
+        delete castTimersRef.current[id];
+        setCastingMap((curr) => {
+          if (!curr[id]) return curr;
+          const next = { ...curr };
+          delete next[id];
+          return next;
+        });
+      }, 220);
+    }
+  }, [progressSignature]);
 
   if (roster.length === 0) {
     return null;
@@ -74,13 +129,13 @@ export const CompanionBar = memo(function CompanionBar() {
               : companion.type === 'heal'
                 ? `HL ${effectivePower}`
                 : `ATK ${effectivePower}`;
-          const [pctStr = '0', pulseStr = '0'] = (progressParts[idx] ?? '0:0').split(':');
+          const [, pctStr = '0'] = (progressParts[idx] ?? ':0:0').split(':');
           const readinessPct = Number(pctStr);
-          const justTriggered = pulseStr === '1';
           const activeCelebration =
             activeFuse?.instanceId === companion.instanceId ? activeFuse : null;
           const justFused = Boolean(activeCelebration?.wasFused);
           const justArrived = Boolean(activeCelebration && !activeCelebration.wasFused);
+          const isCasting = Boolean(castingMap[companion.instanceId]) && !justFused && !justArrived;
           const portraitUrl = spriteAtlas.getCompanionIconUrl(companion.id);
 
           return (
@@ -89,7 +144,9 @@ export const CompanionBar = memo(function CompanionBar() {
               className={[
                 'companion-slot',
                 `companion-slot--${companion.rarity}`,
-                justTriggered ? 'companion-slot--pulse' : '',
+                isCasting
+                  ? `companion-slot--casting companion-slot--casting-${companion.type}`
+                  : '',
                 justFused ? 'companion-slot--fused-celebration' : '',
                 justArrived
                   ? `companion-slot--arrived companion-slot--arrived-${companion.type}`
